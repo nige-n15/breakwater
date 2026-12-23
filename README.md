@@ -1,6 +1,6 @@
 # Breakwater
 
-A calm way to keep an eye on Bitcoin trading, built on the [Laravel Rust](https://laravel.com/rust) beta. It trades **practice money only**.
+A calm way to keep an eye on Bitcoin trading, built on the [Laravel Rust](https://laravel.com/rust) beta. It trades practice money. One small real-money fund is built in, but it stays off until you set it up on the server (see `deploy/README.md`).
 
 Two pots start with £200 each. Once a day, each asks one question: did Bitcoin finish yesterday above its average price for the last 50 days?
 

@@ -5,7 +5,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 ## Project Layout
 
 - `src/app.rs` — Application configuration, including the five-minute timer that runs the pots.
-- `src/trading/` — The rule and limits (`account.rs`), Kraken's public prices (`kraken.rs`) and the timed job (`pilot.rs`).
+- `src/trading/` — The rule and limits (`account.rs`), Kraken's public prices (`kraken.rs`), the practice pots (`pilot.rs`), the real-money fund (`live.rs`) and Kraken's private API (`broker.rs`).
 - `src/http/`, `src/routes/web.rs` — Pages and actions. Every signed-in route goes through `block_read_only_changes`.
 - `src/console/mod.rs` — Commands. Accounts are only ever created here.
 - `resources/js/pages/` — React pages, written for a 68-year-old reader: large text, plain English, problems first.
@@ -14,7 +14,9 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 
 ## Trading safety
 
-- Practice money only. Do not add order placement, private Kraken calls or an API key before the gates in `docs/roadmap.md` are met.
+- `broker::place` is the only function that may place an order. Orders are saved before they are sent and never sent twice. If the result is unclear, look it up or halt.
+- `LIVE_MAX_GBP` is a hard ceiling. No page may start real trading or raise the ceiling before two-factor sign-in exists.
+- Never run `live:*` commands with a real key. Test against the pretend Kraken in `tests/live.rs`.
 - Never ask for, print or commit a real key. Money is whole numbers scaled by 10^8, never floats.
 
 ## Commands

@@ -14,11 +14,37 @@ const pot = (size: number, more = {}) => ({
     cash: 200,
     bitcoin: 0,
     locked: false,
+    maxDrop: 35,
     lockAt: 130,
     since: day,
     ...more,
 });
+const live = {
+    start: 200,
+    value: 203.5,
+    cash: 150,
+    bitcoin: 53.5,
+    floor: 156,
+    since: day,
+    updated: day,
+    stale: false,
+    buying: true,
+    stopped: false,
+    halted: false,
+    problem: null,
+    trades: [{ id: 1, size: 25, time: day, side: 'Buy', amount: 49.2, fee: 0.39 }],
+};
+const rules = {
+    averageDays: 50,
+    checkMinutes: 5,
+    maxLoss: 22,
+    feePercent: 0.8,
+    practiceSlipPercent: 0.05,
+    real: { size: 25, limit: 200, buySlipPercent: 0.5, sellSlipPercent: 2, buysPerDay: 3 },
+};
 const props: Props = {
+    rules,
+    live: null,
     name: 'Wayne Smith',
     canChange: false,
     buying: true,
@@ -80,8 +106,62 @@ describe('home', () => {
     it('explains the fund floor and never offers to resume past it', () => {
         expect(text()).toContain('sell everything if together they fall to £312.00');
         const page = text({ stopped: true, buying: true, canChange: true });
-        expect(page).toContain('The fund hit its floor');
+        expect(page).toContain('The practice pots hit their floor');
         expect(page).not.toMatch(/Resume buying|Pause buying|will buy after/);
+    });
+
+    it('keeps real money apart from practice money', () => {
+        expect(text()).toContain('No real money is being used');
+        const page = text({ live });
+        for (const words of ['Real money', '£203.50', 'Up £3.50', 'It sells everything if it falls to', '£156.00']) {
+            expect(page).toContain(words);
+        }
+        expect(page).toContain('Bought £49.20 of Bitcoin. The fee was £0.39.');
+        expect(page.indexOf('£203.50')).toBeLessThan(page.indexOf('£210.00'));
+        expect(page).toContain('Practice pots');
+        expect(page).not.toContain('No real money is being used');
+        expect(text({ live, ...nothing })).toContain('£203.50');
+        expect(text({ live, ...nothing })).not.toContain('pots will appear');
+        expect(page).toContain('While it stays above, the fund holds some.');
+        // The practice switch must not change what is said about real money.
+        const below = { day, close: 40000, average: 50000, rising: false };
+        expect(text({ live, signal: below, buying: false })).toContain('The fund will buy after a day');
+        expect(text({ live: { ...live, buying: false }, signal: below })).not.toContain('will buy after a day');
+    });
+
+    it('says plainly when real trading has a problem', () => {
+        const problem = 'Kraken holds less Bitcoin than this fund should have.';
+        expect(text({ live: { ...live, halted: true, problem } })).toContain('Real trading has halted');
+        expect(text({ live: { ...live, problem } })).toContain(problem);
+        expect(text({ live: { ...live, stale: true } })).toContain('real money figures are out of date');
+        expect(text({ live: { ...live, buying: false } })).toContain('Real buying is paused');
+        expect(text({ live: { ...live, buying: false, stopped: true } })).toContain('Real trading is stopped');
+        expect(text({ live: { ...live, buying: false, stopped: true } })).not.toContain('Real buying is paused');
+    });
+
+    it('lets only full-access people stop real trading, and never offers to start it', () => {
+        expect(text({ live })).not.toContain('Stop and sell');
+        expect(text({ live, canChange: true })).toContain('Stop and sell');
+        const stopped = text({ live: { ...live, stopped: true, buying: false }, canChange: true });
+        expect(stopped).not.toMatch(/Stop and sell|Start real/);
+    });
+
+    it('shows every trigger and limit, with real ones only when real money is on', () => {
+        const practice = text();
+        for (const words of ['How it decides', 'above its 50-day average', 'Every 5 minutes', '0.8%', '0.05%', '22%']) {
+            expect(practice).toContain(words);
+        }
+        expect(practice).toMatch(/25% pot.*50%|25% pot.*35%/);
+        expect(practice).not.toContain('Most real money allowed');
+
+        const real = text({ live });
+        for (const words of ['Most real money allowed£200.00', '25% of the fund', '0.5%', '2%', '3 a day', '£156.00']) {
+            expect(real).toContain(words);
+        }
+        const unset = text({ live, rules: { ...rules, real: { ...rules.real, limit: null } } });
+        expect(unset).toContain("Not set, so it can't buy");
+        // Without prices there is no trigger price to show.
+        expect(text(nothing)).not.toMatch(/NaN|undefined/);
     });
 
     it('offers changes only to people who can make them', () => {

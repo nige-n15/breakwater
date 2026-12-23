@@ -2,7 +2,7 @@ use super::SCALE;
 
 const BPS: i128 = 10_000;
 /// Every simulated fill is worse than the quote by this much, then rounded to the next tick.
-const SLIPPAGE: i128 = 5;
+pub const SLIPPAGE: i128 = 5;
 const TICK: i128 = SCALE as i128 / 10;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,12 +58,15 @@ pub enum Outcome {
     Filled(Fill),
 }
 
-/// Hold Bitcoin only while the last completed close is above its 50-day average.
+/// How many completed days the average covers.
+pub const AVERAGE_DAYS: usize = 50;
+
+/// Hold Bitcoin only while the last completed close is above its average.
 pub fn rising(closes: &[i64]) -> bool {
-    closes.last_chunk::<50>().is_some_and(|last| {
+    closes.last_chunk::<AVERAGE_DAYS>().is_some_and(|last| {
         let total: i128 = last.iter().map(|&close| i128::from(close)).sum();
 
-        i128::from(last[49]) * 50 > total
+        i128::from(last[AVERAGE_DAYS - 1]) * AVERAGE_DAYS as i128 > total
     })
 }
 
@@ -151,11 +154,11 @@ fn charge(price: i128, quantity: i128, quote: Quote, rules: Rules) -> Option<(i6
     (quantity >= i128::from(quote.min_units) && gross >= quote.min_cost).then_some((gross, fee))
 }
 
-fn ceil(amount: i128, divisor: i128) -> i128 {
+pub(super) fn ceil(amount: i128, divisor: i128) -> i128 {
     (amount + divisor - 1) / divisor
 }
 
-fn scaled(product: i128) -> i64 {
+pub(super) fn scaled(product: i128) -> i64 {
     (product / i128::from(SCALE)) as i64
 }
 

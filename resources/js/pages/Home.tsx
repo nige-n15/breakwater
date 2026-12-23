@@ -1,4 +1,5 @@
 import { router, usePoll } from '@inertiajs/react';
+import { useState, type ReactNode } from 'react';
 
 interface Day {
     day: number;
@@ -13,6 +14,7 @@ interface Pot {
     cash: number;
     bitcoin: number;
     locked: boolean;
+    maxDrop: number;
     lockAt: number;
     since: number;
 }
@@ -26,7 +28,40 @@ interface Trade {
     fee: number;
 }
 
+interface Live {
+    start: number;
+    value: number;
+    cash: number;
+    bitcoin: number;
+    floor: number;
+    since: number;
+    updated: number;
+    stale: boolean;
+    buying: boolean;
+    stopped: boolean;
+    halted: boolean;
+    problem: string | null;
+    trades: Trade[];
+}
+
+interface Rules {
+    averageDays: number;
+    checkMinutes: number;
+    maxLoss: number;
+    feePercent: number;
+    practiceSlipPercent: number;
+    real: {
+        size: number;
+        limit: number | null;
+        buySlipPercent: number;
+        sellSlipPercent: number;
+        buysPerDay: number;
+    };
+}
+
 export interface Props {
+    rules: Rules;
+    live: Live | null;
     name: string;
     canChange: boolean;
     buying: boolean;
@@ -53,17 +88,47 @@ function greeting() {
     return hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
 }
 
-function headline({ pots, buying }: Props) {
+function headline({ live, pots, buying }: Props) {
+    if (live) {
+        return live.bitcoin > 0 ? "You're holding some Bitcoin." : 'Your money is waiting in cash.';
+    }
     if (!pots.length) {
         return buying ? 'The practice run is about to start.' : "The practice run hasn't started yet.";
     }
     return pots.some((pot) => pot.bitcoin > 0) ? "You're holding some Bitcoin." : 'Your money is waiting in cash.';
 }
 
+function liveProblems(live: Live | null) {
+    const found: string[] = [];
+    if (!live) {
+        return found;
+    }
+    if (live.halted) {
+        found.push(`Real trading has halted and needs checking. ${live.problem}`);
+    } else if (live.problem) {
+        found.push(`The last real money check didn't finish. ${live.problem}`);
+    }
+    if (live.stale) {
+        found.push('The real money figures are out of date.');
+    }
+    if (live.stopped) {
+        found.push(
+            live.bitcoin > 0
+                ? 'Real trading is stopped. The last Bitcoin is being sold.'
+                : 'Real trading is stopped. Everything is in cash.',
+        );
+    } else if (!live.buying) {
+        found.push('Real buying is paused. Bitcoin already held will still be sold when the rule says so.');
+    }
+    return found;
+}
+
 function problems({ stale, updated, pots, buying, stopped }: Props) {
     const found: string[] = [];
     if (stopped) {
-        found.push('The fund hit its floor, so the pots sell everything and stay in cash until it has been reviewed.');
+        found.push(
+            'The practice pots hit their floor, so they sell everything and stay in cash until it has been reviewed.',
+        );
     }
     if (stale && updated) {
         const last = when(updated, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
@@ -78,32 +143,39 @@ function problems({ stale, updated, pots, buying, stopped }: Props) {
     return found;
 }
 
-function reason({ signal, buying, stopped }: Props) {
+function reason({ live, signal, ...practice }: Props) {
+    const { buying, stopped } = live ?? practice;
     if (!signal) {
+        if (live) {
+            return "Bitcoin's price will appear here within five minutes.";
+        }
         return buying
             ? 'The pots will appear here within five minutes.'
             : 'Once it starts, this page will show what each pot is worth and why it bought or sold.';
     }
     const gap = Math.abs((signal.close / signal.average - 1) * 100).toFixed(0);
-    const finished = `Bitcoin finished ${marketDay(signal.day)} ${gap}%`;
+    const finished = `Bitcoin finished ${marketDay(signal.day)} ${gap}% ${signal.rising ? 'above' : 'below'} its 50-day average.`;
     if (stopped) {
-        return `${finished} ${signal.rising ? 'above' : 'below'} its 50-day average.`;
+        return finished;
     }
-    return signal.rising
-        ? `${finished} above its 50-day average. While it stays above, the pots hold some.`
-        : `${finished} below its 50-day average.${buying ? ' The pots will buy after a day that finishes above it.' : ''}`;
+    if (signal.rising) {
+        return `${finished} While it stays above, ${live ? 'the fund holds' : 'the pots hold'} some.`;
+    }
+    return buying ? `${finished} The ${live ? 'fund' : 'pots'} will buy after a day that finishes above it.` : finished;
 }
 
 export default function Home(props: Props) {
     usePoll(60_000);
-    const { name, canChange, buying, stopped, floor, updated, signal, market, pots, trades } = props;
+    const { name, canChange, live, buying, stopped, floor, updated, signal, market, pots, trades } = props;
 
     return (
         <div className="page">
             <div className="sky">
                 <header className="wrap top">
                     <b className="brand">Breakwater</b>
-                    <span className="practice">Practice money</span>
+                    <span className={live ? 'practice real' : 'practice'}>
+                        {live ? 'Real money' : 'Practice money'}
+                    </span>
                     <button className="plain" onClick={() => router.post('/logout')}>
                         Sign out
                     </button>
@@ -113,7 +185,7 @@ export default function Home(props: Props) {
                         {greeting()}, {name.split(' ')[0]}.
                     </p>
                     <h1>{headline(props)}</h1>
-                    {problems(props).map((problem) => (
+                    {[...liveProblems(live), ...problems(props)].map((problem) => (
                         <p key={problem} className="problem">
                             {problem}
                         </p>
@@ -129,8 +201,10 @@ export default function Home(props: Props) {
 
             <main>
                 {signal && <Sea market={market} signal={signal} />}
+                {live && <LiveFund live={live} canChange={canChange} />}
                 {pots.length > 0 && (
                     <>
+                        {live && <h2 className="wrap practice-title">Practice pots</h2>}
                         <div className="wrap pots">
                             {pots.map((pot) => (
                                 <PotCard key={pot.size} pot={pot} />
@@ -141,20 +215,22 @@ export default function Home(props: Props) {
                         </p>
                         <div className="wrap story">
                             <h2>What has happened</h2>
-                            <Story trades={trades} />
+                            <Story trades={trades} practice />
                         </div>
                     </>
                 )}
+                <Decides {...props} />
             </main>
 
             <footer className="wrap">
                 <p>
-                    No real money is being used. Prices come from Kraken, and each trade includes an estimated fee.
+                    {!live && 'No real money is being used. '}Prices come from Kraken, and each practice trade includes
+                    an estimated fee.
                     {updated && ` Last updated at ${when(updated, { hour: '2-digit', minute: '2-digit' })}.`}
                 </p>
                 {canChange && pots.length > 0 && !stopped && (
                     <button className="plain" onClick={() => setBuying(!buying)}>
-                        {buying ? 'Pause buying' : 'Resume buying'}
+                        {`${buying ? 'Pause' : 'Resume'} ${live ? 'practice ' : ''}buying`}
                     </button>
                 )}
             </footer>
@@ -207,22 +283,139 @@ function Sea({ market, signal }: { market: Day[]; signal: Day }) {
     );
 }
 
-function PotCard({ pot }: { pot: Pot }) {
-    const change = Math.round((pot.value - pot.start) * 100) / 100;
-    const direction = change > 0 ? 'up' : change < 0 ? 'down' : '';
+function Decides({ rules, signal, live, pots, floor }: Props) {
+    const { averageDays, checkMinutes, maxLoss, feePercent, practiceSlipPercent, real } = rules;
+    const average = `its ${averageDays}-day average`;
 
     return (
-        <article>
-            <h2>{pot.size}% pot</h2>
-            <p className="note">Puts {pot.size}% of its money into Bitcoin each time it buys.</p>
-            <p className="value">{pounds(pot.value)}</p>
-            <p className={`change ${direction}`}>
-                {change === 0
-                    ? 'Level with where it started'
-                    : `${change > 0 ? 'Up' : 'Down'} ${pounds(Math.abs(change))} since ${date(pot.since)}`}
-            </p>
+        <section className="wrap decides">
+            <h2>How it decides</h2>
+            <dl>
+                <Setting name="Buys when">Bitcoin finishes a day above {average}</Setting>
+                <Setting name="Sells when">Bitcoin finishes a day at or below {average}</Setting>
+                {signal && (
+                    <Setting name="Last finish and average">
+                        {dollars(signal.close)} against {dollars(signal.average)}
+                    </Setting>
+                )}
+                <Setting name="Price it follows">Bitcoin in US dollars on Kraken, at midnight UTC</Setting>
+                <Setting name="How often it checks">Every {checkMinutes} minutes</Setting>
+            </dl>
+
+            {live && (
+                <>
+                    <h3>Real money limits</h3>
+                    <dl>
+                        <Setting name="Most real money allowed">
+                            {real.limit === null ? "Not set, so it can't buy" : pounds(real.limit)}
+                        </Setting>
+                        <Setting name="Size of each buy">Up to {real.size}% of the fund</Setting>
+                        <Setting name="Sells everything if the fund falls to">
+                            {pounds(live.floor)}, a {maxLoss}% loss
+                        </Setting>
+                        <Setting name="Furthest above the price it will buy">{real.buySlipPercent}%</Setting>
+                        <Setting name="Furthest below the price it will sell">{real.sellSlipPercent}%</Setting>
+                        <Setting name="Most tries at buying">{real.buysPerDay} a day</Setting>
+                    </dl>
+                </>
+            )}
+
+            <h3>Practice limits</h3>
+            <dl>
+                {pots.map((pot) => (
+                    <Setting key={pot.size} name={`${pot.size}% pot`}>
+                        Stops buying after a {pot.maxDrop}% drop from its highest value
+                    </Setting>
+                ))}
+                <Setting name="Sells everything if the pots lose">
+                    {maxLoss}%{pots.length > 0 && `, at ${pounds(floor)}`}
+                </Setting>
+                <Setting name="Fee added to each trade">{feePercent}%</Setting>
+                <Setting name="Worse price added to each trade">{practiceSlipPercent}%</Setting>
+            </dl>
+        </section>
+    );
+}
+
+function Setting({ name, children }: { name: string; children: ReactNode }) {
+    return (
+        <div>
+            <dt>{name}</dt>
+            <dd>{children}</dd>
+        </div>
+    );
+}
+
+function LiveFund({ live, canChange }: { live: Live; canChange: boolean }) {
+    const [asking, setAsking] = useState(false);
+
+    return (
+        <section className="wrap live">
+            <div>
+                <h2>Real money</h2>
+                <p className="value">{pounds(live.value)}</p>
+                <Change now={live.value} start={live.start} since={live.since} />
+                <Split bitcoin={live.bitcoin} cash={live.cash} value={live.value} />
+                <p className="floor">
+                    It sells everything if it falls to <b>{pounds(live.floor)}</b>.
+                </p>
+                {canChange && !live.stopped && !asking && (
+                    <button className="button stop" onClick={() => setAsking(true)}>
+                        Stop and sell
+                    </button>
+                )}
+                {canChange && !live.stopped && asking && (
+                    <div role="alert">
+                        <p>
+                            <b>Sell all the real Bitcoin now and stop trading?</b>
+                        </p>
+                        <button
+                            className="button stop"
+                            onClick={() => router.post('/live/stop', {}, { onFinish: () => setAsking(false) })}
+                        >
+                            Yes, sell it now
+                        </button>
+                        <button className="plain keep" onClick={() => setAsking(false)}>
+                            No, keep going
+                        </button>
+                    </div>
+                )}
+            </div>
+            <div className="story">
+                <h2>Real trades</h2>
+                <Story trades={live.trades} />
+            </div>
+        </section>
+    );
+}
+
+function Change({ now, start, since }: { now: number; start: number; since: number }) {
+    const change = Math.round((now - start) * 100) / 100;
+
+    return (
+        <p className={`change ${change > 0 ? 'up' : change < 0 ? 'down' : ''}`}>
+            {change === 0
+                ? 'Level with where it started'
+                : `${change > 0 ? 'Up' : 'Down'} ${pounds(Math.abs(change))} since ${date(since)}`}
+        </p>
+    );
+}
+
+function Split({
+    bitcoin,
+    cash,
+    value,
+    children,
+}: {
+    bitcoin: number;
+    cash: number;
+    value: number;
+    children?: ReactNode;
+}) {
+    return (
+        <>
             <div className="split" aria-hidden="true">
-                <span style={{ width: `${(100 * pot.bitcoin) / pot.value}%` }} />
+                <span style={{ width: `${(100 * bitcoin) / value}%` }} />
             </div>
             <dl>
                 <div>
@@ -230,25 +423,39 @@ function PotCard({ pot }: { pot: Pot }) {
                         <i className="key price-key" />
                         In Bitcoin
                     </dt>
-                    <dd>{pounds(pot.bitcoin)}</dd>
+                    <dd>{pounds(bitcoin)}</dd>
                 </div>
                 <div>
                     <dt>
                         <i className="key cash-key" />
                         In cash
                     </dt>
-                    <dd>{pounds(pot.cash)}</dd>
+                    <dd>{pounds(cash)}</dd>
                 </div>
+                {children}
+            </dl>
+        </>
+    );
+}
+
+function PotCard({ pot }: { pot: Pot }) {
+    return (
+        <article>
+            <h2>{pot.size}% pot</h2>
+            <p className="note">Puts {pot.size}% of its money into Bitcoin each time it buys.</p>
+            <p className="value">{pounds(pot.value)}</p>
+            <Change now={pot.value} start={pot.start} since={pot.since} />
+            <Split bitcoin={pot.bitcoin} cash={pot.cash} value={pot.value}>
                 <div>
                     <dt>Stops buying if it falls to</dt>
                     <dd>{pounds(pot.lockAt)}</dd>
                 </div>
-            </dl>
+            </Split>
         </article>
     );
 }
 
-function Story({ trades }: { trades: Trade[] }) {
+function Story({ trades, practice = false }: { trades: Trade[]; practice?: boolean }) {
     if (!trades.length) {
         return <p>No trades yet. Sitting in cash is part of the plan, and some waits are long.</p>;
     }
@@ -258,7 +465,7 @@ function Story({ trades }: { trades: Trade[] }) {
                 <li key={trade.id}>
                     <time>{date(trade.time)}</time>
                     <span>
-                        {`${trade.side === 'Buy' ? 'Bought' : 'Sold'} ${pounds(trade.amount)} of Bitcoin in the ${trade.size}% pot. The fee was ${pounds(trade.fee)}.`}
+                        {`${trade.side === 'Buy' ? 'Bought' : 'Sold'} ${pounds(trade.amount)} of Bitcoin${practice ? ` in the ${trade.size}% pot` : ''}. The fee was ${pounds(trade.fee)}.`}
                     </span>
                 </li>
             ))}

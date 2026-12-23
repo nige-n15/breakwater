@@ -1,6 +1,21 @@
 use laravel::config::Section;
 
-/// Practice pots. Real trading is not built yet.
+/// Real trading. With any of these missing, nothing can be bought.
+/// No `Debug`, so the key cannot be printed by accident.
+#[derive(Clone, Section)]
+pub struct Live {
+    /// The most real money, in pounds, that can ever be put to work. No screen can change it.
+    #[env("LIVE_MAX_GBP")]
+    pub max_gbp: Option<i64>,
+
+    #[env("KRAKEN_KEY")]
+    pub key: Option<String>,
+
+    #[env("KRAKEN_SECRET")]
+    pub secret: Option<String>,
+}
+
+/// Practice pots.
 #[derive(Clone, Section)]
 pub struct Pilot {
     /// Pounds each pot starts with.

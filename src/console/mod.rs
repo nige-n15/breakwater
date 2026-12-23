@@ -2,7 +2,7 @@ use laravel::console::{Console, command};
 use laravel::model::{create, update};
 
 use crate::models::{Control, User};
-use crate::trading::pilot;
+use crate::trading::{SCALE, broker, kraken, live, pilot};
 
 /// Add someone who can sign in, or reset their password.
 #[command("user:add")]
@@ -120,6 +120,90 @@ async fn restart(console: &mut Console) -> laravel::Result<u8> {
     }
     pilot::restart().await?;
     console.success("The fund can buy again. Its floor now counts from today's value.");
+
+    Ok(0)
+}
+
+/// Check the Kraken key, balance and order settings. Never trades.
+#[command("live:check")]
+async fn check_live(console: &mut Console) -> laravel::Result<()> {
+    live::rehearse().await?;
+    console.success("Kraken accepts the key and a test order. Nothing was bought.");
+
+    Ok(())
+}
+
+/// Let the real-money fund buy. The first run also opens it.
+#[command("live:start")]
+async fn start_live(console: &mut Console) -> laravel::Result<u8> {
+    let pounds = broker::limit()? / SCALE;
+    console.line(format!(
+        "The limit is £{pounds}. Each buy puts up to {}% of the fund into Bitcoin, at most £{}.",
+        live::SIZE,
+        pounds * live::SIZE / 100
+    ));
+    if !console
+        .confirm("This uses REAL money. Switch it on?")
+        .default(false)
+        .await?
+    {
+        return Ok(1);
+    }
+    live::start().await?;
+    console.success("Real trading is on. It checks every five minutes.");
+
+    Ok(0)
+}
+
+/// Stop the real-money fund buying. Bitcoin already held is still sold when the rule says so.
+#[command("live:pause")]
+async fn pause_live(console: &mut Console) -> laravel::Result<()> {
+    live::pause().await?;
+    console.success("Real buying is paused.");
+
+    Ok(())
+}
+
+/// Emergency stop: sell all the fund's Bitcoin and stay out.
+#[command("live:stop")]
+async fn stop_live(console: &mut Console) -> laravel::Result<()> {
+    live::stop().await?;
+    console.success("Stopped. Anything not sold yet is tried again every five minutes.");
+
+    Ok(())
+}
+
+/// Record that you sold the fund's Bitcoin on Kraken yourself.
+#[command("live:record-sale")]
+async fn record_sale(
+    /// Pounds you received after fees, such as 49.25.
+    pounds: String,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let received = kraken::amount(&pounds)?;
+    let question = format!("Did you sell all of the fund's Bitcoin yourself for £{pounds} after fees?");
+    if !console.confirm(question).default(false).await? {
+        return Ok(1);
+    }
+    live::record_sale(received).await?;
+    console.success("Recorded. Buying stays off until you run live:start.");
+
+    Ok(0)
+}
+
+/// Allow real trading again after it halted itself.
+#[command("live:clear")]
+async fn clear_live(console: &mut Console) -> laravel::Result<u8> {
+    console.line("This accepts Kraken's records as correct. An order Kraken doesn't show is treated as never placed.");
+    if !console
+        .confirm("Have you checked your orders on Kraken?")
+        .default(false)
+        .await?
+    {
+        return Ok(1);
+    }
+    live::clear().await?;
+    console.success("Cleared. Buying stays off until you run live:start.");
 
     Ok(0)
 }

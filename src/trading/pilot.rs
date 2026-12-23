@@ -22,9 +22,6 @@ pub async fn tick() -> laravel::Result<()> {
         .collect();
     let quote = kraken::quote().await?;
     let now = laravel::now().timestamp().as_second();
-    if !(0..=90).contains(&(now - quote.time)) {
-        return Err(Error::msg("Kraken's price is out of date"));
-    }
     let rising = rising(&closes);
 
     db::transaction_with_attempts(3, async |_| {
@@ -203,7 +200,7 @@ async fn open_missing_pots(now: i64) -> laravel::Result<()> {
     Ok(())
 }
 
-fn settings() -> laravel::Result<Pilot> {
+pub fn settings() -> laravel::Result<Pilot> {
     let settings = laravel::config().section::<Pilot>().clone();
     if !(10..=1_000_000).contains(&settings.capital)
         || !(0..=1_000).contains(&settings.fee_bps)

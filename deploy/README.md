@@ -1,6 +1,6 @@
 # Hosting on Coolify
 
-One container runs everything: the site, the database file and the five-minute timer. There is no nginx, PHP, separate database or scheduler to set up. This hosts practice trading only.
+One container runs everything: the site, the database file and the five-minute timer. There is no nginx, PHP, separate database or scheduler to set up. Practice trading works straight away. Real trading stays off until you set it up yourself in the terminal.
 
 1. Add the repository as an application with the **Dockerfile** build pack. Port **8080**, health check **/up**.
 2. Mount a persistent volume at `/app/storage`. **It holds the database. Without it, every deploy erases the pots and the accounts.**
@@ -34,4 +34,34 @@ One container runs everything: the site, the database file and the five-minute t
 | `breakwater fund:restart` | Let the fund buy again after its floor. The floor then counts from the lower value |
 | `breakwater user:add someone@example.com` | Also resets that person's password and signs them out |
 
-Do not add a Kraken key. Nothing reads one yet. See `docs/roadmap.md`.
+## Real money
+
+Real trading uses one fund, separate from the practice pots. It buys and sells BTC/GBP with the 50-day rule, puts at most 25% of the fund into Bitcoin at each buy, and sells everything if the fund loses `FUND_MAX_LOSS` percent. Read `docs/research/fifty-day-rule.md` first: the rule passed its test, but it lost money in a third of the one-year runs.
+
+1. Stop any other bot that uses the same Kraken account. Two bots can spend each other's money.
+2. In Kraken, make a **new** API key with only these permissions: Query funds, Query open orders & trades, Query closed orders & trades, and Create & modify orders. Leave Deposit, Withdraw and Earn off. Set no expiry date. Limit it to this server's IP address. Breakwater refuses any other kind of key.
+3. Have at least `LIVE_MAX_GBP` **pounds** free in Kraken. Dollars do not count, and neither do pounds tied up in open orders.
+4. Add these in Coolify yourself, as secrets, and redeploy. Never send them to anyone or put them in Git.
+
+   | Variable | Value |
+   | --- | --- |
+   | `LIVE_MAX_GBP` | The most real money, in whole pounds. Start with `200`. No screen can raise it |
+   | `KRAKEN_KEY` | The API key |
+   | `KRAKEN_SECRET` | The private key |
+
+5. In the Coolify terminal, run `breakwater live:check`. It tests the key and asks Kraken to check an order without placing it.
+6. Run `breakwater live:start`.
+
+| Command | What it does |
+| --- | --- |
+| `breakwater live:pause` | Stop buying. It still sells when the rule says so |
+| `breakwater live:stop` | Sell everything and stay out. The website has the same button |
+| `breakwater live:clear` | Allow trading after it halted itself. Check your orders on Kraken first |
+| `breakwater live:record-sale 49.25` | Record that you sold the fund's Bitcoin yourself, and the pounds you got after fees |
+| `breakwater live:start` | Also resumes after a pause or a stop. After a stop, the floor counts from what is left |
+
+- Checks run every five minutes, and there is no stop-loss order at Kraken. If this server is down, nothing is sold. Sell by hand in Kraken if you need to, then run `live:record-sale` **as soon as the server is back**. If it notices Bitcoin has gone, it halts and asks you first.
+- Do not put your own sell orders on Bitcoin the fund needs. They tie it up, and the fund's sale is refused.
+- A fast fall can sell below the floor.
+- It halts instead of guessing when Kraken's records and its own do not match.
+- Lowering `LIVE_MAX_GBP` shrinks the next buy. Removing it stops buying but not selling. Raising it does not add money to a fund that already exists.

@@ -2,8 +2,9 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::models::{Control, Pot, Trade, User};
-use crate::trading::{kraken, pilot};
+use crate::models::{Control, Fund, Order, Pot, Trade, User};
+use crate::trading::account::{AVERAGE_DAYS, SLIPPAGE};
+use crate::trading::{CHECK_MINUTES, broker, kraken, live, pilot};
 
 const SCALE: f64 = crate::trading::SCALE as f64;
 
@@ -30,6 +31,7 @@ struct PotView {
     cash: f64,
     bitcoin: f64,
     locked: bool,
+    max_drop: i64,
     lock_at: f64,
     since: i64,
 }
@@ -42,6 +44,46 @@ struct TradeView {
     side: String,
     amount: f64,
     fee: f64,
+}
+
+/// Every setting that can trigger or hold back a trade, taken from the code that uses it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Rules {
+    average_days: usize,
+    check_minutes: i64,
+    max_loss: i64,
+    fee_percent: f64,
+    practice_slip_percent: f64,
+    real: RealRules,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RealRules {
+    size: i64,
+    limit: Option<f64>,
+    buy_slip_percent: f64,
+    sell_slip_percent: f64,
+    buys_per_day: u64,
+}
+
+#[derive(Serialize)]
+struct LiveView {
+    start: f64,
+    value: f64,
+    cash: f64,
+    bitcoin: f64,
+    floor: f64,
+    since: i64,
+    updated: i64,
+    stale: bool,
+    buying: bool,
+    stopped: bool,
+    /// Why trading halted, or why the last check failed.
+    problem: Option<String>,
+    halted: bool,
+    trades: Vec<TradeView>,
 }
 
 #[laravel::auth::page(home)]
@@ -63,6 +105,8 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
         "Home",
         props! {
             name => &user.name,
+            live => live_view(now).await?,
+            rules => rules()?,
             canChange => !user.read_only,
             buying => control.buying,
             stopped => control.stopped,
@@ -77,6 +121,62 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
     ))
 }
 
+fn rules() -> laravel::Result<Rules> {
+    let settings = pilot::settings()?;
+    let percent = |hundredths: i128| hundredths as f64 / 100.0;
+
+    Ok(Rules {
+        average_days: AVERAGE_DAYS,
+        check_minutes: CHECK_MINUTES,
+        max_loss: settings.max_loss,
+        fee_percent: percent(settings.fee_bps.into()),
+        practice_slip_percent: percent(SLIPPAGE),
+        real: RealRules {
+            size: live::SIZE,
+            limit: broker::limit().ok().map(money),
+            buy_slip_percent: percent(live::BUY_SLIP),
+            sell_slip_percent: percent(live::SELL_SLIP),
+            buys_per_day: live::BUYS_PER_DAY,
+        },
+    })
+}
+
+async fn live_view(now: i64) -> laravel::Result<Option<LiveView>> {
+    let Some(fund) = Fund::find(1).await? else {
+        return Ok(None);
+    };
+    let orders = Order::query()
+        .filter(Order::filled.gt(0))
+        .order_by(Order::id.desc())
+        .limit(20)
+        .get()
+        .await?;
+    let trades = orders.iter().map(|order| TradeView {
+        id: order.id,
+        size: live::SIZE,
+        time: order.sent_at,
+        side: if order.side == "buy" { "Buy" } else { "Sell" }.into(),
+        amount: money(order.cost),
+        fee: money(order.fee),
+    });
+
+    Ok(Some(LiveView {
+        start: money(fund.capital),
+        value: money(fund.value),
+        cash: money(fund.cash),
+        bitcoin: (money(fund.value) - money(fund.cash)).max(0.0),
+        floor: money(pilot::floor(fund.floor_from)?),
+        since: fund.started_at,
+        updated: fund.marked_at,
+        stale: now - fund.marked_at > 900,
+        buying: fund.buying,
+        stopped: fund.stopped,
+        halted: fund.halted.is_some(),
+        problem: fund.halted.or(fund.problem),
+        trades: trades.collect(),
+    }))
+}
+
 fn pot_view(pot: &Pot) -> PotView {
     PotView {
         size: pot.size,
@@ -85,6 +185,7 @@ fn pot_view(pot: &Pot) -> PotView {
         cash: money(pot.cash),
         bitcoin: money(pot.value - pot.cash),
         locked: pot.locked,
+        max_drop: pot.max_drop,
         lock_at: money(pot.peak) * (100 - pot.max_drop) as f64 / 100.0,
         since: pot.started_at,
     }
@@ -105,11 +206,11 @@ fn trade_view(trade: &Trade) -> TradeView {
 async fn market() -> laravel::Result<(Option<Signal>, Vec<Day>)> {
     let closes = kraken::saved_closes().await?.unwrap_or_default();
     let days: Vec<Day> = closes
-        .windows(50)
+        .windows(AVERAGE_DAYS)
         .map(|window| Day {
-            day: window[49].0,
-            close: money(window[49].1),
-            average: window.iter().map(|(_, close)| money(*close)).sum::<f64>() / 50.0,
+            day: window[AVERAGE_DAYS - 1].0,
+            close: money(window[AVERAGE_DAYS - 1].1),
+            average: window.iter().map(|(_, close)| money(*close)).sum::<f64>() / AVERAGE_DAYS as f64,
         })
         .collect();
     let days = days[days.len().saturating_sub(120)..].to_vec();

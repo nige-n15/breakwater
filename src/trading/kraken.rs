@@ -35,6 +35,10 @@ pub async fn quote() -> laravel::Result<Quote> {
     if bid < SCALE || ask < bid || bid % TICK != 0 || ask % TICK != 0 {
         return Err(Error::msg("Kraken sent an impossible price"));
     }
+    // A few seconds ahead only means this server's clock is slightly slow.
+    if !(-5..=90).contains(&(laravel::now().timestamp().as_second() - time)) {
+        return Err(Error::msg("Kraken's price is out of date"));
+    }
 
     Ok(Quote {
         bid,
@@ -82,7 +86,10 @@ async fn fetch_closes(today: i64) -> laravel::Result<Vec<(i64, i64)>> {
 async fn fetch_minimums() -> laravel::Result<(i64, i64)> {
     let (pair, _) = fetch("AssetPairs", "XBTGBP", &[]).await?;
     // The sizing in `account` assumes this precision.
-    if pair["status"] != "online" || pair["lot_decimals"] != 8 || field(&pair["tick_size"])? != TICK {
+    if !matches!(pair["status"].as_str(), Some("online" | "limit_only"))
+        || pair["lot_decimals"] != 8
+        || field(&pair["tick_size"])? != TICK
+    {
         return Err(Error::msg("Kraken's BTC/GBP market is closed or has changed"));
     }
 
@@ -122,12 +129,12 @@ fn closes_key(day: i64) -> String {
     format!("kraken:XBTUSD:daily:{day}")
 }
 
-fn field(value: &Value) -> laravel::Result<i64> {
+pub(super) fn field(value: &Value) -> laravel::Result<i64> {
     amount(value.as_str().ok_or_else(|| Error::msg("Kraken left out a number"))?)
 }
 
 /// Reads a plain decimal exactly. Anything else is an error, never a guess.
-fn amount(text: &str) -> laravel::Result<i64> {
+pub fn amount(text: &str) -> laravel::Result<i64> {
     let (whole, fraction) = text.split_once('.').unwrap_or((text, "0"));
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
     if !digits(whole) || !digits(fraction) || fraction.len() > 8 {

@@ -28,8 +28,13 @@ pub fn configure() -> ApplicationBuilder {
         // Runs inside the web server, so there is no separate scheduler to host.
         .with_ticks(|ticks, _| {
             ticks
-                .every(5.minutes(), trading::pilot::tick)
+                .every(trading::CHECK_MINUTES.minutes(), trading::pilot::tick)
                 .name("pilot")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(trading::CHECK_MINUTES.minutes(), trading::live::tick)
+                .name("live")
                 .immediately()
                 .when(|host| host.is_server());
         })

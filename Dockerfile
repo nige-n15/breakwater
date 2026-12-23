@@ -32,7 +32,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh && ln -s /usr/local/bin/entrypoint.sh 
 ENV APP_ENV=production APP_DEBUG=false APP_BASE_PATH=/app APP_NAME=Breakwater LOG_CHANNEL=stderr \
     SERVER_HOST=0.0.0.0 SERVER_PORT=8080 \
     SESSION_DRIVER=database CACHE_STORE=database QUEUE_CONNECTION=sync \
-    DB_CONNECTION=sqlite DATABASE_URL="sqlite:///app/storage/app/database.sqlite?mode=rwc&journal_mode=wal&synchronous=normal"
+    DB_CONNECTION=sqlite DATABASE_URL="sqlite:///app/storage/app/database.sqlite?mode=rwc&journal_mode=wal&synchronous=full"
 
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

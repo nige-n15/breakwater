@@ -48,6 +48,10 @@ button {
     font-size: 1.05rem;
     font-weight: 700;
 }
+.practice.real {
+    background: #a8300b;
+    color: white;
+}
 .plain {
     padding-inline: 0;
     white-space: nowrap;
@@ -155,6 +159,41 @@ figcaption {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
     gap: 3rem 5rem;
     padding-block: 3rem;
+}
+.live {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    gap: 1rem 5rem;
+    margin-block: 3rem 1rem;
+}
+.live .story {
+    padding-block: 0;
+}
+.live .floor {
+    margin-block: 1rem;
+}
+.decides {
+    padding-block: 1rem 2rem;
+}
+.decides dd {
+    text-align: right;
+}
+.decides dl {
+    max-width: 46rem;
+}
+h3 {
+    margin-top: 2rem;
+    font-size: 1.3rem;
+    font-weight: 700;
+}
+.practice-title {
+    padding-top: 2rem;
+}
+.button.stop {
+    background: #a8300b;
+}
+.keep {
+    margin-left: 1.5rem;
 }
 h2 {
     font-size: 1.6rem;

@@ -1,0 +1,359 @@
+//! Kraken's private API. `place` is the only function that can spend real money.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use hmac::{Hmac, KeyInit, Mac};
+use laravel::Error;
+use laravel::http::client;
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde_json::Value;
+use sha2::{Digest, Sha256, Sha512};
+
+use super::account::{ceil, scaled};
+use super::kraken::field;
+use super::{SCALE, pilot};
+use crate::config::Live;
+
+/// Kraken must refuse an order that reaches it later than this.
+const DEADLINE: i64 = 30;
+
+#[derive(Clone, Debug)]
+pub struct Ticket {
+    pub client_id: String,
+    pub side: String,
+    pub volume: i64,
+    pub limit_price: i64,
+    pub sent_at: i64,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Placed {
+    /// Kraken has it, or may have it. Look it up; never send it again.
+    Sent,
+    /// Kraken definitely did not take it.
+    Refused(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Found {
+    /// Kraken lists no such order.
+    Missing,
+    Working,
+    Done(Done),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Done {
+    pub filled: i64,
+    pub cost: i64,
+    pub fee: i64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Balance {
+    /// Pounds not tied up in other orders.
+    pub free_pounds: i64,
+    pub bitcoin: i64,
+}
+
+/// The hard ceiling on real money, from the environment only.
+pub fn limit() -> laravel::Result<i64> {
+    match laravel::config().section::<Live>().max_gbp {
+        Some(pounds @ 1..=1_000_000) => Ok(pounds * SCALE),
+        _ => Err(Error::msg("LIVE_MAX_GBP is not set, so nothing can be bought")),
+    }
+}
+
+/// Sends an order that trades at once or not at all, up to its limit price.
+pub async fn place(ticket: &Ticket) -> laravel::Result<Placed> {
+    if breaks_limit(ticket)? {
+        return Ok(Placed::Refused("it would break the LIVE_MAX_GBP limit".into()));
+    }
+
+    // A timeout or a garbled answer says nothing about whether the order traded.
+    let Ok(body) = call("AddOrder", &form(ticket)?).await else {
+        return Ok(Placed::Sent);
+    };
+    Ok(match refusal(&body) {
+        Some(why) => Placed::Refused(why),
+        None => Placed::Sent,
+    })
+}
+
+/// Asks Kraken to check an order without trading it. Only a clear yes counts.
+pub async fn rehearse(ticket: &Ticket) -> laravel::Result<()> {
+    if breaks_limit(ticket)? {
+        return Err(Error::msg("The order would break the LIVE_MAX_GBP limit"));
+    }
+    read("AddOrder", &format!("{}&validate=true", form(ticket)?)).await?;
+
+    Ok(())
+}
+
+fn breaks_limit(ticket: &Ticket) -> laravel::Result<bool> {
+    if ticket.side != "buy" {
+        return Ok(false);
+    }
+    let cost = scaled(i128::from(ticket.volume) * i128::from(ticket.limit_price));
+    let fee = ceil(i128::from(cost) * i128::from(pilot::settings()?.fee_bps), 10_000) as i64;
+
+    Ok(cost + fee > limit()?)
+}
+
+fn form(ticket: &Ticket) -> laravel::Result<String> {
+    let deadline = Timestamp::from_second(ticket.sent_at + DEADLINE)?.strftime("%Y-%m-%dT%H%%3A%M%%3A%SZ");
+
+    Ok(format!(
+        "ordertype=limit&timeinforce=IOC&oflags=fciq&pair=XBTGBP&type={}&volume={}&price={}&cl_ord_id={}&deadline={deadline}",
+        ticket.side,
+        decimal(ticket.volume),
+        decimal(ticket.limit_price),
+        ticket.client_id,
+    ))
+}
+
+pub async fn find(client_id: &str) -> laravel::Result<Found> {
+    let search = format!("cl_ord_id={client_id}");
+    // Open first: an order only ever moves from open to closed, so it cannot slip between the two.
+    for (endpoint, key) in [("OpenOrders", "open"), ("ClosedOrders", "closed")] {
+        let result = read(endpoint, &search).await?;
+        let orders = result[key]
+            .as_object()
+            .ok_or_else(|| Error::msg("Kraken sent no order list"))?;
+        let Some(order) = orders.values().find(|order| order["cl_ord_id"] == client_id) else {
+            continue;
+        };
+        let last = matches!(order["status"].as_str(), Some("closed" | "canceled" | "expired"));
+        return if last {
+            Ok(Found::Done(Done {
+                filled: field(&order["vol_exec"])?,
+                cost: field(&order["cost"])?,
+                fee: field(&order["fee"])?,
+            }))
+        } else {
+            Ok(Found::Working)
+        };
+    }
+
+    Ok(Found::Missing)
+}
+
+pub async fn balance() -> laravel::Result<Balance> {
+    let assets = read("BalanceEx", "").await?;
+    // `.F` is the same asset while Kraken pays rewards on it. It can still be traded.
+    let total = |names: [&str; 2], key: &str| -> laravel::Result<i64> {
+        names
+            .iter()
+            .filter_map(|name| assets.get(*name))
+            .map(|asset| held(&asset[key]))
+            .sum()
+    };
+    let pounds = ["ZGBP", "GBP.F"];
+
+    Ok(Balance {
+        free_pounds: total(pounds, "balance")? - total(pounds, "hold_trade")?,
+        bitcoin: total(["XXBT", "XBT.F"], "balance")?,
+    })
+}
+
+/// Refuses a key that can do more than trade, or that works from any address.
+pub async fn check_key() -> laravel::Result<()> {
+    let key = read("GetApiKeyInfo", "").await?;
+    let list = |name: &str| -> Vec<&str> {
+        key[name]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect()
+    };
+    let permissions = list("permissions");
+    let needed = [
+        "query-funds",
+        "query-open-trades",
+        "query-closed-trades",
+        "modify-trades",
+    ];
+    let harmless = ["close-trades", "query-ledger"];
+
+    if let Some(missing) = needed.iter().find(|name| !permissions.contains(name)) {
+        return Err(Error::msg(format!("The Kraken key needs the {missing} permission")));
+    }
+    if let Some(extra) = permissions
+        .iter()
+        .find(|name| !needed.contains(name) && !harmless.contains(name))
+    {
+        return Err(Error::msg(format!(
+            "The Kraken key must not have the {extra} permission. Make a new key without it"
+        )));
+    }
+    if ["valid_until", "query_to"]
+        .iter()
+        .any(|name| key[*name].as_str().is_some_and(|time| time != "0"))
+    {
+        return Err(Error::msg(
+            "The Kraken key must not expire, or the fund could be left unable to sell",
+        ));
+    }
+    if list("ip_allowlist").is_empty() {
+        return Err(Error::msg("The Kraken key must be limited to this server's IP address"));
+    }
+
+    Ok(())
+}
+
+async fn read(endpoint: &str, params: &str) -> laravel::Result<Value> {
+    let mut body = call(endpoint, params).await?;
+    if let Some(why) = first_error(&body) {
+        return Err(Error::msg(format!("Kraken refused {endpoint}: {why}")));
+    }
+
+    Ok(body["result"].take())
+}
+
+async fn call(endpoint: &str, params: &str) -> laravel::Result<Value> {
+    let settings = laravel::config().section::<Live>().clone();
+    let (Some(key), Some(secret)) = (filled(settings.key), filled(settings.secret)) else {
+        return Err(Error::msg("KRAKEN_KEY and KRAKEN_SECRET are not set"));
+    };
+    let path = format!("/0/private/{endpoint}");
+    let nonce = nonce();
+    let body = format!("nonce={nonce}&{params}");
+    let signature = sign(&path, nonce, &body, &secret)?;
+
+    client::post(format!("https://api.kraken.com{path}"))
+        .header("API-Key", &key)
+        .header("API-Sign", &signature)
+        .body(body, "application/x-www-form-urlencoded")
+        .timeout(10.seconds())
+        .ensure_successful()
+        .await?
+        .json()
+        .context("Kraken sent an answer that could not be read")
+}
+
+fn filled(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn sign(path: &str, nonce: u64, body: &str, secret: &str) -> laravel::Result<String> {
+    // The cause is dropped on purpose, so no part of the secret can reach a log.
+    let secret = STANDARD
+        .decode(secret)
+        .map_err(|_| Error::msg("KRAKEN_SECRET is not a valid Kraken private key"))?;
+    let mut mac =
+        Hmac::<Sha512>::new_from_slice(&secret).map_err(|_| Error::msg("KRAKEN_SECRET has a wrong length"))?;
+    mac.update(path.as_bytes());
+    mac.update(&Sha256::digest(format!("{nonce}{body}")));
+
+    Ok(STANDARD.encode(mac.finalize().into_bytes()))
+}
+
+/// Always larger than the last one, even when the clock stands still.
+fn nonce() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = laravel::now().timestamp().as_microsecond().unsigned_abs();
+    let next = |last: u64| now.max(last + 1);
+
+    next(
+        LAST.try_update(Ordering::SeqCst, Ordering::SeqCst, |last| Some(next(last)))
+            .unwrap_or_default(),
+    )
+}
+
+fn first_error(body: &Value) -> Option<String> {
+    let Some(errors) = body["error"].as_array() else {
+        return Some("no error list".into());
+    };
+
+    errors
+        .iter()
+        .map(|error| error.as_str().unwrap_or("unreadable"))
+        // Kraken marks warnings with a W.
+        .find(|error| !error.starts_with('W'))
+        .map(str::to_owned)
+}
+
+/// Why Kraken certainly did not take the order. Any doubt is `None`, so the order is looked up.
+fn refusal(body: &Value) -> Option<String> {
+    const CERTAIN: [&str; 7] = [
+        "EService:Market in",
+        "EOrder:",
+        "EAPI:",
+        "EAuth:",
+        "EGeneral:Invalid arguments",
+        "EGeneral:Permission denied",
+        "EGeneral:Temporary lockout",
+    ];
+
+    first_error(body).filter(|error| CERTAIN.iter().any(|start| error.starts_with(start)))
+}
+
+/// Balances have more decimals than orders. Anything below 0.00000001 is dropped.
+fn held(value: &Value) -> laravel::Result<i64> {
+    let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+    let text = match text.split_once('.') {
+        Some((whole, fraction)) if fraction.is_ascii() => {
+            format!("{whole}.{}", &fraction[..fraction.len().min(8)])
+        }
+        _ => text,
+    };
+
+    super::kraken::amount(&text)
+}
+
+fn decimal(amount: i64) -> String {
+    format!("{}.{:08}", amount / SCALE, amount % SCALE)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn signs_exactly_like_krakens_published_example() {
+        let secret = "kQH5HW/8p1uGOVjbgWA7FunAmGO8lsSUXNsu3eow76sz84Q18fWxnyRzBHCd3pd5nE9qa99HAZtuZuj6F1huXg==";
+        let body = "nonce=1616492376594&ordertype=limit&pair=XBTUSD&price=37500&type=buy&volume=1.25";
+        assert_eq!(
+            sign("/0/private/AddOrder", 1_616_492_376_594, body, secret).unwrap(),
+            "4/dpxb3iT4tp/ZCVEwSnEsLxx0bqyhLpdfOpc6fn7OR8+UClSV5n9E6aSS8MPtnRfp32bAb0nmbRn6H8ndwLUQ=="
+        );
+        let problem = sign("/", 1, "", "not*base64").unwrap_err();
+        assert!(!format!("{problem:?}").contains("not*base64"));
+    }
+
+    #[test]
+    fn only_certain_refusals_count_as_not_placed() {
+        for sure in [
+            "EService:Market in cancel_only mode",
+            "EOrder:Insufficient funds",
+            "EAPI:Invalid key",
+        ] {
+            assert_eq!(refusal(&json!({ "error": [sure] })).as_deref(), Some(sure));
+        }
+        for unsure in [
+            "EService:Deadline elapsed",
+            "EService:Unavailable",
+            "EGeneral:Internal error",
+            "ENew:Thing",
+        ] {
+            assert_eq!(refusal(&json!({ "error": [unsure] })), None, "{unsure}");
+        }
+        assert_eq!(refusal(&json!({ "error": [], "result": { "txid": ["A"] } })), None);
+    }
+
+    #[test]
+    fn reads_balances_with_extra_decimals_and_writes_exact_ones() {
+        assert_eq!(held(&json!("0.0041900299")).unwrap(), 419_002);
+        assert_eq!(held(&json!(25435.21)).unwrap(), 2_543_521_000_000);
+        assert!(held(&json!("-1.0")).is_err() && held(&Value::Null).is_err());
+        assert_eq!(decimal(419_002), "0.00419002");
+    }
+}

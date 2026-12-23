@@ -1,7 +1,11 @@
 pub mod account;
+pub mod broker;
 pub mod kraken;
+pub mod live;
 pub mod pilot;
 
 /// Money and Bitcoin are whole numbers scaled by 10^8, never floats.
 pub const SCALE: i64 = 100_000_000;
 pub const DAY: i64 = 86_400;
+/// How often the pots and the real fund are checked.
+pub const CHECK_MINUTES: i64 = 5;

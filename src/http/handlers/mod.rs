@@ -1,1 +1,3 @@
-pub mod welcome;
+pub mod buying;
+pub mod home;
+pub mod session;

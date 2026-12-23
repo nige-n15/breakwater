@@ -1,14 +1,303 @@
 @import 'tailwindcss';
+@import '@fontsource/lexend/400.css';
+@import '@fontsource/lexend/700.css';
 
 @source '../js';
 
-@source not '../../src';
-@source not '../../storage';
-@source not '../../target';
+button {
+    cursor: pointer;
+}
 
-@theme {
-    --font-sans:
-        'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
-    --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+.page {
+    --sky: #dcecf5;
+    --ink: #0c2333;
+    --sea: #1f6f8f;
+    --deep: #0f4a66;
+    --buoy: #e8501f;
+    --quiet: #3d5566;
+    min-height: 100vh;
+    background: white;
+    color: var(--ink);
+    font:
+        1.25rem/1.5 'Lexend',
+        sans-serif;
+}
+.wrap {
+    max-width: 62rem;
+    margin-inline: auto;
+    padding-inline: 1.25rem;
+}
+.sky {
+    background: var(--sky);
+}
+.top {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding-block: 1.25rem;
+}
+.brand {
+    font-size: 1.4rem;
+}
+.practice {
+    white-space: nowrap;
+    margin-right: auto;
+    padding: 0.15rem 0.75rem;
+    border-radius: 99px;
+    background: #ffd34d;
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+.plain {
+    padding-inline: 0;
+    white-space: nowrap;
+    min-height: 48px;
+    color: var(--ink);
+    text-decoration: underline;
+}
+.intro {
+    padding-block: 2rem 2.5rem;
+}
+.hello {
+    font-size: 1.5rem;
+}
+h1 {
+    max-width: 20ch;
+    margin-block: 0.25rem 1rem;
+    font-size: clamp(2.4rem, 7vw, 4.25rem);
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+}
+.why {
+    max-width: 44ch;
+    font-size: 1.4rem;
+}
+.problem {
+    max-width: 44ch;
+    margin-bottom: 1rem;
+    padding: 0.9rem 1.1rem;
+    border-left: 6px solid var(--buoy);
+    background: white;
+    font-weight: 700;
+}
+.sea {
+    background: var(--deep);
+}
+.chart {
+    position: relative;
+    background: var(--sky);
+}
+.sea svg {
+    display: block;
+    width: 100%;
+    height: clamp(200px, 32vw, 340px);
+}
+.water {
+    fill: var(--sea);
+}
+.surface,
+.price,
+.halo {
+    fill: none;
+    stroke: white;
+    stroke-width: 3;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+}
+.halo {
+    stroke-width: 9;
+}
+.price {
+    stroke: var(--buoy);
+    stroke-width: 4.5;
+}
+.buoy {
+    position: absolute;
+    left: 96%;
+    width: 28px;
+    height: 28px;
+    translate: -50% -50%;
+    border: 4px solid white;
+    border-radius: 50%;
+    background: var(--buoy);
+}
+figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 2rem;
+    padding-block: 1rem;
+    color: white;
+}
+.span {
+    margin-left: auto;
+}
+.key {
+    display: inline-block;
+    width: 0.9em;
+    height: 0.9em;
+    margin-right: 0.5em;
+    border-radius: 3px;
+    vertical-align: -0.08em;
+}
+.price-key {
+    background: var(--buoy);
+}
+.water-key {
+    border: 2px solid white;
+    background: var(--sea);
+}
+.cash-key {
+    background: #a9c6d6;
+}
+.pots {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    gap: 3rem 5rem;
+    padding-block: 3rem;
+}
+h2 {
+    font-size: 1.6rem;
+    font-weight: 700;
+}
+.note {
+    color: var(--quiet);
+}
+.value {
+    margin-top: 1rem;
+    font-size: 3.25rem;
+    font-weight: 700;
+    line-height: 1.1;
+}
+.change {
+    font-weight: 700;
+}
+.up {
+    color: #14663b;
+}
+.down {
+    color: #a8300b;
+}
+.split {
+    height: 1.25rem;
+    margin-block: 1.25rem 0.5rem;
+    overflow: hidden;
+    border-radius: 4px;
+    background: #a9c6d6;
+}
+.split span {
+    display: block;
+    height: 100%;
+    background: var(--buoy);
+}
+dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-block: 0.6rem;
+    border-bottom: 1px solid #c4d3dc;
+}
+dd {
+    font-weight: 700;
+}
+.story {
+    padding-block: 1rem 3rem;
+}
+.story li {
+    display: grid;
+    grid-template-columns: 8.5rem 1fr;
+    gap: 1rem;
+    padding-block: 0.75rem;
+}
+.story time {
+    font-weight: 700;
+}
+footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 1rem 3rem;
+    padding-block: 1.5rem 3rem;
+    color: var(--quiet);
+}
+footer p {
+    max-width: 46ch;
+}
+.page a {
+    text-decoration: underline;
+}
+:is(a, button, input):focus-visible {
+    outline: 4px solid var(--buoy);
+    outline-offset: 3px;
+}
+@media (max-width: 34rem) {
+    .top {
+        gap: 0.6rem;
+        font-size: 1.1rem;
+    }
+    .brand {
+        font-size: 1.2rem;
+    }
+    .practice {
+        font-size: 0.95rem;
+    }
+    .story li {
+        grid-template-columns: 1fr;
+        gap: 0;
+    }
+    .span {
+        margin-left: 0;
+    }
+}
+
+.button {
+    min-height: 56px;
+    padding: 0.75rem 1.75rem;
+    border-radius: 8px;
+    background: var(--deep);
+    color: white;
+    font-weight: 700;
+}
+.why + .button {
+    margin-top: 1.5rem;
+}
+.button:disabled {
+    opacity: 0.6;
+}
+.door {
+    padding: clamp(2rem, 12vh, 8rem) max(1.25rem, calc(50vw - 14rem));
+    background: var(--sky);
+}
+.door h1 {
+    margin-block: 1.5rem;
+    font-size: 2.4rem;
+}
+.door form {
+    display: grid;
+    gap: 1.5rem;
+}
+.door label {
+    font-weight: 700;
+}
+.door input:not([type='checkbox']) {
+    display: block;
+    width: 100%;
+    margin-top: 0.4rem;
+    padding: 0.8rem 1rem;
+    border: 2px solid var(--quiet);
+    border-radius: 8px;
+    background: white;
+    font-weight: 400;
+}
+.door .tick {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 48px;
+    font-weight: 400;
+}
+.door .tick input {
+    width: 1.75rem;
+    height: 1.75rem;
+    accent-color: var(--deep);
 }

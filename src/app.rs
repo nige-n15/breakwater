@@ -1,9 +1,10 @@
 use laravel::foundation::ApplicationBuilder;
+use laravel::prelude::*;
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{HandleInertiaRequests, example_middleware};
+use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
-use crate::routes;
+use crate::{routes, trading};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -15,17 +16,22 @@ pub fn configure() -> ApplicationBuilder {
             auth.session::<model::Users<User>>();
         })
         .with_routing(|routing, _| {
-            routing
-                .web(routes::web::routes)
-                .api(routes::api::routes)
-                .channels(routes::channels::routes)
-                .health("/up");
+            routing.web(routes::web::routes).health("/up");
         })
         .with_middleware(|middleware, _| {
+            // Coolify's proxy is the only way in, and its address changes between deploys.
+            middleware.trust_proxies(["*"]);
             middleware.web(|web| {
-                web.append(inertia::middleware(HandleInertiaRequests))
-                    .append(example_middleware);
+                web.append(inertia::middleware(HandleInertiaRequests));
             });
+        })
+        // Runs inside the web server, so there is no separate scheduler to host.
+        .with_ticks(|ticks, _| {
+            ticks
+                .every(5.minutes(), trading::pilot::tick)
+                .name("pilot")
+                .immediately()
+                .when(|host| host.is_server());
         })
 }
 

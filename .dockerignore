@@ -1,0 +1,14 @@
+.git
+.github
+.agents
+.DS_Store
+.env
+.env.*
+node_modules
+target
+public/build
+public/hot
+storage
+tests
+docs
+*.sqlite*

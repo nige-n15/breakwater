@@ -1,21 +1,20 @@
 interface Props {
-    error: {
-        status: number;
-        message: string;
-    };
+    error: { status: number; message: string };
 }
 
-export default function Error({ error }: Props) {
+const words: Record<number, string> = {
+    403: 'Your account can look but not make changes.',
+    404: "That page doesn't exist.",
+    503: 'Breakwater is being updated. Try again in a minute.',
+};
+
+export default function ErrorPage({ error }: Props) {
     return (
-        <>
-            <div className="flex min-h-screen items-center justify-center bg-white px-6 text-[#1b1b18]">
-                <main className="flex items-center gap-4 text-[#706f6c]">
-                    <span className="border-r border-[#1b1b18]/10 pr-4 text-lg font-medium text-[#1b1b18]">
-                        {error.status}
-                    </span>
-                    <p className="text-sm">{error.message}</p>
-                </main>
-            </div>
-        </>
+        <main className="page door">
+            <h1>{words[error.status] ?? 'Something went wrong. Try again in a minute.'}</h1>
+            <p>
+                <a href="/">Back to your pots</a>
+            </p>
+        </main>
     );
 }

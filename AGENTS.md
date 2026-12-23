@@ -4,17 +4,18 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 
 ## Project Layout
 
-- `src/app.rs` — Application configuration (`Application::configure()`), migrations, auth, routing, and middleware.
-- `src/routes/` — Route definitions (`web.rs`, `api.rs`, `channels.rs`).
-- `src/http/handlers/` — Request handlers organized by resource.
-- `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
-- `src/models/` — Database models and factories.
-- `src/config/` — Application configuration structs.
-- `src/console/` — Console commands.
-- `src/events/` & `src/listeners/` — Application events and listeners.
-- `database/migrations/` — Database migrations.
-- `resources/js/pages/` — Inertia React page components.
-- `tests/` — Feature and direct component tests (`#[laravel::test]`).
+- `src/app.rs` — Application configuration, including the five-minute timer that runs the pots.
+- `src/trading/` — The rule and limits (`account.rs`), Kraken's public prices (`kraken.rs`) and the timed job (`pilot.rs`).
+- `src/http/`, `src/routes/web.rs` — Pages and actions. Every signed-in route goes through `block_read_only_changes`.
+- `src/console/mod.rs` — Commands. Accounts are only ever created here.
+- `resources/js/pages/` — React pages, written for a 68-year-old reader: large text, plain English, problems first.
+- `tests/`, `tests/frontend/` — Behaviour tests.
+- `docs/roadmap.md` — What comes next, and the gates before real money.
+
+## Trading safety
+
+- Practice money only. Do not add order placement, private Kraken calls or an API key before the gates in `docs/roadmap.md` are met.
+- Never ask for, print or commit a real key. Money is whole numbers scaled by 10^8, never floats.
 
 ## Commands
 

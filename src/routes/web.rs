@@ -1,9 +1,23 @@
+use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::welcome;
+use crate::http::handlers::{buying, home, session};
+use crate::http::middleware::block_read_only_changes;
 
 pub fn routes(route: &mut Router) {
-    route.get("/", welcome::show);
+    route.middleware(RedirectIfAuthenticated).group(|route| {
+        route.get("/login", session::create);
+        route.post("/login", session::store);
+    });
+
+    route
+        .middleware((Authenticate, block_read_only_changes))
+        .group(|route| {
+            route.get("/", home::show);
+            route.put("/buying", buying::update);
+        });
+    // Outside the group so read-only people can sign out.
+    route.post("/logout", session::destroy).middleware(Authenticate);
 
     route.fallback(async || laravel::abort(404));
 }

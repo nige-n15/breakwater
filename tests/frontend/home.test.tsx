@@ -1,0 +1,85 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+import Home, { type Props } from '../../resources/js/pages/Home';
+
+vi.mock('@inertiajs/react', () => ({ router: {}, usePoll: vi.fn() }));
+
+const day = 1781049600;
+const market = Array.from({ length: 120 }, (_, i) => ({ day: day + i * 86400, close: 50000 + i * 10, average: 50000 }));
+const pot = (size: number, more = {}) => ({
+    size,
+    start: 200,
+    value: 200,
+    cash: 200,
+    bitcoin: 0,
+    locked: false,
+    lockAt: 130,
+    since: day,
+    ...more,
+});
+const props: Props = {
+    name: 'Wayne Smith',
+    canChange: false,
+    buying: true,
+    updated: day,
+    stale: false,
+    signal: { ...market[119], rising: true },
+    market,
+    pots: [
+        pot(25, { value: 210, cash: 150, bitcoin: 60 }),
+        pot(55, { value: 188.5, cash: 90, bitcoin: 98.5, lockAt: 100 }),
+    ],
+    trades: [{ id: 1, size: 25, time: day, side: 'Buy', amount: 49.6, fee: 0.4 }],
+};
+const text = (more: Partial<Props> = {}) =>
+    renderToStaticMarkup(<Home {...props} {...more} />)
+        .replaceAll('&#x27;', "'")
+        .replace(/<[^>]*>/g, '');
+const nothing = { pots: [], market: [], signal: null, trades: [], updated: null };
+
+describe('home', () => {
+    it('says in plain words what the money is doing and how far it can fall', () => {
+        const page = text();
+        for (const words of [
+            'Wayne.',
+            'Practice money',
+            "You're holding some Bitcoin.",
+            'above its 50-day average',
+            '£210.00',
+            'Up £10.00',
+            'Down £11.50',
+            '£100.00',
+            'Bought £49.60 of Bitcoin',
+        ]) {
+            expect(page).toContain(words);
+        }
+        expect(page).not.toMatch(/Smith|NaN|undefined/);
+    });
+
+    it('explains waiting in cash', () => {
+        const signal = { day, close: 40000, average: 50000, rising: false };
+        const page = text({ signal, pots: [pot(25), pot(55)], trades: [] });
+        expect(page).toContain('20% below its 50-day average');
+        expect(page).toContain('will buy after a day');
+        expect(text({ signal, buying: false })).not.toContain('will buy after a day');
+        expect(page).toContain('No trades yet');
+        expect(page).toContain('Level with where it started');
+    });
+
+    it('puts problems first', () => {
+        expect(text({ stale: true })).toContain('out of date');
+        expect(text({ buying: false })).toContain('Buying is paused');
+        expect(text({ pots: [pot(25, { locked: true })] })).toContain('reached its drop limit');
+        expect(text({ ...nothing, buying: false })).toContain("hasn't started");
+        expect(text(nothing)).toContain('about to start');
+    });
+
+    it('offers changes only to people who can make them', () => {
+        expect(text()).not.toContain('Pause buying');
+        expect(text({ ...nothing, buying: false })).not.toContain('Start the practice run');
+        expect(text({ canChange: true })).toContain('Pause buying');
+        expect(text({ canChange: true, buying: false })).toContain('Resume buying');
+        expect(text({ ...nothing, canChange: true, buying: false })).toContain('Start the practice run');
+    });
+});

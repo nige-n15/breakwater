@@ -9,11 +9,12 @@ pub struct User {
     pub id: u64,
     pub name: String,
     pub email: String,
-    pub email_verified_at: Option<Timestamp>,
     #[serde(skip)]
     pub password: PasswordHash,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
+    /// Can look at everything but change nothing.
+    pub read_only: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -26,12 +27,8 @@ impl UserFactory {
         create!(User {
             name: fake.name(),
             email: fake.unique().email(),
-            email_verified_at: laravel::now(),
             password: "password",
+            read_only: true,
         })
-    }
-
-    pub fn unverified(self) -> Self {
-        self.state(|user, _| user.email_verified_at(None::<Timestamp>))
     }
 }

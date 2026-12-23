@@ -1,0 +1,33 @@
+# Roadmap: from two practice pots to a bot platform
+
+The aim is a platform where you set up as many trading bots as you like, and someone like Wayne, 68, can see at a glance what they are doing. It is hosted on one Coolify server.
+
+## What already fits
+
+- Each pot is a database row with its own size, drop limit, money and history. Pots do not affect each other.
+- `trading/account.rs` applies every limit in one place and does not know which rule asked for the trade.
+- `trading/kraken.rs` is the only code that talks to an exchange.
+- Accounts are either read-only or full access.
+
+## Steps, in order
+
+Build each step when the one before it is in use. Each is small enough for one pull request.
+
+1. **Bots instead of pots.** Rename `pots` to `bots`. Add `name`, `rule`, `settings` (JSON), `decides_on` and `trades_on`. The two pots become the first two bots. `PILOT_POTS` goes away.
+2. **A screen to set up a bot.** Full-access people can create, pause and retire bots. Money rules are fixed at creation, so results stay comparable. A changed rule is a new bot.
+3. **More rules.** Turn `rising()` into a `Rule` enum with its own typed settings, starting with the average's length. Every rule gets the same completed prices and answers one question: hold or not?
+4. **Backtest before start.** Run a new bot over past prices with the same `Account::step` that trades it. Show return, worst drop and number of trades beside simply holding Bitcoin. Keep the newest data untouched until a rule is final.
+5. **More markets.** Read tick size and precision from Kraken for each pair instead of assuming BTC/GBP's.
+6. **Alerts.** Email when a bot trades, reaches its drop limit or stops updating.
+7. **Real money.** Only after the gates below.
+
+Move to PostgreSQL if there is ever more than one replica, or if many bots start to wait for the database.
+
+## Gates before real money
+
+- Pass marks are written down **before** testing the rule on prices it has not seen, and it passes.
+- Two-factor sign-in works.
+- `LIVE_MAX_GBP` (first value `200`) is a hard ceiling on all real money in all bots. It is checked in the one function that can place an order. If it is missing, nothing trades. No screen can raise it.
+- Orders are tested against a pretend Kraken first, including timeouts. An order with an unknown result is looked up, never sent again blindly.
+- There is an emergency stop, and real and practice bots cannot be mistaken for each other.
+- The Kraken key cannot withdraw money, is locked to the server's address and exists only in Coolify.

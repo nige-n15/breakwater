@@ -231,6 +231,8 @@ async fn the_home_page_shows_the_pots_the_reason_and_the_worst_case(app: Applica
         .equals("stale", false)
         .equals("pots.1.size", 55)
         .equals("pots.1.lockAt", 100.0)
+        .equals("stopped", false)
+        .equals("floor", 312.0)
         .has_count("market", 120)
         .has_count("trades", 2);
     app.travel(1.hour());
@@ -239,5 +241,43 @@ async fn the_home_page_shows_the_pots_the_reason_and_the_worst_case(app: Applica
         .await
         .assert_inertia()
         .equals("stale", true);
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_fund_sells_everything_at_its_floor_and_stays_out_until_restarted_by_hand(
+    app: Application,
+) -> laravel::Result<()> {
+    let market = market(&app).await?;
+    market.closes(ending(50_001));
+    pilot::tick().await?;
+    // Together the pots lose just under 22%, then just over.
+    market.price(18_500);
+    app.travel(5.minutes());
+    pilot::tick().await?;
+    assert_eq!(trades("Sell").await?, 0);
+    market.price(17_500);
+    app.travel(5.minutes());
+    pilot::tick().await?;
+    assert_eq!(trades("Sell").await?, 2);
+    assert!(pots().await?.iter().all(|pot| pot.units == 0));
+    assert!(Control::find_or_fail(1).await?.stopped);
+
+    // Neither a new day nor the resume button gets round it.
+    buying(true).await?;
+    app.travel(1.day());
+    pilot::tick().await?;
+    assert_eq!(trades("Buy").await?, 2);
+
+    app.command("fund:restart")
+        .expects_confirmation("The fund hit its floor and sold everything. Start buying again?", true)
+        .await
+        .assert_successful();
+    app.travel(1.day());
+    pilot::tick().await?;
+    assert_eq!(trades("Buy").await?, 4);
+    // The floor now counts from the lower value, so it has not tripped again.
+    assert!(!Control::find_or_fail(1).await?.stopped);
+    app.command("fund:restart").await.assert_failed();
     Ok(())
 }

@@ -18,6 +18,7 @@ pub fn configure() -> ApplicationBuilder {
             ("FEATURE_STORE", "memory"),
             ("INERTIA_SSR", "false"),
             ("MAIL_MAILER", "log"),
+            ("FUND_MAX_LOSS", "22"),
             ("PILOT_CAPITAL", "200"),
             ("PILOT_FEE_BPS", "80"),
             ("PILOT_POTS", "25:35,55:50"),

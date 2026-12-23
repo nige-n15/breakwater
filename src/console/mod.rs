@@ -111,6 +111,19 @@ async fn unlock(size: i64, console: &mut Console) -> laravel::Result<u8> {
     Ok(0)
 }
 
+/// Let the fund buy again after it hit its floor and sold everything.
+#[command("fund:restart")]
+async fn restart(console: &mut Console) -> laravel::Result<u8> {
+    let question = "The fund hit its floor and sold everything. Start buying again?";
+    if !console.confirm(question).default(false).await? {
+        return Ok(1);
+    }
+    pilot::restart().await?;
+    console.success("The fund can buy again. Its floor now counts from today's value.");
+
+    Ok(0)
+}
+
 async fn set_buying(buying: bool) -> laravel::Result<()> {
     let mut control = Control::find_or_fail(1).await?;
     update!(control { buying: buying }).await?;

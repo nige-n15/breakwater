@@ -13,6 +13,7 @@ One container runs everything: the site, the database file and the five-minute t
    | `APP_URL` | The public `https://` address |
    | `PILOT_CAPITAL` | Pounds in each new practice pot. Default `200` |
    | `PILOT_POTS` | `size:drop limit` in percent. Default `25:35,55:50` |
+   | `FUND_MAX_LOSS` | Percent all pots together may lose before everything is sold. Default `22` |
    | `PILOT_FEE_BPS` | Kraken's fee in hundredths of a percent. Default `80` |
 
    Changing the pot settings never alters pots that already exist.
@@ -30,6 +31,7 @@ One container runs everything: the site, the database file and the five-minute t
 | --- | --- |
 | `breakwater pilot:start` / `pilot:pause` | Allow or pause buying |
 | `breakwater pilot:unlock 55` | Let the 55% pot buy again after its drop limit |
+| `breakwater fund:restart` | Let the fund buy again after its floor. The floor then counts from the lower value |
 | `breakwater user:add someone@example.com` | Also resets that person's password and signs them out |
 
 Do not add a Kraken key. Nothing reads one yet. See `docs/roadmap.md`.

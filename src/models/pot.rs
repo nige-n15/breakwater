@@ -5,6 +5,10 @@ use laravel::model::{BelongsTo, model};
 pub struct Control {
     pub id: i64,
     pub buying: bool,
+    /// The fund hit its floor. Only `fund:restart` clears this.
+    pub stopped: bool,
+    /// What the floor is measured from.
+    pub fund_start: i64,
     pub ticked_at: i64,
 }
 

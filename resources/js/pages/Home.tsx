@@ -30,6 +30,8 @@ export interface Props {
     name: string;
     canChange: boolean;
     buying: boolean;
+    stopped: boolean;
+    floor: number;
     updated: number | null;
     stale: boolean;
     signal: (Day & { rising: boolean }) | null;
@@ -58,13 +60,16 @@ function headline({ pots, buying }: Props) {
     return pots.some((pot) => pot.bitcoin > 0) ? "You're holding some Bitcoin." : 'Your money is waiting in cash.';
 }
 
-function problems({ stale, updated, pots, buying }: Props) {
+function problems({ stale, updated, pots, buying, stopped }: Props) {
     const found: string[] = [];
+    if (stopped) {
+        found.push('The fund hit its floor, so the pots sell everything and stay in cash until it has been reviewed.');
+    }
     if (stale && updated) {
         const last = when(updated, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
         found.push(`These figures are out of date. They were last updated on ${last}.`);
     }
-    if (pots.length && !buying) {
+    if (pots.length && !buying && !stopped) {
         found.push('Buying is paused. Bitcoin already held will still be sold when the rule says so.');
     }
     for (const pot of pots.filter((pot) => pot.locked)) {
@@ -73,7 +78,7 @@ function problems({ stale, updated, pots, buying }: Props) {
     return found;
 }
 
-function reason({ signal, buying }: Props) {
+function reason({ signal, buying, stopped }: Props) {
     if (!signal) {
         return buying
             ? 'The pots will appear here within five minutes.'
@@ -81,6 +86,9 @@ function reason({ signal, buying }: Props) {
     }
     const gap = Math.abs((signal.close / signal.average - 1) * 100).toFixed(0);
     const finished = `Bitcoin finished ${marketDay(signal.day)} ${gap}%`;
+    if (stopped) {
+        return `${finished} ${signal.rising ? 'above' : 'below'} its 50-day average.`;
+    }
     return signal.rising
         ? `${finished} above its 50-day average. While it stays above, the pots hold some.`
         : `${finished} below its 50-day average.${buying ? ' The pots will buy after a day that finishes above it.' : ''}`;
@@ -88,7 +96,7 @@ function reason({ signal, buying }: Props) {
 
 export default function Home(props: Props) {
     usePoll(60_000);
-    const { name, canChange, buying, updated, signal, market, pots, trades } = props;
+    const { name, canChange, buying, stopped, floor, updated, signal, market, pots, trades } = props;
 
     return (
         <div className="page">
@@ -128,6 +136,9 @@ export default function Home(props: Props) {
                                 <PotCard key={pot.size} pot={pot} />
                             ))}
                         </div>
+                        <p className="wrap">
+                            The pots sell everything if together they fall to <b>{pounds(floor)}</b>.
+                        </p>
                         <div className="wrap story">
                             <h2>What has happened</h2>
                             <Story trades={trades} />
@@ -141,7 +152,7 @@ export default function Home(props: Props) {
                     No real money is being used. Prices come from Kraken, and each trade includes an estimated fee.
                     {updated && ` Last updated at ${when(updated, { hour: '2-digit', minute: '2-digit' })}.`}
                 </p>
-                {canChange && pots.length > 0 && (
+                {canChange && pots.length > 0 && !stopped && (
                     <button className="plain" onClick={() => setBuying(!buying)}>
                         {buying ? 'Pause buying' : 'Resume buying'}
                     </button>

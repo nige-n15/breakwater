@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::models::{Control, Pot, Trade, User};
-use crate::trading::kraken;
+use crate::trading::{kraken, pilot};
 
 const SCALE: f64 = crate::trading::SCALE as f64;
 
@@ -57,13 +57,16 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
     let updated = pots.iter().map(|pot| pot.marked_at).max();
     let now = laravel::now().timestamp().as_second();
     let (signal, market) = market().await?;
+    let control = Control::find_or_fail(1).await?;
 
     Ok(inertia::render(
         "Home",
         props! {
             name => &user.name,
             canChange => !user.read_only,
-            buying => Control::find_or_fail(1).await?.buying,
+            buying => control.buying,
+            stopped => control.stopped,
+            floor => money(pilot::floor(control.fund_start)?),
             updated => updated,
             stale => updated.is_some_and(|updated| now - updated > 900),
             signal => signal,

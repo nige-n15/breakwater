@@ -22,6 +22,8 @@ const props: Props = {
     name: 'Wayne Smith',
     canChange: false,
     buying: true,
+    stopped: false,
+    floor: 312,
     updated: day,
     stale: false,
     signal: { ...market[119], rising: true },
@@ -73,6 +75,13 @@ describe('home', () => {
         expect(text({ pots: [pot(25, { locked: true })] })).toContain('reached its drop limit');
         expect(text({ ...nothing, buying: false })).toContain("hasn't started");
         expect(text(nothing)).toContain('about to start');
+    });
+
+    it('explains the fund floor and never offers to resume past it', () => {
+        expect(text()).toContain('sell everything if together they fall to £312.00');
+        const page = text({ stopped: true, buying: true, canChange: true });
+        expect(page).toContain('The fund hit its floor');
+        expect(page).not.toMatch(/Resume buying|Pause buying|will buy after/);
     });
 
     it('offers changes only to people who can make them', () => {

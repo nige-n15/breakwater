@@ -11,6 +11,10 @@ pub struct Pilot {
     #[env("PILOT_POTS", default = "25:35,55:50")]
     pub pots: String,
 
+    /// Percent the whole fund may lose before everything is sold.
+    #[env("FUND_MAX_LOSS", default = 22)]
+    pub max_loss: i64,
+
     /// Kraken's taker fee in hundredths of a percent.
     #[env("PILOT_FEE_BPS", default = 80)]
     pub fee_bps: i64,

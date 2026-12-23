@@ -33,16 +33,44 @@ pub async fn tick() -> laravel::Result<()> {
         update!(control { ticked_at: now }).await?;
         control.refresh().await?;
 
-        if control.buying {
+        if control.buying && !control.stopped {
             open_missing_pots(now).await?;
         }
-        for pot in Pot::query().order_by(Pot::size).get().await? {
-            step(pot, quote, rising, control.buying, now).await?;
+        control.refresh().await?;
+        let pots = Pot::query().order_by(Pot::size).get().await?;
+        let total = pots.iter().map(|pot| account(pot).value(quote.bid)).sum::<i64>();
+        if !pots.is_empty() && !control.stopped && total <= floor(control.fund_start)? {
+            tracing::error!("The fund hit its floor. Selling everything");
+            update!(control { stopped: true }).await?;
+        }
+        for pot in pots {
+            step(pot, quote, rising, &control, now).await?;
         }
 
         Ok(())
     })
     .await
+}
+
+/// The value at which every pot is sold.
+pub fn floor(fund_start: i64) -> laravel::Result<i64> {
+    Ok((i128::from(fund_start) * i128::from(100 - settings()?.max_loss) / 100) as i64)
+}
+
+/// Lets the fund buy again after its floor. The floor then counts from today's value.
+pub async fn restart() -> laravel::Result<()> {
+    let mut control = Control::find_or_fail(1).await?;
+    if !control.stopped {
+        return Err(Error::msg("The fund has not hit its floor"));
+    }
+    let total = Pot::all().await?.iter().map(|pot| pot.value).sum::<i64>();
+    update!(control {
+        stopped: false,
+        fund_start: total
+    })
+    .await?;
+
+    Ok(())
 }
 
 /// Lets a pot buy again. Its drop limit then counts from today's value.
@@ -62,23 +90,23 @@ pub async fn unlock(size: i64) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn step(mut pot: Pot, quote: Quote, rising: bool, buying: bool, now: i64) -> laravel::Result<()> {
+async fn step(mut pot: Pot, quote: Quote, rising: bool, control: &Control, now: i64) -> laravel::Result<()> {
     let today = kraken::today();
     let due = pot.decided_day.is_none_or(|day| day < today);
     let rules = Rules {
         size: pot.size,
         max_drop: pot.max_drop,
         fee_bps: settings()?.fee_bps,
-        buying,
+        buying: control.buying,
     };
-    let mut account = Account {
-        cash: pot.cash,
-        units: pot.units,
-        fees: pot.fees,
-        peak: pot.peak,
-        locked: pot.locked,
+    let mut account = account(&pot);
+    // At the floor, sell at once and keep out of the market whatever the rule says.
+    let signal = if control.stopped {
+        Some(false)
+    } else {
+        due.then_some(rising)
     };
-    let outcome = account.step(quote, rules, due.then_some(rising));
+    let outcome = account.step(quote, rules, signal);
 
     if let Outcome::Filled(fill) = outcome {
         create!(Trade {
@@ -136,6 +164,16 @@ async fn step(mut pot: Pot, quote: Quote, rising: bool, buying: bool, now: i64) 
     Ok(())
 }
 
+fn account(pot: &Pot) -> Account {
+    Account {
+        cash: pot.cash,
+        units: pot.units,
+        fees: pot.fees,
+        peak: pot.peak,
+        locked: pot.locked,
+    }
+}
+
 async fn open_missing_pots(now: i64) -> laravel::Result<()> {
     let settings = settings()?;
     let capital = settings.capital * SCALE;
@@ -158,6 +196,8 @@ async fn open_missing_pots(now: i64) -> laravel::Result<()> {
             marked_at: now,
         })
         .await?;
+        let mut control = Control::find_or_fail(1).await?;
+        update!(control { fund_start += capital }).await?;
     }
 
     Ok(())
@@ -165,9 +205,12 @@ async fn open_missing_pots(now: i64) -> laravel::Result<()> {
 
 fn settings() -> laravel::Result<Pilot> {
     let settings = laravel::config().section::<Pilot>().clone();
-    if !(10..=1_000_000).contains(&settings.capital) || !(0..=1_000).contains(&settings.fee_bps) {
+    if !(10..=1_000_000).contains(&settings.capital)
+        || !(0..=1_000).contains(&settings.fee_bps)
+        || !(1..=99).contains(&settings.max_loss)
+    {
         return Err(Error::msg(
-            "PILOT_CAPITAL must be 10 to 1000000 and PILOT_FEE_BPS 0 to 1000",
+            "PILOT_CAPITAL must be 10 to 1000000, PILOT_FEE_BPS 0 to 1000 and FUND_MAX_LOSS 1 to 99",
         ));
     }
 

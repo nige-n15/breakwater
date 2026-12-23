@@ -65,6 +65,23 @@ jobs:
 
             - name: Test
               run: npm test
+              env:
+                  # The tests load the Vite config but never start its dev server.
+                  LARAVEL_BYPASS_ENV_CHECK: 1
 
             - name: Build assets
               run: npm run build
+
+    container:
+        name: Container
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: Build
+              run: docker build -t breakwater .
+
+            - name: Start and check health
+              run: |
+                  docker run -d --name breakwater -p 8080:8080 -e APP_KEY="base64:$(openssl rand -base64 32)" -e APP_URL=http://localhost:8080 breakwater
+                  curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8080/up > /dev/null || { docker logs breakwater; exit 1; }

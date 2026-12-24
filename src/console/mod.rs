@@ -1,7 +1,7 @@
 use laravel::console::{Console, command};
 use laravel::model::{create, update};
 
-use crate::models::{Control, User};
+use crate::models::{Control, Settings, User};
 use crate::trading::{SCALE, broker, kraken, live, pilot};
 
 /// Add someone who can sign in, or reset their password.
@@ -137,10 +137,10 @@ async fn check_live(console: &mut Console) -> laravel::Result<()> {
 #[command("live:start")]
 async fn start_live(console: &mut Console) -> laravel::Result<u8> {
     let pounds = broker::limit()? / SCALE;
+    let size = Settings::current().await?.size;
     console.line(format!(
-        "The limit is £{pounds}. Each buy puts up to {}% of the fund into Bitcoin, at most £{}.",
-        live::SIZE,
-        pounds * live::SIZE / 100
+        "The limit is £{pounds}. Each buy puts up to {size}% of the fund into Bitcoin, at most £{}.",
+        pounds * size / 100
     ));
     if !console
         .confirm("This uses REAL money. Switch it on?")

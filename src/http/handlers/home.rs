@@ -2,9 +2,9 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::models::{Control, Fund, Order, Pot, Trade, User};
-use crate::trading::account::{AVERAGE_DAYS, SLIPPAGE};
-use crate::trading::{CHECK_MINUTES, broker, kraken, live, pilot};
+use crate::models::{Control, Fund, Order, Pot, Settings, Trade, User};
+use crate::trading::account::SLIPPAGE;
+use crate::trading::{CHECK_MINUTES, broker, kraken, pilot};
 
 const SCALE: f64 = crate::trading::SCALE as f64;
 
@@ -50,7 +50,7 @@ struct TradeView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Rules {
-    average_days: usize,
+    average_days: i64,
     check_minutes: i64,
     max_loss: i64,
     fee_percent: f64,
@@ -65,7 +65,7 @@ struct RealRules {
     limit: Option<f64>,
     buy_slip_percent: f64,
     sell_slip_percent: f64,
-    buys_per_day: u64,
+    buys_per_day: i64,
 }
 
 #[derive(Serialize)]
@@ -98,19 +98,20 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
         .await?;
     let updated = pots.iter().map(|pot| pot.marked_at).max();
     let now = laravel::now().timestamp().as_second();
-    let (signal, market) = market().await?;
+    let settings = Settings::current().await?;
+    let (signal, market) = market(settings.average_days as usize).await?;
     let control = Control::find_or_fail(1).await?;
 
     Ok(inertia::render(
         "Home",
         props! {
             name => &user.name,
-            live => live_view(now).await?,
-            rules => rules()?,
+            live => live_view(now, &settings).await?,
+            rules => rules(&settings)?,
             canChange => !user.read_only,
             buying => control.buying,
             stopped => control.stopped,
-            floor => money(pilot::floor(control.fund_start)?),
+            floor => money(settings.floor(control.fund_start)),
             updated => updated,
             stale => updated.is_some_and(|updated| now - updated > 900),
             signal => signal,
@@ -121,27 +122,26 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
     ))
 }
 
-fn rules() -> laravel::Result<Rules> {
-    let settings = pilot::settings()?;
+fn rules(settings: &Settings) -> laravel::Result<Rules> {
     let percent = |hundredths: i128| hundredths as f64 / 100.0;
 
     Ok(Rules {
-        average_days: AVERAGE_DAYS,
+        average_days: settings.average_days,
         check_minutes: CHECK_MINUTES,
         max_loss: settings.max_loss,
-        fee_percent: percent(settings.fee_bps.into()),
+        fee_percent: percent(pilot::settings()?.fee_bps.into()),
         practice_slip_percent: percent(SLIPPAGE),
         real: RealRules {
-            size: live::SIZE,
+            size: settings.size,
             limit: broker::limit().ok().map(money),
-            buy_slip_percent: percent(live::BUY_SLIP),
-            sell_slip_percent: percent(live::SELL_SLIP),
-            buys_per_day: live::BUYS_PER_DAY,
+            buy_slip_percent: percent(settings.buy_slip.into()),
+            sell_slip_percent: percent(settings.sell_slip.into()),
+            buys_per_day: settings.buys_per_day,
         },
     })
 }
 
-async fn live_view(now: i64) -> laravel::Result<Option<LiveView>> {
+async fn live_view(now: i64, settings: &Settings) -> laravel::Result<Option<LiveView>> {
     let Some(fund) = Fund::find(1).await? else {
         return Ok(None);
     };
@@ -153,7 +153,7 @@ async fn live_view(now: i64) -> laravel::Result<Option<LiveView>> {
         .await?;
     let trades = orders.iter().map(|order| TradeView {
         id: order.id,
-        size: live::SIZE,
+        size: settings.size,
         time: order.sent_at,
         side: if order.side == "buy" { "Buy" } else { "Sell" }.into(),
         amount: money(order.cost),
@@ -165,7 +165,7 @@ async fn live_view(now: i64) -> laravel::Result<Option<LiveView>> {
         value: money(fund.value),
         cash: money(fund.cash),
         bitcoin: (money(fund.value) - money(fund.cash)).max(0.0),
-        floor: money(pilot::floor(fund.floor_from)?),
+        floor: money(settings.floor(fund.floor_from)),
         since: fund.started_at,
         updated: fund.marked_at,
         stale: now - fund.marked_at > 900,
@@ -203,20 +203,20 @@ fn trade_view(trade: &Trade) -> TradeView {
 }
 
 /// What the timer last fetched. Opening the page never calls Kraken.
-async fn market() -> laravel::Result<(Option<Signal>, Vec<Day>)> {
+async fn market(average: usize) -> laravel::Result<(Option<Signal>, Vec<Day>)> {
     let closes = kraken::saved_closes().await?.unwrap_or_default();
     let days: Vec<Day> = closes
-        .windows(AVERAGE_DAYS)
+        .windows(average)
         .map(|window| Day {
-            day: window[AVERAGE_DAYS - 1].0,
-            close: money(window[AVERAGE_DAYS - 1].1),
-            average: window.iter().map(|(_, close)| money(*close)).sum::<f64>() / AVERAGE_DAYS as f64,
+            day: window[average - 1].0,
+            close: money(window[average - 1].1),
+            average: window.iter().map(|(_, close)| money(*close)).sum::<f64>() / average as f64,
         })
         .collect();
     let days = days[days.len().saturating_sub(120)..].to_vec();
     // The rule itself decides, so the page can never disagree with the pots.
     let prices: Vec<i64> = closes.iter().map(|(_, close)| *close).collect();
-    let rising = crate::trading::account::rising(&prices);
+    let rising = crate::trading::account::rising(&prices, average);
 
     Ok((days.last().cloned().map(|day| Signal { day, rising }), days))
 }

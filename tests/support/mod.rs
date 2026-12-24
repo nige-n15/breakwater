@@ -74,11 +74,11 @@ impl Market {
 }
 
 pub fn flat() -> Vec<i64> {
-    vec![50_000; 200]
+    vec![50_000; 400]
 }
 
 pub fn ending(last: i64) -> Vec<i64> {
     let mut closes = flat();
-    closes[199] = last;
+    closes[399] = last;
     closes
 }

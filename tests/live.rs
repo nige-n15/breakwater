@@ -2,11 +2,11 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
-use app::models::{Fund, Order, User};
+use app::models::{Fund, Order, Settings, User};
 use app::trading::broker::{self, Placed, Ticket};
 use app::trading::{SCALE, live};
 use laravel::http::client::{self, FakeResponse, Request};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use support::{Market, ending};
@@ -296,6 +296,57 @@ async fn buys_a_quarter_once_then_sells_only_its_own_bitcoin(app: Application) -
     live::tick().await?;
     assert_eq!(exchange.sides(), ["buy", "sell"]);
     assert_eq!(fund().await?.units, 0);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn saved_settings_steer_the_next_check(app: Application) -> laravel::Result<()> {
+    let exchange = started(&app).await?;
+    let mut settings = Settings::current().await?;
+    update!(settings {
+        average_days: 10,
+        size: 40,
+        buy_slip: 100,
+        sell_slip: 500
+    })
+    .await?;
+    // Below the 50-day average but above the 10-day one.
+    let mut closes = support::flat();
+    closes[380..399].fill(40_000);
+    closes[399] = 41_000;
+    exchange.market.closes(closes.clone());
+    live::tick().await?;
+    let spent = 200 * SCALE - fund().await?.cash;
+    assert!(spent <= 80 * SCALE && spent > 78 * SCALE);
+    // 40,010 plus 1%.
+    assert_eq!(exchange.with(|kraken| kraken.orders[0].2), 4_041_010_000_000);
+
+    update!(settings { average_days: 50 }).await?;
+    live::tick().await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    // 40,000 minus 5%.
+    assert_eq!(exchange.with(|kraken| kraken.orders[1].2), 38_000 * SCALE);
+
+    update!(settings {
+        average_days: 10,
+        buys_per_day: 1
+    })
+    .await?;
+    live::tick().await?;
+    assert_eq!(exchange.asked(), 2, "today's one buy is used up");
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn a_saved_loss_limit_moves_the_real_floor(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let mut settings = Settings::current().await?;
+    update!(settings { max_loss: 5 }).await?;
+    // A quarter in Bitcoin, falling 30%, loses about 7.5%.
+    exchange.market.price(28_000);
+    live::tick().await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert!(fund().await?.stopped);
     assert_books_match(&exchange).await
 }
 

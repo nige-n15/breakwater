@@ -4,7 +4,7 @@ use laravel::{Error, db};
 use super::account::{Account, Outcome, Quote, Rules, Side, rising};
 use super::{SCALE, kraken};
 use crate::config::Pilot;
-use crate::models::{Control, Mark, Pot, Trade};
+use crate::models::{Control, Mark, Pot, Settings, Trade};
 
 /// Values every pot and applies the daily rule once per UTC day.
 ///
@@ -22,7 +22,8 @@ pub async fn tick() -> laravel::Result<()> {
         .collect();
     let quote = kraken::quote().await?;
     let now = laravel::now().timestamp().as_second();
-    let rising = rising(&closes);
+    let rules = Settings::current().await?;
+    let rising = rising(&closes, rules.average_days as usize);
 
     db::transaction_with_attempts(3, async |_| {
         // Writing first takes SQLite's only write lock, so two ticks can never trade at once.
@@ -36,7 +37,7 @@ pub async fn tick() -> laravel::Result<()> {
         control.refresh().await?;
         let pots = Pot::query().order_by(Pot::size).get().await?;
         let total = pots.iter().map(|pot| account(pot).value(quote.bid)).sum::<i64>();
-        if !pots.is_empty() && !control.stopped && total <= floor(control.fund_start)? {
+        if !pots.is_empty() && !control.stopped && total <= rules.floor(control.fund_start) {
             tracing::error!("The fund hit its floor. Selling everything");
             update!(control { stopped: true }).await?;
         }
@@ -47,11 +48,6 @@ pub async fn tick() -> laravel::Result<()> {
         Ok(())
     })
     .await
-}
-
-/// The value at which every pot is sold.
-pub fn floor(fund_start: i64) -> laravel::Result<i64> {
-    Ok((i128::from(fund_start) * i128::from(100 - settings()?.max_loss) / 100) as i64)
 }
 
 /// Lets the fund buy again after its floor. The floor then counts from today's value.
@@ -202,12 +198,9 @@ async fn open_missing_pots(now: i64) -> laravel::Result<()> {
 
 pub fn settings() -> laravel::Result<Pilot> {
     let settings = laravel::config().section::<Pilot>().clone();
-    if !(10..=1_000_000).contains(&settings.capital)
-        || !(0..=1_000).contains(&settings.fee_bps)
-        || !(1..=99).contains(&settings.max_loss)
-    {
+    if !(10..=1_000_000).contains(&settings.capital) || !(0..=1_000).contains(&settings.fee_bps) {
         return Err(Error::msg(
-            "PILOT_CAPITAL must be 10 to 1000000, PILOT_FEE_BPS 0 to 1000 and FUND_MAX_LOSS 1 to 99",
+            "PILOT_CAPITAL must be 10 to 1000000 and PILOT_FEE_BPS 0 to 1000",
         ));
     }
 

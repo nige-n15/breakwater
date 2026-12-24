@@ -1,6 +1,8 @@
 import { router, usePoll } from '@inertiajs/react';
 import { useState, type ReactNode } from 'react';
 
+import ChangeSettings from '../components/ChangeSettings';
+
 interface Day {
     day: number;
     close: number;
@@ -44,7 +46,7 @@ interface Live {
     trades: Trade[];
 }
 
-interface Rules {
+export interface Rules {
     averageDays: number;
     checkMinutes: number;
     maxLoss: number;
@@ -93,7 +95,7 @@ function headline({ live, pots, buying }: Props) {
         return live.bitcoin > 0 ? "You're holding some Bitcoin." : 'Your money is waiting in cash.';
     }
     if (!pots.length) {
-        return buying ? 'The practice run is about to start.' : "The practice run hasn't started yet.";
+        return buying ? 'The practice run is about to start.' : 'Nothing is running yet.';
     }
     return pots.some((pot) => pot.bitcoin > 0) ? "You're holding some Bitcoin." : 'Your money is waiting in cash.';
 }
@@ -143,7 +145,7 @@ function problems({ stale, updated, pots, buying, stopped }: Props) {
     return found;
 }
 
-function reason({ live, signal, ...practice }: Props) {
+function reason({ live, signal, rules, ...practice }: Props) {
     const { buying, stopped } = live ?? practice;
     if (!signal) {
         if (live) {
@@ -151,10 +153,10 @@ function reason({ live, signal, ...practice }: Props) {
         }
         return buying
             ? 'The pots will appear here within five minutes.'
-            : 'Once it starts, this page will show what each pot is worth and why it bought or sold.';
+            : 'Practice is optional. To go straight to real money, run live:start in the Coolify terminal.';
     }
     const gap = Math.abs((signal.close / signal.average - 1) * 100).toFixed(0);
-    const finished = `Bitcoin finished ${marketDay(signal.day)} ${gap}% ${signal.rising ? 'above' : 'below'} its 50-day average.`;
+    const finished = `Bitcoin finished ${marketDay(signal.day)} ${gap}% ${signal.rising ? 'above' : 'below'} its ${rules.averageDays}-day average.`;
     if (stopped) {
         return finished;
     }
@@ -191,7 +193,7 @@ export default function Home(props: Props) {
                         </p>
                     ))}
                     <p className="why">{reason(props)}</p>
-                    {canChange && !pots.length && !buying && (
+                    {canChange && !live && !pots.length && !buying && (
                         <button className="button" onClick={() => setBuying(true)}>
                             Start the practice run
                         </button>
@@ -200,7 +202,7 @@ export default function Home(props: Props) {
             </div>
 
             <main>
-                {signal && <Sea market={market} signal={signal} />}
+                {signal && <Sea market={market} signal={signal} averageDays={props.rules.averageDays} />}
                 {live && <LiveFund live={live} canChange={canChange} />}
                 {pots.length > 0 && (
                     <>
@@ -224,8 +226,8 @@ export default function Home(props: Props) {
 
             <footer className="wrap">
                 <p>
-                    {!live && 'No real money is being used. '}Prices come from Kraken, and each practice trade includes
-                    an estimated fee.
+                    {!live && 'No real money is being used. '}Prices come from Kraken
+                    {pots.length > 0 && ', and each practice trade includes an estimated fee'}.
                     {updated && ` Last updated at ${when(updated, { hour: '2-digit', minute: '2-digit' })}.`}
                 </p>
                 {canChange && pots.length > 0 && !stopped && (
@@ -242,8 +244,8 @@ function setBuying(on: boolean) {
     router.put('/buying', { on }, { preserveScroll: true });
 }
 
-// The 50-day average is drawn as the water's surface.
-function Sea({ market, signal }: { market: Day[]; signal: Day }) {
+// The average is drawn as the water's surface.
+function Sea({ market, signal, averageDays }: { market: Day[]; signal: Day; averageDays: number }) {
     const all = market.flatMap((day) => [day.close, day.average]);
     const room = (Math.max(...all) - Math.min(...all)) * 0.12 || 1;
     const low = Math.min(...all) - room;
@@ -259,7 +261,7 @@ function Sea({ market, signal }: { market: Day[]; signal: Day }) {
                     viewBox="0 0 1000 300"
                     preserveAspectRatio="none"
                     role="img"
-                    aria-label={`Bitcoin's price over the last ${market.length} days. It is now ${dollars(signal.close)} and its 50-day average is ${dollars(signal.average)}.`}
+                    aria-label={`Bitcoin's price over the last ${market.length} days. It is now ${dollars(signal.close)} and its ${averageDays}-day average is ${dollars(signal.average)}.`}
                 >
                     <path d={`M${line('average')} H1000 V300 H0 Z`} className="water" />
                     <path d={`M${line('average')} H1000`} className="surface" />
@@ -275,7 +277,7 @@ function Sea({ market, signal }: { market: Day[]; signal: Day }) {
                 </span>
                 <span>
                     <i className="key water-key" />
-                    50-day average <b>{dollars(signal.average)}</b>
+                    {averageDays}-day average <b>{dollars(signal.average)}</b>
                 </span>
                 <span className="span">Last {market.length} days, in US dollars</span>
             </figcaption>
@@ -283,13 +285,29 @@ function Sea({ market, signal }: { market: Day[]; signal: Day }) {
     );
 }
 
-function Decides({ rules, signal, live, pots, floor }: Props) {
+function Decides({ rules, signal, live, pots, floor, canChange }: Props) {
+    const [changing, setChanging] = useState(false);
     const { averageDays, checkMinutes, maxLoss, feePercent, practiceSlipPercent, real } = rules;
     const average = `its ${averageDays}-day average`;
+
+    if (changing) {
+        return <ChangeSettings rules={rules} live={live !== null} done={() => setChanging(false)} />;
+    }
 
     return (
         <section className="wrap decides">
             <h2>How it decides</h2>
+            {(averageDays !== 50 || real.size !== 25 || maxLoss !== 22) && (
+                <p className="note">
+                    These settings haven&apos;t been tested on past prices. The tested ones were a 50-day average, 25%
+                    for each buy and a 22% loss limit.
+                </p>
+            )}
+            {canChange && (
+                <button className="button change-settings" onClick={() => setChanging(true)}>
+                    Change settings
+                </button>
+            )}
             <dl>
                 <Setting name="Buys when">Bitcoin finishes a day above {average}</Setting>
                 <Setting name="Sells when">Bitcoin finishes a day at or below {average}</Setting>
@@ -302,37 +320,37 @@ function Decides({ rules, signal, live, pots, floor }: Props) {
                 <Setting name="How often it checks">Every {checkMinutes} minutes</Setting>
             </dl>
 
-            {live && (
+            <h3>Real money limits</h3>
+            <dl>
+                <Setting name="Most real money allowed">
+                    {real.limit === null ? "Not set, so it can't buy" : pounds(real.limit)}
+                </Setting>
+                <Setting name="Size of each buy">Up to {real.size}% of the fund</Setting>
+                <Setting name="Sells everything if the fund loses">
+                    {maxLoss}%{live && `, at ${pounds(live.floor)}`}
+                </Setting>
+                <Setting name="Furthest above the price it will buy">{real.buySlipPercent}%</Setting>
+                <Setting name="Furthest below the price it will sell">{real.sellSlipPercent}%</Setting>
+                <Setting name="Most tries at buying">{real.buysPerDay} a day</Setting>
+            </dl>
+
+            {pots.length > 0 && (
                 <>
-                    <h3>Real money limits</h3>
+                    <h3>Practice limits</h3>
                     <dl>
-                        <Setting name="Most real money allowed">
-                            {real.limit === null ? "Not set, so it can't buy" : pounds(real.limit)}
+                        {pots.map((pot) => (
+                            <Setting key={pot.size} name={`${pot.size}% pot`}>
+                                Stops buying after a {pot.maxDrop}% drop from its highest value
+                            </Setting>
+                        ))}
+                        <Setting name="Sells everything if the pots lose">
+                            {maxLoss}%, at {pounds(floor)}
                         </Setting>
-                        <Setting name="Size of each buy">Up to {real.size}% of the fund</Setting>
-                        <Setting name="Sells everything if the fund falls to">
-                            {pounds(live.floor)}, a {maxLoss}% loss
-                        </Setting>
-                        <Setting name="Furthest above the price it will buy">{real.buySlipPercent}%</Setting>
-                        <Setting name="Furthest below the price it will sell">{real.sellSlipPercent}%</Setting>
-                        <Setting name="Most tries at buying">{real.buysPerDay} a day</Setting>
+                        <Setting name="Fee added to each trade">{feePercent}%</Setting>
+                        <Setting name="Worse price added to each trade">{practiceSlipPercent}%</Setting>
                     </dl>
                 </>
             )}
-
-            <h3>Practice limits</h3>
-            <dl>
-                {pots.map((pot) => (
-                    <Setting key={pot.size} name={`${pot.size}% pot`}>
-                        Stops buying after a {pot.maxDrop}% drop from its highest value
-                    </Setting>
-                ))}
-                <Setting name="Sells everything if the pots lose">
-                    {maxLoss}%{pots.length > 0 && `, at ${pounds(floor)}`}
-                </Setting>
-                <Setting name="Fee added to each trade">{feePercent}%</Setting>
-                <Setting name="Worse price added to each trade">{practiceSlipPercent}%</Setting>
-            </dl>
         </section>
     );
 }

@@ -58,15 +58,12 @@ pub enum Outcome {
     Filled(Fill),
 }
 
-/// How many completed days the average covers.
-pub const AVERAGE_DAYS: usize = 50;
-
 /// Hold Bitcoin only while the last completed close is above its average.
-pub fn rising(closes: &[i64]) -> bool {
-    closes.last_chunk::<AVERAGE_DAYS>().is_some_and(|last| {
+pub fn rising(closes: &[i64], days: usize) -> bool {
+    closes.windows(days).next_back().is_some_and(|last| {
         let total: i128 = last.iter().map(|&close| i128::from(close)).sum();
 
-        i128::from(last[AVERAGE_DAYS - 1]) * AVERAGE_DAYS as i128 > total
+        i128::from(last[days - 1]) * days as i128 > total
     })
 }
 
@@ -201,11 +198,11 @@ mod tests {
         let mut closes = vec![1_000; 130];
         closes.extend([100; 49]);
         closes.push(101);
-        assert!(rising(&closes));
+        assert!(rising(&closes, 50));
         closes[179] = 100;
-        assert!(!rising(&closes));
+        assert!(!rising(&closes, 50));
         closes[179] = 99;
-        assert!(!rising(&closes));
+        assert!(!rising(&closes, 50));
     }
 
     #[test]

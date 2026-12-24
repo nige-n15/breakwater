@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
+import ChangeSettings, { changes, current, payload } from '../../resources/js/components/ChangeSettings';
 import Home, { type Props } from '../../resources/js/pages/Home';
 
 vi.mock('@inertiajs/react', () => ({ router: {}, usePoll: vi.fn() }));
@@ -99,7 +100,7 @@ describe('home', () => {
         expect(text({ stale: true })).toContain('out of date');
         expect(text({ buying: false })).toContain('Buying is paused');
         expect(text({ pots: [pot(25, { locked: true })] })).toContain('reached its drop limit');
-        expect(text({ ...nothing, buying: false })).toContain("hasn't started");
+        expect(text({ ...nothing, buying: false })).toContain('Nothing is running yet');
         expect(text(nothing)).toContain('about to start');
     });
 
@@ -146,13 +147,13 @@ describe('home', () => {
         expect(stopped).not.toMatch(/Stop and sell|Start real/);
     });
 
-    it('shows every trigger and limit, with real ones only when real money is on', () => {
+    it('shows every trigger and limit, with practice ones only when there are pots', () => {
         const practice = text();
         for (const words of ['How it decides', 'above its 50-day average', 'Every 5 minutes', '0.8%', '0.05%', '22%']) {
             expect(practice).toContain(words);
         }
         expect(practice).toMatch(/25% pot.*50%|25% pot.*35%/);
-        expect(practice).not.toContain('Most real money allowed');
+        expect(text({ live, ...nothing })).not.toContain('Practice limits');
 
         const real = text({ live });
         for (const words of ['Most real money allowed£200.00', '25% of the fund', '0.5%', '2%', '3 a day', '£156.00']) {
@@ -170,5 +171,37 @@ describe('home', () => {
         expect(text({ canChange: true })).toContain('Pause buying');
         expect(text({ canChange: true, buying: false })).toContain('Resume buying');
         expect(text({ ...nothing, canChange: true, buying: false })).toContain('Start the practice run');
+        expect(text({ ...nothing, live, canChange: true, buying: false })).not.toContain('Start the practice run');
+        expect(text()).not.toContain('Change settings');
+        expect(text({ canChange: true })).toContain('Change settings');
+    });
+
+    it('uses the saved average everywhere and says when settings are untested', () => {
+        expect(text()).not.toContain("haven't been tested");
+        const page = text({ rules: { ...rules, averageDays: 20 } });
+        expect(page).toContain("haven't been tested");
+        expect(page).toContain('above its 20-day average');
+        expect(page.replace('tested ones were a 50-day average', '')).not.toContain('50-day');
+    });
+
+    it('lists exactly what will change and sends the units the server expects', () => {
+        const before = current(rules);
+        const after = { ...before, average_days: 100, sell_slip: 2.3 };
+        expect(changes(before, before)).toEqual([]);
+        expect(changes(before, after)).toEqual([
+            'Days in the average: 50 days to 100 days',
+            'Furthest below the price it will sell: 2% to 2.3%',
+        ]);
+        expect(payload(after)).toEqual({
+            average_days: 100,
+            size: 25,
+            max_loss: 22,
+            buys_per_day: 3,
+            buy_slip: 50,
+            sell_slip: 230,
+        });
+        const form = renderToStaticMarkup(<ChangeSettings rules={rules} live done={() => {}} />);
+        expect(form.match(/type="number"/g)).toHaveLength(6);
+        expect(form).toContain('LIVE_MAX_GBP');
     });
 });

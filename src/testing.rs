@@ -18,7 +18,6 @@ pub fn configure() -> ApplicationBuilder {
             ("FEATURE_STORE", "memory"),
             ("INERTIA_SSR", "false"),
             ("MAIL_MAILER", "log"),
-            ("FUND_MAX_LOSS", "22"),
             // Made up, and only ever sent to a pretend Kraken.
             ("KRAKEN_KEY", "test-key"),
             ("KRAKEN_SECRET", "dGVzdC1zZWNyZXQ="),

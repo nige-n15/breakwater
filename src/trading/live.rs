@@ -8,14 +8,8 @@ use laravel::{Error, db, str};
 use super::account::{Quote, ceil, rising, scaled};
 use super::broker::{self, Balance, Done, Found, Placed, Ticket};
 use super::{DAY, SCALE, kraken, pilot};
-use crate::models::{Fund, Order};
+use crate::models::{Fund, Order, Settings};
 
-/// Percent of the fund put into Bitcoin at each buy. This is the size that was tested.
-pub const SIZE: i64 = 25;
-/// How far past the quoted price an order may trade, in hundredths of a percent.
-pub const BUY_SLIP: i128 = 50;
-pub const SELL_SLIP: i128 = 200;
-pub const BUYS_PER_DAY: u64 = 3;
 /// Seconds to keep looking for an order before a person has to check.
 const LOST_AFTER: i64 = 600;
 /// Seconds after which a sale Kraken does not list may be tried again. Kraken refuses it after 30.
@@ -53,7 +47,7 @@ pub async fn rehearse() -> laravel::Result<()> {
         None => limit,
     };
 
-    broker::rehearse(&buy(cash, quote)?).await
+    broker::rehearse(&buy(cash, quote, &Settings::current().await?)?).await
 }
 
 /// Lets the fund buy. The first call opens it with `LIVE_MAX_GBP` pounds.
@@ -63,7 +57,10 @@ pub async fn start() -> laravel::Result<()> {
         if fund.halted.is_some() {
             return Err(Error::msg("Trading is halted. Run live:clear first"));
         }
-        if fund.stopped && (sellable(fund.units, kraken::quote().await?) || in_flight().await?.is_some()) {
+        if fund.stopped
+            && (sellable(fund.units, kraken::quote().await?, &Settings::current().await?)
+                || in_flight().await?.is_some())
+        {
             return Err(Error::msg("The fund is still selling. Try again in a few minutes"));
         }
     }
@@ -206,12 +203,14 @@ async fn check() -> laravel::Result<()> {
         return Ok(());
     }
     let (before, checked) = (fund.units, fund.marked_at);
+    // Read once, so a change saved halfway through waits for the next check.
+    let settings = Settings::current().await?;
     let quote = kraken::quote().await?;
     // Missing history must not hold up the floor or a stop.
     let closes = kraken::daily_closes().await;
     let rising = closes.as_ref().ok().map(|closes| {
         let prices: Vec<i64> = closes.iter().map(|(_, close)| *close).collect();
-        rising(&prices)
+        rising(&prices, settings.average_days as usize)
     });
     let balance = broker::balance().await?;
     if let Some(order) = in_flight().await?
@@ -220,8 +219,10 @@ async fn check() -> laravel::Result<()> {
         return Ok(());
     }
 
-    let order =
-        db::transaction_with_attempts(3, async |_| decide(before, checked, quote, rising, balance).await).await?;
+    let order = db::transaction_with_attempts(3, async |_| {
+        decide(before, checked, quote, rising, balance, &settings).await
+    })
+    .await?;
     if let Some(order) = order {
         let ticket = Ticket {
             client_id: order.client_id.clone(),
@@ -249,6 +250,7 @@ async fn decide(
     quote: Quote,
     rising: Option<bool>,
     balance: Balance,
+    settings: &Settings,
 ) -> laravel::Result<Option<Order>> {
     let mut fund = lock().await?;
     if fund.halted.is_some() || fund.units != before || in_flight().await?.is_some() {
@@ -266,7 +268,7 @@ async fn decide(
     }
 
     let value = fund.cash + scaled(i128::from(fund.units) * i128::from(quote.bid));
-    let stopped = fund.stopped || value <= pilot::floor(fund.floor_from)?;
+    let stopped = fund.stopped || value <= settings.floor(fund.floor_from);
     if stopped && !fund.stopped {
         tracing::error!("The real-money fund hit its floor. Selling everything");
     }
@@ -279,13 +281,13 @@ async fn decide(
     })
     .await?;
 
-    let holding = sellable(fund.units, quote);
+    let holding = sellable(fund.units, quote, settings);
     let ticket = match (holding, rising) {
-        (true, _) if stopped => sell(fund.units, quote),
-        (true, Some(false)) => sell(fund.units, quote),
-        (false, Some(true)) if buying && buys_today().await? < BUYS_PER_DAY => {
-            let ticket = buy(fund.cash.min(broker::limit()?), quote)?;
-            if balance.free_pounds < fund.cash.min(broker::limit()?) * SIZE / 100 {
+        (true, _) if stopped => sell(fund.units, quote, settings),
+        (true, Some(false)) => sell(fund.units, quote, settings),
+        (false, Some(true)) if buying && buys_today().await? < settings.buys_per_day as u64 => {
+            let ticket = buy(fund.cash.min(broker::limit()?), quote, settings)?;
+            if balance.free_pounds < fund.cash.min(broker::limit()?) * settings.size / 100 {
                 return Err(Error::msg("Kraken does not have enough free pounds for the next buy"));
             }
             ticket
@@ -383,20 +385,23 @@ async fn halt(fund: &mut Fund, why: &str) -> laravel::Result<()> {
     Ok(())
 }
 
-fn buy(cash: i64, quote: Quote) -> laravel::Result<Ticket> {
-    let price = ceil(i128::from(quote.ask) * (10_000 + BUY_SLIP), 10_000 * TICK) * TICK;
-    let budget = i128::from(cash) * i128::from(SIZE) / 100;
+fn buy(cash: i64, quote: Quote, settings: &Settings) -> laravel::Result<Ticket> {
+    let price = ceil(
+        i128::from(quote.ask) * (10_000 + i128::from(settings.buy_slip)),
+        10_000 * TICK,
+    ) * TICK;
+    let budget = i128::from(cash) * i128::from(settings.size) / 100;
     let fee = i128::from(pilot::settings()?.fee_bps);
     let volume = (budget * 10_000 * i128::from(SCALE) / ((10_000 + fee) * price)) as i64;
-    if !sellable(volume, quote) {
+    if !sellable(volume, quote, settings) {
         return Err(Error::msg("The next buy would be smaller than Kraken accepts"));
     }
 
     Ok(ticket("buy", volume, price as i64))
 }
 
-fn sell(units: i64, quote: Quote) -> Ticket {
-    let price = i128::from(quote.bid) * (10_000 - SELL_SLIP) / (10_000 * TICK) * TICK;
+fn sell(units: i64, quote: Quote, settings: &Settings) -> Ticket {
+    let price = i128::from(quote.bid) * (10_000 - i128::from(settings.sell_slip)) / (10_000 * TICK) * TICK;
 
     ticket("sell", units, price as i64)
 }
@@ -412,8 +417,8 @@ fn ticket(side: &str, volume: i64, limit_price: i64) -> Ticket {
 }
 
 /// Whether Kraken would accept an order this small. Less than this is left as dust.
-fn sellable(units: i64, quote: Quote) -> bool {
-    let worst = i128::from(quote.bid) * (10_000 - SELL_SLIP) / 10_000;
+fn sellable(units: i64, quote: Quote, settings: &Settings) -> bool {
+    let worst = i128::from(quote.bid) * (10_000 - i128::from(settings.sell_slip)) / 10_000;
 
     units >= quote.min_units && scaled(i128::from(units) * worst) >= quote.min_cost
 }

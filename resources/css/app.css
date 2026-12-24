@@ -186,6 +186,37 @@ h3 {
     font-size: 1.3rem;
     font-weight: 700;
 }
+.change-settings {
+    margin-block: 1rem;
+}
+.settings {
+    display: grid;
+    gap: 1.75rem;
+    max-width: 34rem;
+    margin-top: 1.5rem;
+}
+.settings label {
+    display: block;
+    font-weight: 700;
+}
+.settings input {
+    width: 9rem;
+    margin-block: 0.4rem;
+    padding: 0.8rem 1rem;
+    border: 2px solid var(--quiet);
+    border-radius: 8px;
+    background: white;
+}
+.settings .tested {
+    justify-self: start;
+}
+.changes {
+    margin-block: 1rem;
+    font-weight: 700;
+}
+.changes + p {
+    margin-bottom: 1.25rem;
+}
 .practice-title {
     padding-top: 2rem;
 }

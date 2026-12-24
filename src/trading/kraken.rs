@@ -8,8 +8,10 @@ use super::account::Quote;
 use super::{DAY, SCALE};
 
 const TICK: i64 = SCALE / 10;
+/// Enough for the longest average, 200 days, plus the 120 days the page draws.
+const HISTORY: usize = 320;
 
-/// The last 180 completed UTC days of BTC/USD, oldest first, as (day start, close).
+/// The last `HISTORY` completed UTC days of BTC/USD, oldest first, as (day start, close).
 pub async fn daily_closes() -> laravel::Result<Vec<(i64, i64)>> {
     let today = today();
 
@@ -69,8 +71,8 @@ async fn fetch_closes(today: i64) -> laravel::Result<Vec<(i64, i64)>> {
         }
     }
 
-    let closes = closes.split_off(closes.len().saturating_sub(180));
-    let complete = closes.len() == 180
+    let closes = closes.split_off(closes.len().saturating_sub(HISTORY));
+    let complete = closes.len() == HISTORY
         && closes
             .iter()
             .rev()
@@ -126,7 +128,7 @@ async fn fetch(endpoint: &str, pair: &str, extra: &[(&str, &str)]) -> laravel::R
 }
 
 fn closes_key(day: i64) -> String {
-    format!("kraken:XBTUSD:daily:{day}")
+    format!("kraken:XBTUSD:daily:{HISTORY}:{day}")
 }
 
 pub(super) fn field(value: &Value) -> laravel::Result<i64> {

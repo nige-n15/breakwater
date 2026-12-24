@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{buying, home, live, session};
+use crate::http::handlers::{buying, home, live, session, settings};
 use crate::http::middleware::block_read_only_changes;
 
 pub fn routes(route: &mut Router) {
@@ -15,6 +15,7 @@ pub fn routes(route: &mut Router) {
         .group(|route| {
             route.get("/", home::show);
             route.put("/buying", buying::update);
+            route.put("/settings", settings::update);
             route.post("/live/stop", live::stop);
         });
     // Outside the group so read-only people can sign out.

@@ -13,7 +13,6 @@ One container runs everything: the site, the database file and the five-minute t
    | `APP_URL` | The public `https://` address |
    | `PILOT_CAPITAL` | Pounds in each new practice pot. Default `200` |
    | `PILOT_POTS` | `size:drop limit` in percent. Default `25:35,55:50` |
-   | `FUND_MAX_LOSS` | Percent all pots together may lose before everything is sold. Default `22` |
    | `PILOT_FEE_BPS` | Kraken's fee in hundredths of a percent. Default `80` |
 
    Changing the pot settings never alters pots that already exist.
@@ -36,7 +35,7 @@ One container runs everything: the site, the database file and the five-minute t
 
 ## Real money
 
-Real trading uses one fund, separate from the practice pots. It buys and sells BTC/GBP with the 50-day rule, puts at most 25% of the fund into Bitcoin at each buy, and sells everything if the fund loses `FUND_MAX_LOSS` percent. Read `docs/research/fifty-day-rule.md` first: the rule passed its test, but it lost money in a third of the one-year runs.
+Real trading uses one fund, separate from the practice pots. It buys and sells BTC/GBP with the 50-day rule, puts at most 25% of the fund into Bitcoin at each buy, and sells everything if the fund loses 22%. You can change these under **Change settings** on the page. Practice mode is optional. Read `docs/research/fifty-day-rule.md` first: the rule passed its test, but it lost money in a third of the one-year runs.
 
 1. Stop any other bot that uses the same Kraken account. Two bots can spend each other's money.
 2. In Kraken, make a **new** API key with only these permissions: Query funds, Query open orders & trades, Query closed orders & trades, and Create & modify orders. Leave Deposit, Withdraw and Earn off. Set no expiry date. Limit it to this server's IP address. Breakwater refuses any other kind of key.

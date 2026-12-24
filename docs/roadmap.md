@@ -15,7 +15,7 @@ Build each step when the one before it is in use. Each is small enough for one p
 
 1. **Bots instead of pots.** Rename `pots` to `bots`. Add `name`, `rule`, `settings` (JSON), `decides_on` and `trades_on`. The two pots become the first two bots. `PILOT_POTS` goes away.
 2. **A screen to set up a bot.** Full-access people can create, pause and retire bots. Money rules are fixed at creation, so results stay comparable. A changed rule is a new bot.
-3. **More rules.** Turn `rising()` into a `Rule` enum with its own typed settings, starting with the average's length. Every rule gets the same completed prices and answers one question: hold or not?
+3. **More rules.** The average's length is now a setting. Turn `rising()` into a `Rule` enum with its own typed settings. Every rule gets the same completed prices and answers one question: hold or not?
 4. **Backtest before start.** Run a new bot over past prices with the same `Account::step` that trades it. Show return, worst drop and number of trades beside simply holding Bitcoin. Keep the newest data untouched until a rule is final.
 5. **More markets.** Read tick size and precision from Kraken for each pair instead of assuming BTC/GBP's.
 6. **Alerts.** Email when a bot trades, reaches its drop limit or stops updating.

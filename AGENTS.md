@@ -16,6 +16,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 
 - `broker::place` is the only function that may place an order. Orders are saved before they are sent and never sent twice. If the result is unclear, look it up or halt.
 - `LIVE_MAX_GBP` is a hard ceiling. No page may start real trading or raise the ceiling before two-factor sign-in exists.
+- Trading settings live in the `settings` table and are edited from the page. Their limits are in `src/http/handlers/settings.rs`; keep `ChangeSettings.tsx` in step.
 - Never run `live:*` commands with a real key. Test against the pretend Kraken in `tests/live.rs`.
 - Never ask for, print or commit a real key. Money is whole numbers scaled by 10^8, never floats.
 

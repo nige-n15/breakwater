@@ -15,6 +15,12 @@ use crate::models::User;
 const APPROVE_WITHIN: i64 = 600;
 /// Messages shown when a saved chat is opened.
 const SHOWN: u64 = 100;
+/// Shown after every real order, whatever the assistant says about it.
+const CHECK_KRAKEN: &str = "\
+CHECK THIS YOURSELF ON KRAKEN NOW. This was a real order with real money, and this website or its assistant can get \
+it wrong. Sign in to Kraken and look at your orders and trades. Make sure the coin, the amount and the price are what \
+you agreed to, and that nothing else was traded. If anything is different, or the order isn't there, deal with it on \
+Kraken straight away. Don't rely on this page.";
 
 #[derive(Default, Serialize)]
 pub struct Chat {
@@ -31,6 +37,8 @@ pub struct Line {
     pub id: i64,
     pub mine: bool,
     pub text: String,
+    /// Written by the server after a real order, not by the assistant.
+    pub warning: bool,
 }
 
 #[derive(Serialize)]
@@ -80,19 +88,44 @@ impl Chat {
     pub async fn find(user: &User, conversation: &str) -> laravel::Result<Chat> {
         owned(user, conversation).await?;
         let messages = saved(conversation).await?;
-        let lines = messages.iter().filter_map(|saved| {
-            let text = saved.message.text();
-            let spoken = matches!(saved.message.role, Role::User | Role::Assistant) && !text.trim().is_empty();
-            spoken.then(|| Line {
-                id: saved.id,
-                mine: saved.message.role == Role::User,
-                text,
-            })
-        });
+        let mut lines = Vec::new();
+        let mut warning = None;
+        for Saved { id, message, .. } in &messages {
+            // Even a failed order may have reached Kraken. Only one the person refused can't have.
+            if message
+                .tool_results_iter()
+                .any(|result| uses_real_money(&result.name) && !result.denied)
+            {
+                warning = Some(Line {
+                    id: *id,
+                    mine: false,
+                    text: CHECK_KRAKEN.into(),
+                    warning: true,
+                });
+            }
+            let text = message.text();
+            if matches!(message.role, Role::User | Role::Assistant) && !text.trim().is_empty() {
+                let mine = message.role == Role::User;
+                let line = Line {
+                    id: *id,
+                    mine,
+                    text,
+                    warning: false,
+                };
+                // After what the assistant says about the order, so it is the last thing read.
+                let order = if mine {
+                    [warning.take(), Some(line)]
+                } else {
+                    [Some(line), warning.take()]
+                };
+                lines.extend(order.into_iter().flatten());
+            }
+        }
+        lines.extend(warning);
 
         Ok(Chat {
             conversation: Some(conversation.to_owned()),
-            messages: lines.collect(),
+            messages: lines,
             waiting: waiting(&messages).await?,
             problem: None,
         })
@@ -208,7 +241,7 @@ impl Turn {
                 let problem = if answering {
                     "Something went wrong after you answered. Look at the trades on this page to see what happened."
                 } else {
-                    "The assistant can't answer just now. Please try again in a few minutes."
+                    "The assistant can't answer just now. Try again in a few minutes, or press New chat."
                 };
                 (conversation.map(str::to_owned), Some(problem))
             }

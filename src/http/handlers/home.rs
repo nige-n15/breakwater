@@ -2,8 +2,10 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::models::{Control, Desk, DeskTrade, Fund, Order, Pot, Settings, Trade, User};
+use crate::ai::watcher;
+use crate::models::{Briefing, Control, Desk, DeskTrade, Fund, Order, Pot, Settings, Trade, User, Watch};
 use crate::trading::account::SLIPPAGE;
+use crate::trading::markets::CURRENCIES;
 use crate::trading::portfolio::{self, Asset, Fill, OpenOrder};
 use crate::trading::{CHECK_MINUTES, broker, kraken, pilot};
 
@@ -98,6 +100,18 @@ struct DeskView {
     trades: Vec<TradeView>,
 }
 
+/// What the desk shows, shared by everyone.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchView {
+    currency: String,
+    currencies: [&'static str; 3],
+    coins: Vec<String>,
+    commenting: bool,
+    /// False without a Claude key or a Kraken account.
+    can_comment: bool,
+}
+
 /// The person's own Kraken account. Only there when a key is set.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -127,6 +141,7 @@ struct AssetView {
 #[derive(Serialize)]
 struct OpenOrderView {
     id: String,
+    code: String,
     name: String,
     quote: String,
     side: String,
@@ -143,6 +158,7 @@ struct OpenOrderView {
 #[derive(Serialize)]
 struct FillView {
     id: String,
+    code: String,
     time: i64,
     name: String,
     quote: String,
@@ -174,6 +190,8 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
         props! {
             name => &user.name,
             account => account_view(now).await?,
+            watch => watch_view().await?,
+            briefings => Briefing::query().order_by(Briefing::id.desc()).limit(6).get().await?,
             live => live_view(now, &settings).await?,
             desk => desk_view().await?,
             rules => rules(&settings)?,
@@ -246,6 +264,18 @@ async fn live_view(now: i64, settings: &Settings) -> laravel::Result<Option<Live
     }))
 }
 
+async fn watch_view() -> laravel::Result<WatchView> {
+    let watch = Watch::current().await?;
+
+    Ok(WatchView {
+        currency: watch.currency,
+        currencies: CURRENCIES,
+        coins: watch.coins.to_vec(),
+        commenting: watch.commenting,
+        can_comment: watcher::is_set_up(),
+    })
+}
+
 /// What the timer last fetched, like everything else on this page.
 async fn account_view(now: i64) -> laravel::Result<Option<AccountView>> {
     let Some(snapshot) = portfolio::saved().await? else {
@@ -289,6 +319,7 @@ fn open_order_view(order: OpenOrder) -> OpenOrderView {
         borrowed: order.borrowed,
         placed: order.placed_at,
         id: order.id,
+        code: order.code,
         name: order.name,
         quote: order.quote,
         side: order.side,
@@ -305,6 +336,7 @@ fn fill_view(trade: Fill) -> FillView {
         cost: money(trade.cost),
         fee: money(trade.fee),
         id: trade.id,
+        code: trade.code,
         name: trade.name,
         quote: trade.quote,
         side: trade.side,

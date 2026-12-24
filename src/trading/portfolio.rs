@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::account::scaled;
+use super::markets::{CURRENCIES, Rates};
 use super::{SCALE, broker, kraken};
+use crate::models::Watch;
 
 /// Kraken's lowest tier recovers 20 points a minute, and one refresh costs about 4.
 const FRESH: i64 = 30;
@@ -93,7 +95,7 @@ pub struct Fill {
     pub fee: i64,
 }
 
-/// A coin's market in pounds, or in dollars when there is none.
+/// A coin's market in the currency the desk trades in, or in pounds or dollars when there is none.
 pub struct Market {
     pub key: String,
     pub code: String,
@@ -105,10 +107,11 @@ pub struct Market {
 pub async fn market(coin: &str) -> laravel::Result<Option<Market>> {
     let code = &code(coin);
     let names = names().await?;
+    let currency = Watch::current().await?.currency;
 
-    Ok(names
-        .market(code, "GBP")
-        .or_else(|| names.market(code, "USD"))
+    Ok([currency.as_str(), "GBP", "USD"]
+        .into_iter()
+        .find_map(|currency| names.market(code, currency))
         .map(|pair| Market {
             key: pair.key.clone(),
             code: code.to_owned(),
@@ -128,17 +131,24 @@ pub fn code(coin: &str) -> String {
 
 /// What Kraken calls things. Its markets and coins go by several names.
 #[derive(Serialize, Deserialize)]
-struct Names {
+pub struct Names {
     assets: HashMap<String, String>,
     pairs: Vec<Pair>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Pair {
-    key: String,
+pub struct Pair {
+    pub key: String,
     alt: String,
-    base: String,
-    quote: String,
+    pub base: String,
+    pub quote: String,
+    /// Decimal places in its prices.
+    pub decimals: u32,
+    /// The smallest order, in the coin and in the currency. Zero when Kraken doesn't say.
+    pub min_amount: i64,
+    pub min_cost: i64,
+    /// Whether new orders of every kind are being taken.
+    pub open: bool,
 }
 
 pub async fn tick() -> laravel::Result<()> {
@@ -222,18 +232,28 @@ async fn fetch(key: &str, before: Option<&Account>) -> laravel::Result<Account> 
             .and_then(|pair| prices.get(&pair.key))
             .map(|&(bid, ask)| if order.side == "buy" { ask } else { bid });
     }
+    let foreign = trades
+        .iter()
+        .map(|trade| trade.quote.as_str())
+        .filter(|quote| ["USD", "EUR"].contains(quote))
+        .collect();
+    let rates = Rates::fetch(foreign, &names).await;
     for asset in &mut assets {
         asset.value = value(asset, &names, &prices);
-        if all_trades && asset.code != "GBP" {
-            asset.paid = Costs::of(&asset.code, &trades).paid(asset.amount);
+        if all_trades && !CURRENCIES.contains(&asset.code.as_str()) {
+            asset.paid = Costs::of(&asset.code, &trades, &rates).paid(asset.amount);
         }
     }
     assets.sort_by_key(|asset| Reverse(asset.value));
 
-    let sold: HashSet<&str> = trades.iter().map(|trade| trade.code.as_str()).collect();
+    let sold: HashSet<&str> = trades
+        .iter()
+        .map(|trade| trade.code.as_str())
+        .filter(|code| !CURRENCIES.contains(code))
+        .collect();
     let taken = sold
         .into_iter()
-        .map(|code| Costs::of(code, &trades).taken)
+        .map(|code| Costs::of(code, &trades, &rates).taken)
         .sum::<Option<i128>>()
         .filter(|_| all_trades)
         .and_then(|taken| i64::try_from(taken).ok());
@@ -249,8 +269,9 @@ async fn fetch(key: &str, before: Option<&Account>) -> laravel::Result<Account> 
     })
 }
 
-async fn names() -> laravel::Result<Names> {
-    cache::remember("kraken:names", 1.day(), fetch_names).await
+pub async fn names() -> laravel::Result<Names> {
+    // The number changes whenever `Pair` does, because saved copies outlive a deploy.
+    cache::remember("kraken:names:2", 1.day(), fetch_names).await
 }
 
 async fn fetch_names() -> laravel::Result<Names> {
@@ -269,6 +290,10 @@ async fn fetch_names() -> laravel::Result<Names> {
             alt: text(&pair["altname"]),
             base: alt(&pair["base"]),
             quote: alt(&pair["quote"]),
+            decimals: pair["pair_decimals"].as_u64().unwrap_or(2).min(12) as u32,
+            min_amount: broker::held(&pair["ordermin"]).unwrap_or(0),
+            min_cost: broker::held(&pair["costmin"]).unwrap_or(0),
+            open: matches!(pair["status"].as_str(), None | Some("online")),
         })
         .collect();
 
@@ -299,7 +324,11 @@ impl Names {
             )
     }
 
-    fn market(&self, base: &str, quote: &str) -> Option<&Pair> {
+    pub(super) fn pairs(&self) -> impl Iterator<Item = &Pair> {
+        self.pairs.iter()
+    }
+
+    pub fn market(&self, base: &str, quote: &str) -> Option<&Pair> {
         self.pairs.iter().find(|pair| pair.base == base && pair.quote == quote)
     }
 }
@@ -498,7 +527,8 @@ fn value(asset: &Asset, names: &Names, prices: &HashMap<String, (i64, i64)>) -> 
     }
 }
 
-/// What a coin cost, found by following every trade from the first.
+/// What a coin cost in pounds, found by following every trade from the first. Trades in dollars or
+/// euros count at that day's exchange rate.
 struct Costs {
     units: i128,
     paid: i128,
@@ -508,7 +538,7 @@ struct Costs {
 }
 
 impl Costs {
-    fn of(code: &str, trades: &[Fill]) -> Costs {
+    fn of(code: &str, trades: &[Fill], rates: &Rates) -> Costs {
         let mut costs = Costs {
             units: 0,
             paid: 0,
@@ -518,7 +548,10 @@ impl Costs {
         for trade in trades.iter().rev() {
             let (amount, cost, fee) = (i128::from(trade.amount), i128::from(trade.cost), i128::from(trade.fee));
             let buying = trade.side == "buy";
-            if trade.code == code && trade.quote == "GBP" {
+            let pounds = |amount: i64| rates.pounds(&trade.quote, trade.time, amount);
+            if trade.code == code
+                && let (Some(cost), Some(fee)) = (pounds(trade.cost), pounds(trade.fee))
+            {
                 if buying {
                     costs.units += amount;
                     costs.paid += cost + fee;
@@ -543,13 +576,20 @@ impl Costs {
             self.lose_track();
             self.units = 0;
         } else {
-            let share = self.paid * amount / self.units.max(1);
+            // Kraken can take its fee out of the coins themselves, so selling all of them still seems to
+            // leave a little. Treat the last 1% as gone.
+            let all = (self.units - amount) * 100 <= self.units;
+            let share = if all {
+                self.paid
+            } else {
+                self.paid * amount / self.units.max(1)
+            };
             self.taken = match (self.taken, received) {
                 (Some(taken), Some(received)) if self.known => Some(taken + received - share),
                 _ => None,
             };
             self.paid -= share;
-            self.units -= amount;
+            self.units = if all { 0 } else { self.units - amount };
         }
         // Whatever is bought next starts afresh.
         if self.units == 0 {
@@ -585,7 +625,7 @@ impl Costs {
     }
 }
 
-fn friendly(code: &str) -> String {
+pub(super) fn friendly(code: &str) -> String {
     match code {
         "GBP" => "Pounds",
         "USD" => "US dollars",

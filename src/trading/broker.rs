@@ -220,7 +220,7 @@ fn list<'a>(key: &'a Value, name: &str) -> Vec<&'a str> {
 
 /// A short name for the key in use, so figures saved for one account never show for another.
 /// `None` when no key is set.
-pub(super) fn key_name() -> Option<String> {
+pub fn key_name() -> Option<String> {
     let settings = laravel::config().section::<Live>().clone();
     filled(settings.secret)?;
     let hash = Sha256::digest(filled(settings.key)?);

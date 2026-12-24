@@ -1,7 +1,9 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{approvals, buying, home, live, questions, session, settings};
+use crate::http::handlers::{
+    approvals, briefings, buying, home, live, markets, questions, session, settings, watchlist,
+};
 use crate::http::middleware::block_read_only_changes;
 
 pub fn routes(route: &mut Router) {
@@ -16,6 +18,11 @@ pub fn routes(route: &mut Router) {
             route.get("/", home::show);
             route.put("/buying", buying::update);
             route.put("/settings", settings::update);
+            route.get("/watchlist", watchlist::show);
+            route.put("/watchlist", watchlist::update);
+            route.get("/markets", markets::index);
+            route.get("/markets/{coin}", markets::show);
+            route.put("/briefings", briefings::update);
             route.post("/live/stop", live::stop);
             route.post("/questions/{conversation}/approvals", approvals::store);
         });

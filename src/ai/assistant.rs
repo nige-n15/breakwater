@@ -236,7 +236,7 @@ async fn look_at_accounts(assistant: &Assistant) -> laravel::Result<Value> {
     }))
 }
 
-fn kraken_account(account: &portfolio::Account) -> Value {
+pub(super) fn kraken_account(account: &portfolio::Account) -> Value {
     let steady = ["GBP", "USD", "EUR", "USDT", "USDC"];
     let at_risk: i64 = account
         .assets
@@ -353,7 +353,7 @@ pub async fn look_at_orders(
     }))
 }
 
-async fn kraken_orders(coin: Option<&str>, since: i64, limit: usize) -> laravel::Result<Value> {
+pub(super) async fn kraken_orders(coin: Option<&str>, since: i64, limit: usize) -> laravel::Result<Value> {
     let Some(snapshot) = portfolio::latest().await? else {
         return Err(laravel::abort_with(422, "No Kraken account is connected"));
     };
@@ -412,7 +412,8 @@ async fn kraken_orders(coin: Option<&str>, since: i64, limit: usize) -> laravel:
 }
 
 /// Analyse one coin's price: the price now, its change since midnight and over 7, 30 and 90 days, its worst fall,
-/// how much it usually moves in a day, and what buying then selling would cost. For Bitcoin it also shows what the
+/// how much it usually moves in a day, and what buying then selling would cost. Prices are in the currency chosen on
+/// the page, or pounds or dollars if the coin isn't sold for that. For Bitcoin it also shows what the
 /// website's rule signals. It describes the past and gives no reasons for a move.
 #[ai::tool]
 async fn analyse_market(
@@ -430,7 +431,7 @@ async fn analyse_market(
     let Some(market) = portfolio::market(&coin).await.map_err(unavailable)? else {
         return Err(laravel::abort_with(
             422,
-            format!("Kraken has no pound or dollar market for {coin}"),
+            format!("Kraken has no market for {coin} in a currency this website uses"),
         ));
     };
     let days = days.unwrap_or(90) as usize;
@@ -619,7 +620,7 @@ fn bitcoin(units: i64) -> String {
 }
 
 /// UK time, like the page shows.
-fn time(seconds: i64) -> String {
+pub(super) fn time(seconds: i64) -> String {
     Timestamp::from_second(seconds)
         .and_then(|time| time.in_tz("Europe/London"))
         .map_or_else(|_| String::new(), |time| time.strftime("%-d %B %Y, %H:%M").to_string())

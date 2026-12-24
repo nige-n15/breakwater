@@ -13,6 +13,14 @@ BTC/USD prices decide because that market is busiest. Trades are simulated at li
 
 Add a Kraken API key and the home page shows the whole account: what it is worth in pounds, each coin, orders waiting and the latest trades. It updates every minute. A key that can only look is enough. See [deploy/README.md](deploy/README.md#show-your-kraken-account).
 
+## The trading desk
+
+The home page shows live candles from Kraken, the markets you choose, and your waiting orders and trades drawn on the chart. Pick pounds, dollars or euros, one at a time.
+
+Beside the chart, the assistant comments about every ten minutes and sometimes suggests an order to add, move or cancel. The server checks each idea against the real account first. Nothing here can place an order. It only runs while someone has the page open, and full-access people can pause it.
+
+Breakwater is independent of Kraken. The charts use TradingView's [Lightweight Charts](https://www.tradingview.com/), and the mood figure comes from [alternative.me](https://alternative.me/crypto/fear-and-greed-index/).
+
 ## Ask
 
 Everyone who signs in has an **Ask a question** button. It answers questions about the money, the trades and Bitcoin's price, using Claude. People with full access can also ask it to:
@@ -41,6 +49,8 @@ laravel dev
 | `src/trading/kraken.rs` | Reads public prices from Kraken |
 | `src/trading/pilot.rs` | Runs every five minutes, decides once a day |
 | `src/ai/assistant.rs` | What the assistant is told and what it can do |
+| `src/ai/watcher.rs`, `src/ai/ideas.rs` | The regular comments, and the checks on each idea |
+| `src/trading/markets.rs` | Quotes, candles and market trades for the desk |
 | `src/http/handlers/home.rs`, `resources/js/pages/Home.tsx` | The page people see |
 | `src/console/mod.rs` | Commands, including adding people |
 

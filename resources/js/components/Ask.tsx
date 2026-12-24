@@ -9,9 +9,15 @@ export interface Trade {
 
 export interface Chat {
     conversation: string | null;
-    messages: { id: number; mine: boolean; text: string }[];
+    /** A warning comes from the server after a real order, never from the assistant. */
+    messages: { id: number; mine: boolean; text: string; warning?: boolean }[];
     waiting: Trade[];
     problem: string | null;
+}
+
+/** A question another part of the page wants to ask. A new object opens the panel again. */
+export interface Draft {
+    text: string;
 }
 
 const empty: Chat = { conversation: null, messages: [], waiting: [], problem: null };
@@ -39,7 +45,7 @@ export function explain(status: number, body: string) {
     return 'Something went wrong. Please try again in a few minutes.';
 }
 
-export default function Ask({ canChange }: { canChange: boolean }) {
+export default function Ask({ canChange, draft = null }: { canChange: boolean; draft?: Draft | null }) {
     const [open, setOpen] = useState(false);
     const [chat, setChat] = useState<Chat>(empty);
     const [question, setQuestion] = useState('');
@@ -112,13 +118,20 @@ export default function Ask({ canChange }: { canChange: boolean }) {
         });
     };
 
-    const show = () => {
-        setOpen(true);
+    const load = () => {
         if (!loaded.current) {
             loaded.current = true;
             http.get('/questions', { ...callbacks, onSuccess: setChat }).catch(() => {});
         }
     };
+
+    // Filled in but not sent, so the person can change it first.
+    const [filled, setFilled] = useState<Draft | null>(null);
+    if (draft && draft !== filled) {
+        setFilled(draft);
+        setQuestion(draft.text);
+        setOpen(true);
+    }
 
     const close = () => {
         setOpen(false);
@@ -127,9 +140,10 @@ export default function Ask({ canChange }: { canChange: boolean }) {
 
     useEffect(() => {
         if (open) {
+            load();
             box.current?.focus();
         }
-    }, [open]);
+    }, [open, filled]);
 
     useEffect(() => {
         end.current?.scrollIntoView({ block: 'end' });
@@ -137,7 +151,12 @@ export default function Ask({ canChange }: { canChange: boolean }) {
 
     return (
         <>
-            <button ref={button} className="button ask-button" aria-expanded={open} onClick={open ? close : show}>
+            <button
+                ref={button}
+                className="button ask-button"
+                aria-expanded={open}
+                onClick={open ? close : () => setOpen(true)}
+            >
                 Ask a question
             </button>
             {open && (
@@ -188,7 +207,7 @@ export default function Ask({ canChange }: { canChange: boolean }) {
                         <textarea
                             id="question"
                             ref={box}
-                            rows={2}
+                            rows={question.length > 80 ? 6 : 2}
                             maxLength={1000}
                             value={question}
                             onChange={(event) => setQuestion(event.target.value)}
@@ -251,12 +270,16 @@ export function Conversation({
                     </p>
                 </>
             )}
-            {chat.messages.map(({ id, mine, text }) => (
-                <p key={id} className={mine ? 'mine' : 'reply'}>
-                    <span className="sr-only">{mine ? 'You asked: ' : 'Answer: '}</span>
-                    {text}
-                </p>
-            ))}
+            {chat.messages.map(({ id, mine, text, warning }) =>
+                warning ? (
+                    <CheckOnKraken key={id} text={text} />
+                ) : (
+                    <p key={id} className={mine ? 'mine' : 'reply'}>
+                        <span className="sr-only">{mine ? 'You asked: ' : 'Answer: '}</span>
+                        {text}
+                    </p>
+                ),
+            )}
             {asked && <p className="mine">{asked}</p>}
             {chat.waiting.map((trade) => (
                 <div key={trade.id} role="alert" className={trade.real ? 'trade real' : 'trade'}>
@@ -288,5 +311,18 @@ export function Conversation({
                 </p>
             )}
         </>
+    );
+}
+
+/** Follows every real order. The assistant and this website can both be wrong. */
+function CheckOnKraken({ text }: { text: string }) {
+    return (
+        <div role="alert" className="check">
+            <b>Warning</b>
+            <p>{text}</p>
+            <a className="button stop" href="https://pro.kraken.com/" target="_blank" rel="noreferrer">
+                Open Kraken
+            </a>
+        </div>
     );
 }

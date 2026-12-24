@@ -1,7 +1,10 @@
 pub mod approvals;
+pub mod briefings;
 pub mod buying;
 pub mod home;
 pub mod live;
+pub mod markets;
 pub mod questions;
 pub mod session;
 pub mod settings;
+pub mod watchlist;

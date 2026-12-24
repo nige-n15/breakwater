@@ -161,7 +161,7 @@ pub(super) fn ceil(amount: i128, divisor: i128) -> i128 {
     (amount + divisor - 1) / divisor
 }
 
-pub(super) fn scaled(product: i128) -> i64 {
+pub fn scaled(product: i128) -> i64 {
     (product / i128::from(SCALE)) as i64
 }
 

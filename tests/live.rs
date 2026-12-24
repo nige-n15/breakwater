@@ -832,6 +832,7 @@ async fn the_chat_can_sell_real_bitcoin_only_after_yes(app: Application) -> lara
         "{card}"
     );
     assert_eq!(exchange.sides(), ["buy"]);
+    assert!(!chat.to_string().contains("CHECK THIS YOURSELF"));
 
     // While it is halted nothing can sell, and the card must not suggest otherwise.
     let card = async || {
@@ -848,14 +849,25 @@ async fn the_chat_can_sell_real_bitcoin_only_after_yes(app: Application) -> lara
     update!(halted { halted: None::<String> }).await?;
 
     let trade = chat["waiting"][0]["id"].as_str().unwrap();
-    app.post(format!(
-        "/questions/{}/approvals",
-        chat["conversation"].as_str().unwrap()
-    ))
-    .acting_as(&owner)
-    .json(json!({ "answers": { trade: true } }))
-    .await
-    .assert_ok();
+    let chat = app
+        .post(format!(
+            "/questions/{}/approvals",
+            chat["conversation"].as_str().unwrap()
+        ))
+        .acting_as(&owner)
+        .json(json!({ "answers": { trade: true } }))
+        .await
+        .assert_ok()
+        .json();
+    // The last thing they read is the server telling them to check it themselves.
+    let last = chat["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["warning"], true);
+    assert!(
+        last["text"]
+            .as_str()
+            .unwrap()
+            .contains("CHECK THIS YOURSELF ON KRAKEN NOW")
+    );
     let fund = fund().await?;
     assert_eq!((fund.units, fund.stopped, fund.buying), (0, true, false));
     assert_eq!(exchange.sides(), ["buy", "sell"]);

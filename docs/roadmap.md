@@ -2,7 +2,7 @@
 
 The aim is a platform where you set up as many trading bots as you like, and someone like Wayne, 68, can see at a glance what they are doing. It is hosted on one Coolify server.
 
-The next big piece of work is [seeing and changing your Kraken trades](kraken-account.md).
+The next big piece of work is [seeing and changing your Kraken trades](kraken-account.md). The page it happens on is [the trading desk](trading-desk.md).
 
 ## What already fits
 

@@ -27,6 +27,8 @@ struct Kraken {
         &'static str,
     )>,
     down: bool,
+    /// Whether past exchange rates can be fetched.
+    rates: bool,
     calls: Vec<String>,
     nonce: u64,
 }
@@ -128,7 +130,12 @@ impl Exchange {
                     .rev()
                     .map(|ago| json!([today - ago * 86_400, "2", "2", "2", "2.0", "2", "5", 9]))
                     .collect();
-                json!({ "DOTGBP": rows, "last": today })
+                // Two dollars to the pound for the first days, then four.
+                let rates: Vec<_> = [(3_000, "2.0"), (100, "4.0")]
+                    .map(|(ago, rate)| json!([today - ago * 86_400, "2", "2", "2", rate, "2", "5", 9]))
+                    .into();
+                let known = kraken.rates;
+                json!({ "DOTGBP": rows, "ZGBPZUSD": if known { json!(rates) } else { Value::Null }, "last": today })
             }
             other => panic!("looking must never call {other}"),
         };
@@ -160,6 +167,7 @@ fn exchange(app: &Application) -> Exchange {
             orders: json!({}),
             trades: vec![],
             down: false,
+            rates: false,
             calls: vec![],
             nonce: 0,
         })),
@@ -433,6 +441,29 @@ async fn follows_costs_through_losses_swaps_and_fresh_starts(app: Application) -
 }
 
 #[laravel::test]
+async fn turns_dollar_trades_into_pounds_at_that_days_rate(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    let trade = |id: &str, pair, side, vol, cost| (id.to_owned(), pair, side, vol, cost, "2.0");
+    exchange.with(|kraken| {
+        kraken.rates = true;
+        kraken.trades = vec![
+            trade("T5", "XXBTZUSD", "buy", "0.005", "198.0"),
+            // Kraken took the 0.4% fee in Bitcoin, so this was all of it.
+            trade("T4", "XXBTZGBP", "sell", "0.00996", "152.0"),
+            trade("T3", "XXBTZUSD", "buy", "0.01", "398.0"),
+            // Swapping pounds for dollars is neither a gain nor a loss.
+            trade("T1", "ZGBPZUSD", "sell", "100.0", "400.0"),
+        ];
+    });
+    let account = look().await?.account.unwrap();
+    // $200 at $4 to the pound.
+    assert_eq!(asset(&account, "XBT").paid, Some(50 * SCALE));
+    // £150 back for the $400, which was £100.
+    assert_eq!(account.taken, Some(50 * SCALE));
+    Ok(())
+}
+
+#[laravel::test]
 async fn analyses_any_coin_in_its_own_currency(app: Application) -> laravel::Result<()> {
     let _exchange = exchange(&app);
     let viewer = User::factory().create().await?;
@@ -466,7 +497,7 @@ async fn analyses_any_coin_in_its_own_currency(app: Application) -> laravel::Res
         "\"to_buy\":3.1",
         "\"percent_change_since_last_finish_at_midnight_utc\":50.0",
         "\"website_rule\":null",
-        "no pound or dollar market for NOPE",
+        "no market for NOPE",
         "\"this_person_can_trade\":",
         // A fifth of £200 of Bitcoin, £30 of DOT and £8 of NEW.
         "\"pounds_lost_if_every_coin_fell_20_percent\":47.6",

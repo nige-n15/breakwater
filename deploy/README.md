@@ -46,6 +46,8 @@ The account appears within a minute or two, for everyone who can sign in. Breakw
 1. In the [Claude Console](https://platform.claude.com), make an API key just for this website and set a monthly spending limit. This is billed separately from a claude.ai plan.
 2. Add it in Coolify as `ANTHROPIC_API_KEY` and redeploy. Never send it to anyone or put it in Git.
 
+The same key pays for the comments beside the chart. Each one costs a few cents, about every ten minutes, and only while someone has the page open and on screen. Pause them on the page to spend nothing.
+
 Questions, and the figures needed to answer them, are sent to Anthropic. The model it uses needs Anthropic's standard 30-day data retention. Chats are deleted from this server after 90 days without use.
 
 ## Real money

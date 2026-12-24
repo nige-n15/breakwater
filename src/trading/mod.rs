@@ -4,6 +4,7 @@ pub mod desk;
 pub mod kraken;
 pub mod live;
 pub mod market;
+pub mod markets;
 pub mod pilot;
 pub mod portfolio;
 

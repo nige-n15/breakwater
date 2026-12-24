@@ -2,8 +2,11 @@ import { router, usePoll } from '@inertiajs/react';
 import { useState, type ReactNode } from 'react';
 
 import Account, { accountProblems, type KrakenAccount } from '../components/Account';
-import Ask from '../components/Ask';
+import Ask, { type Draft } from '../components/Ask';
+import type { Briefing } from '../components/Briefing';
 import ChangeSettings from '../components/ChangeSettings';
+import Desk, { type Watch } from '../components/Desk';
+import Edition from '../components/Edition';
 import { date, pounds, when } from '../format';
 
 interface Day {
@@ -49,7 +52,7 @@ interface Live {
     trades: Trade[];
 }
 
-interface Desk {
+interface Practice {
     start: number;
     value: number;
     cash: number;
@@ -77,7 +80,9 @@ export interface Props {
     rules: Rules;
     account: KrakenAccount | null;
     live: Live | null;
-    desk: Desk | null;
+    desk: Practice | null;
+    watch: Watch;
+    briefings: Briefing[];
     name: string;
     canChange: boolean;
     buying: boolean;
@@ -188,6 +193,7 @@ function reason({ account, live, signal, rules, ...practice }: Props) {
 
 export default function Home(props: Props) {
     usePoll(60_000);
+    const [draft, setDraft] = useState<Draft | null>(null);
     const { name, canChange, account, live, buying, stopped, floor, updated, signal, market, pots, trades } = props;
     const real = live !== null || account !== null;
     const started = live !== null || pots.length > 0 || buying;
@@ -199,9 +205,10 @@ export default function Home(props: Props) {
 
     return (
         <div className="page">
-            <div className="sky">
-                <header className="wrap top">
+            <div className="deep">
+                <header className="wide top">
                     <b className="brand">Breakwater</b>
+                    <Edition />
                     <span className={real ? 'practice real' : 'practice'}>
                         {real ? 'Real money' : 'Practice money'}
                     </span>
@@ -209,7 +216,7 @@ export default function Home(props: Props) {
                         Sign out
                     </button>
                 </header>
-                <div className="wrap intro">
+                <div className="wide intro">
                     <p className="hello">
                         {greeting()}, {name.split(' ')[0]}.
                     </p>
@@ -222,6 +229,13 @@ export default function Home(props: Props) {
                     <p className="why">{reason(props)}</p>
                     {!account && start}
                 </div>
+                <Desk
+                    watch={props.watch}
+                    briefings={props.briefings}
+                    account={account}
+                    canChange={canChange}
+                    onAsk={(text) => setDraft({ text })}
+                />
             </div>
 
             <main>
@@ -260,11 +274,21 @@ export default function Home(props: Props) {
                 )}
             </main>
 
-            <footer className="wrap">
+            <footer className="wide">
                 <p>
                     {!real && 'No real money is being used. '}Prices come from Kraken
                     {pots.length > 0 && ', and each practice trade includes an estimated fee'}.
                     {updated && ` Last updated at ${when(updated, { hour: '2-digit', minute: '2-digit' })}.`}
+                </p>
+                <p>
+                    Breakwater is an independent website that connects to your own Kraken account. Kraken doesn&apos;t
+                    make, run or endorse it, and its name belongs to its owner.
+                </p>
+                <p>
+                    Charts are drawn with TradingView Lightweight Charts™. Copyright (c) 2025{' '}
+                    <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
+                        TradingView, Inc.
+                    </a>
                 </p>
                 {canChange && pots.length > 0 && !stopped && (
                     <button className="plain" onClick={() => setBuying(!buying)}>
@@ -272,7 +296,7 @@ export default function Home(props: Props) {
                     </button>
                 )}
             </footer>
-            <Ask canChange={canChange} />
+            <Ask canChange={canChange} draft={draft} />
         </div>
     );
 }
@@ -445,7 +469,7 @@ function LiveFund({ live, canChange, inAccount }: { live: Live; canChange: boole
     );
 }
 
-function OwnTrades({ desk }: { desk: Desk }) {
+function OwnTrades({ desk }: { desk: Practice }) {
     return (
         <section className="wrap live">
             <div>

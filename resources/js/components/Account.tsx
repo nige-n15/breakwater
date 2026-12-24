@@ -12,6 +12,7 @@ interface Asset {
 
 export interface OpenOrder {
     id: string;
+    code: string;
     name: string;
     quote: string;
     side: string;
@@ -25,9 +26,10 @@ export interface OpenOrder {
     text: string;
 }
 
-interface Fill {
+export interface Fill {
     id: string;
     time: number;
+    code: string;
     name: string;
     quote: string;
     side: string;
@@ -48,6 +50,8 @@ export interface KrakenAccount {
 }
 
 const cash = ['GBP', 'USD', 'EUR'];
+/** Trades listed before the rest are folded away. */
+const NEWEST = 5;
 const amount = (value: number) => value.toLocaleString('en-GB', { maximumFractionDigits: 8 });
 
 /** Prices of small coins need more than two decimals. */
@@ -67,7 +71,7 @@ export function accountProblems(account: KrakenAccount | null) {
         ? ` These figures are from ${when(account.checked, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}.`
         : '';
     return [
-        `Your Kraken account couldn't be updated.${last}${account.problem ? ` The reason: ${account.problem}.` : ''}`,
+        `Your Kraken account couldn't be updated.${last}${account.problem ? ` The reason: ${account.problem.replace(/\.$/, '')}.` : ''}`,
     ];
 }
 
@@ -92,59 +96,108 @@ export function describe(order: OpenOrder) {
     return `${what}. Kraken describes it as "${order.text}".`;
 }
 
-export default function Account({ account }: { account: KrakenAccount }) {
+/** Worth under a pound, with nothing riding on it. */
+function isLeftover({ value, inOrders }: Asset) {
+    return value !== null && value < 1 && inOrders === 0;
+}
+
+export default function Account({ account: { assets, orders, trades } }: { account: KrakenAccount }) {
+    const main = assets.filter((asset) => !isLeftover(asset));
+    const leftovers = main.length ? assets.filter(isLeftover) : [];
+
     return (
-        <section className="wrap kraken">
-            <h2>What you have on Kraken</h2>
-            {account.assets.length ? (
-                <ul className="holdings">
-                    {account.assets.map((asset) => (
-                        <Holding key={asset.code} asset={asset} />
-                    ))}
-                </ul>
-            ) : (
-                <p>This account is empty.</p>
-            )}
-            {account.assets.some((asset) => asset.value === null) && (
-                <p className="note">The total leaves out anything whose value isn&apos;t known.</p>
-            )}
+        <div className="wide ledger">
+            <section>
+                <h2>What you have on Kraken</h2>
+                {assets.length ? (
+                    <ul className="holdings">
+                        {(main.length ? main : assets).map((asset) => (
+                            <Holding key={asset.code} asset={asset} />
+                        ))}
+                    </ul>
+                ) : (
+                    <p>This account is empty.</p>
+                )}
+                {leftovers.length > 0 && (
+                    <details className="leftovers">
+                        <summary>
+                            <span>
+                                {leftovers.length} small leftover{leftovers.length > 1 && 's'}
+                            </span>
+                            <span>{pounds(leftovers.reduce((sum, { value }) => sum + (value ?? 0), 0))}</span>
+                        </summary>
+                        <ul className="holdings">
+                            {leftovers.map((asset) => (
+                                <Holding key={asset.code} asset={asset} />
+                            ))}
+                        </ul>
+                    </details>
+                )}
+                {assets.some((asset) => asset.value === null) && (
+                    <p className="note">The total leaves out anything whose value isn&apos;t known.</p>
+                )}
+                {trades.some((trade) => trade.quote !== 'GBP') && (
+                    <p className="note">
+                        What you paid in other currencies is turned into pounds at that day&apos;s rate, so gains and
+                        losses are close, not exact.
+                    </p>
+                )}
+            </section>
 
-            <h2>Orders waiting</h2>
-            {account.orders.length ? (
-                <ul className="holdings">
-                    {account.orders.map((order) => (
-                        <li key={order.id}>
-                            <b>{describe(order)}</b>
-                            <p className="note">
-                                Placed on {date(order.placed)}.
-                                {order.filled > 0 && ` ${amount(order.filled)} done so far.`}
-                                {order.borrowed && ' It uses borrowed money, so it can lose more than you put in.'}
-                            </p>
-                        </li>
-                    ))}
-                </ul>
-            ) : (
-                <p>Nothing is waiting to buy or sell.</p>
-            )}
-
-            <div className="story">
-                <h2>Latest trades</h2>
-                {account.trades.length ? (
-                    <ol>
-                        {account.trades.map((trade) => (
-                            <li key={trade.id}>
-                                <time>{date(trade.time)}</time>
-                                <span>
-                                    {`${trade.side === 'buy' ? 'Bought' : 'Sold'} ${amount(trade.amount)} ${trade.name} for ${money(trade.cost, trade.quote)}, at ${money(trade.price, trade.quote)} each. The fee was ${money(trade.fee, trade.quote)}.`}
-                                </span>
+            <section>
+                <h2>Orders waiting</h2>
+                {orders.length ? (
+                    <ul className="holdings">
+                        {orders.map((order) => (
+                            <li key={order.id}>
+                                <b>{describe(order)}</b>
+                                <p className="note">
+                                    Placed on {date(order.placed)}.
+                                    {order.filled > 0 && ` ${amount(order.filled)} done so far.`}
+                                    {order.borrowed && ' It uses borrowed money, so it can lose more than you put in.'}
+                                </p>
                             </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p>Nothing is waiting to buy or sell.</p>
+                )}
+            </section>
+
+            <section>
+                <h2>Your latest trades</h2>
+                {trades.length ? (
+                    <ol className="holdings">
+                        {trades.slice(0, NEWEST).map((trade) => (
+                            <Traded key={trade.id} trade={trade} />
                         ))}
                     </ol>
                 ) : (
                     <p>No trades yet.</p>
                 )}
-            </div>
-        </section>
+                {trades.length > NEWEST && (
+                    <details className="leftovers">
+                        <summary>Older trades</summary>
+                        <ol className="holdings">
+                            {trades.slice(NEWEST).map((trade) => (
+                                <Traded key={trade.id} trade={trade} />
+                            ))}
+                        </ol>
+                    </details>
+                )}
+            </section>
+        </div>
+    );
+}
+
+function Traded({ trade }: { trade: Fill }) {
+    return (
+        <li>
+            <time>{date(trade.time)}</time>
+            <p>
+                {`${trade.side === 'buy' ? 'Bought' : 'Sold'} ${amount(trade.amount)} ${trade.name} for ${money(trade.cost, trade.quote)}, at ${money(trade.price, trade.quote)} each. The fee was ${money(trade.fee, trade.quote)}.`}
+            </p>
+        </li>
     );
 }
 

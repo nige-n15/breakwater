@@ -66,6 +66,15 @@ describe('ask', () => {
         expect(page.match(/Yes, do it/g)).toHaveLength(1);
     });
 
+    it('cannot be missed when a real order needs checking', () => {
+        const warning = { id: 3, mine: false, text: 'Check this yourself on Kraken now.', warning: true };
+        const page = html({ messages: [...messages, warning] });
+        expect(page).toContain('role="alert"');
+        expect(page).toContain('<b>Warning</b><p>Check this yourself on Kraken now.</p>');
+        expect(page).toContain('href="https://pro.kraken.com/"');
+        expect(html({ messages })).not.toContain('Warning');
+    });
+
     it('explains failures in plain words', () => {
         expect(explain(429, '{"message":"Try again later."}')).toBe('Try again later.');
         expect(explain(500, '{"message":"Server Error"}')).toContain('Something went wrong');

@@ -50,6 +50,8 @@ const rules = {
 };
 const props: Props = {
     rules,
+    watch: { currency: 'USD', currencies: ['GBP', 'USD', 'EUR'], coins: ['XBT'], commenting: true, canComment: true },
+    briefings: [],
     account: null,
     desk: null,
     live: null,
@@ -70,6 +72,7 @@ const props: Props = {
 };
 const order: OpenOrder = {
     id: 'O1',
+    code: 'XBT',
     name: 'Bitcoin',
     quote: 'GBP',
     side: 'sell',
@@ -97,6 +100,7 @@ const account: NonNullable<Props['account']> = {
         {
             id: 'T1',
             time: day,
+            code: 'XBT',
             name: 'Bitcoin',
             quote: 'GBP',
             side: 'buy',
@@ -167,6 +171,35 @@ describe('home', () => {
         // Once it runs, the rule is no longer hidden.
         expect(text({ account })).not.toContain('not running');
         expect(text({ account, live })).toContain('part of your Kraken account, not on top of it');
+    });
+
+    it('says which edition it is without claiming to be Kraken', () => {
+        const page = text({ account });
+        expect(page).toContain('Kraken Edition');
+        expect(page).toContain("Kraken doesn't make, run or endorse it");
+        expect(page).toContain('TradingView Lightweight Charts');
+        expect(page.indexOf('Market assistant')).toBeLessThan(page.indexOf('What you have on Kraken'));
+    });
+
+    it('folds small leftovers into one line but keeps anything tied up in an order', () => {
+        const dust = { name: 'Dust', amount: 3, inOrders: 0, locked: 0, value: 0.2, paid: null };
+        const assets = [
+            ...account.assets,
+            { ...dust, code: 'AAA' },
+            { ...dust, code: 'BBB', value: 0.11 },
+            { ...dust, code: 'CCC', name: 'Busy', inOrders: 3 },
+        ];
+        const page = text({ account: { ...account, assets } });
+        expect(page).toContain('2 small leftovers£0.31');
+        expect(page.indexOf('Busy')).toBeLessThan(page.indexOf('small leftovers'));
+        // With nothing else there, they are the account.
+        expect(text({ account: { ...account, assets: [{ ...dust, code: 'AAA' }] } })).not.toContain('small leftover');
+    });
+
+    it('says how costs in other currencies are worked out, only when there are some', () => {
+        expect(text({ account })).not.toContain("that day's rate");
+        const trades = [{ ...account.trades[0], quote: 'USD' }];
+        expect(text({ account: { ...account, trades } })).toContain("turned into pounds at that day's rate");
     });
 
     it('says when the Kraken account is loading, empty or out of date', () => {

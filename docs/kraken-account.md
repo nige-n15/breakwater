@@ -10,7 +10,7 @@ Each person uses their own copy of Breakwater with their own Kraken account. Mon
 
 1. Show the real account: balances, open orders, recent trades and total value in pounds.
 2. Let the assistant answer questions about all of it.
-3. Let a person buy, sell, cancel an order or change its price, by asking or with buttons.
+3. Let a person buy, sell, cancel an order or change its price by asking the assistant. There is no order form.
 4. Explain the risks of a trade before the person agrees to it.
 
 ## Rules that never bend
@@ -21,6 +21,7 @@ Each person uses their own copy of Breakwater with their own Kraken account. Mon
 - Every order and change is saved before it is sent, and never sent twice. If the result is unclear, look it up.
 - Money and coin amounts are whole numbers scaled by 10^8, never floats.
 - View-only people can see everything and ask questions, but change nothing.
+- After every real order, the server shows a strong warning to check it on Kraken itself. It is never left to the assistant.
 
 ## Step 1: see the account
 
@@ -77,17 +78,19 @@ The assistant's instructions gain one line: never ask for a password, a code or 
 | --- | --- | --- |
 | Buy or sell now | `AddOrder`, limit, `IOC` | Trades at once up to the worst price on the card. Anything left is cancelled |
 | Buy or sell at a price | `AddOrder`, limit, `GTC` | Waits until filled or cancelled |
-| Change an order's price or size | `AmendOrder` | Limit orders only. Keeps the same order number |
+| Add a stop-loss or take-profit | `AddOrder`, `stop-loss` or `take-profit` | Sales only. It sits at Kraken, so it works even when this server is down |
+| Change an order's price or size | `AmendOrder` | Keeps the same order number. Check Kraken's rules for stop-losses first; where it can't amend one, never leave a gap without protection unseen |
 | Cancel an order | `CancelOrder` | Any open order, including ones made on Kraken |
 
-All of these work with the *Create & modify orders* permission. Any market priced in pounds is allowed. Read each one's price step, precision and minimums from `AssetPairs`.
+All of these work with the *Create & modify orders* permission. Any market priced in the currency chosen on the page is allowed: pounds, dollars or euros. The limits below stay in pounds, converted at the price now. Read each one's price step, precision and minimums from `AssetPairs`.
 
-**One path for chat and buttons.** Both create a *proposal*, and only a Yes on the proposal sends anything:
+**One path.** The assistant creates a *proposal*, from the chat or from one of its ideas beside the chart. Only a Yes on the proposal sends anything:
 
 1. The server gets the price, checks the limits, works out the exact order, and saves it as a proposal.
 2. A card shows it: "**Real money.** Buy about 0.00106 Bitcoin for no more than £40.00, including about £0.32 in fees. Worst price: £37,900."
 3. **Yes** sends exactly what was saved. The proposal is marked used in the same step, so a second press does nothing.
 4. The server looks the order up and shows what really happened, including part-filled orders.
+5. Under it, in the loudest style on the site, the server tells the person to check the order themselves on Kraken, now, with a link. It shows after failures too, because an order that seemed to fail may have arrived. The chat already does this for `sell_real_bitcoin_and_stop`.
 
 "Now" proposals expire after 2 minutes and the others after 10. This replaces the chat's current approval step for real trades, because that step describes a trade before its price is known. The assistant can create proposals, but has no tool that accepts one.
 
@@ -95,7 +98,7 @@ All of these work with the *Create & modify orders* permission. Any market price
 
 | Tool | Takes |
 | --- | --- |
-| `propose_trade` | `money` (practice or real), `side`, `coin`, `amount`, `amount_in` (pounds or the coin), and `price` if it should wait |
+| `propose_trade` | `money` (practice or real), `side`, `coin`, `amount`, `amount_in` (money or the coin), `kind` (now, limit, stop-loss or take-profit), and `price` unless it is now |
 | `propose_order_change` | `order`, `action` (cancel or change), `new_price`, `new_amount` |
 
 - `look_at_orders` also returns proposals and what became of each. `look_at_accounts` also returns the limits and how much of each is left.
@@ -142,16 +145,15 @@ One pull request per step, each live and in use before the next. Step 1 can't lo
 
 Later, if wanted: Kraken's `TradeVolume` for the account's real fee, and `Ledgers` for deposits, rewards and purchases made with Kraken's Buy button. Those would give a true profit for the whole account.
 
-Not planned: news or web search, price targets, and chart signals such as RSI. They sound more certain than they are.
+Not planned: price targets and chart signals such as RSI. They sound more certain than they are. News is discussed in [the desk's spec](trading-desk.md#later-news).
 
-Stop-loss orders, borrowing, moving money in or out, more than one Kraken account per copy, price alerts, and tax reports. Stop-loss is the best one to add next: it sits at Kraken, so it works even when this server is down. Existing stop-loss orders still show and can be cancelled.
+Borrowing, moving money in or out, more than one Kraken account per copy, price alerts, and tax reports.
 
 ## Open questions
 
-1. Which coins are in the account? The spec assumes any.
-2. Is a bot trading it now? If so, it must stop before step 3.
-3. Are £50 an order, £100 a day and £200 in total right to start?
-4. Keep the practice account for learning? The spec keeps it, clearly marked.
+1. Is a bot trading it now? If so, it must stop before step 3.
+2. Are £50 an order, £100 a day and £200 in total right to start?
+3. Keep the practice account for learning? The spec keeps it, clearly marked.
 
 ## Kraken references
 

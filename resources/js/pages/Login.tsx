@@ -1,11 +1,16 @@
 import { useForm } from '@inertiajs/react';
 
+import Edition from '../components/Edition';
+
 export default function Login() {
     const form = useForm({ email: '', password: '', remember: true });
 
     return (
         <main className="page door">
-            <b className="brand">Breakwater</b>
+            <p className="title">
+                <b className="brand">Breakwater</b>
+                <Edition />
+            </p>
             <h1>Welcome back</h1>
             <form
                 onSubmit={(event) => {

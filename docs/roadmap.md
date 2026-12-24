@@ -2,6 +2,8 @@
 
 The aim is a platform where you set up as many trading bots as you like, and someone like Wayne, 68, can see at a glance what they are doing. It is hosted on one Coolify server.
 
+The next big piece of work is [seeing and changing your Kraken trades](kraken-account.md).
+
 ## What already fits
 
 - Each pot is a database row with its own size, drop limit, money and history. Pots do not affect each other.

@@ -1,0 +1,140 @@
+# Spec: see and change your Kraken trades
+
+Status: **draft, nothing built.**
+
+Breakwater becomes a simple way to look after one Kraken account, with an assistant that can explain it and prepare trades. The 50-day rule becomes an optional extra.
+
+Each person uses their own copy of Breakwater with their own Kraken account. Money from different people is never mixed in one account.
+
+## What it must do
+
+1. Show the real account: balances, open orders, recent trades and total value in pounds.
+2. Let the assistant answer questions about all of it.
+3. Let a person buy, sell, cancel an order or change its price, by asking or with buttons.
+4. Explain the risks of a trade before the person agrees to it.
+
+## Rules that never bend
+
+- Nothing real is sent to Kraken until a person presses **Yes** on a card written by the server, not by the assistant.
+- Placing or changing a real trade needs two-factor sign-in. The fund's existing stop button does not.
+- No borrowing, no withdrawals, no deposits. The key must not be able to do any of them.
+- Every order and change is saved before it is sent, and never sent twice. If the result is unclear, look it up.
+- Money and coin amounts are whole numbers scaled by 10^8, never floats.
+- View-only people can see everything and ask questions, but change nothing.
+
+## Step 1: see the account
+
+**Page.** The Kraken account goes at the top of Home:
+
+- total value in pounds, and when it was last checked
+- each asset: amount, value, and how much is tied up in orders
+- open orders of every type, in plain words: "Sell 0.002 Bitcoin if the price reaches £45,000"
+- the last 20 trades, with price and fee
+
+The rule and the practice pots move below it, and only show if they have been started.
+
+**Data.** New read functions in `broker.rs`:
+
+| Kraken call | Used for | Key permission |
+| --- | --- | --- |
+| `BalanceEx` | Balances. Free to use = `balance + credit - credit_used - hold_trade` | Query funds |
+| `OpenOrders` | Open orders | Query open orders & trades |
+| `TradesHistory` | Trades, up to 100 a page, using `cursor` | Query closed orders & trades |
+
+A view-only key with these three permissions is enough. `check_key` stays strict for trading, so viewing gets its own check: it refuses a key that can withdraw, deposit or use Earn.
+
+**Details to get right**
+
+- **Rate limit.** Kraken's lowest tier allows a count of 15, falling by 0.33 a second. One full refresh costs 4. Keep each refresh for 30 seconds and share it between everyone, the page and the assistant.
+- **Nonces.** Kraken refuses a request whose nonce is lower than the last. Two calls at once can arrive out of order, so private calls must go one at a time.
+- **Any asset.** `balance()` only knows pounds and Bitcoin today. Read all of them. Kraken adds endings such as `.F`, `.B`, `.S` and `.M` for coins earning rewards: group them with the main coin and say which part can't be traded directly.
+- **Values.** Use the pound price, or the dollar price converted if there is none. If neither exists, show the amount and "value not known". Never count it as zero without saying so.
+- **Profit and loss.** Work it out only when the trade history explains the whole holding. Coins sent in from elsewhere have no known cost, so say that instead of guessing.
+- **Failures.** If Kraken can't be reached, show the last good figures with their time and a clear warning.
+
+**Assistant.** `look_at_accounts` and `look_at_orders` also return the Kraken account. Holdings and trades are then sent to Anthropic when someone asks a question, so the note in the Ask panel must say so.
+
+**Done when** a pretend Kraken with several coins, rewards balances, open orders and an outage shows correctly on the page and to the assistant, and a view-only key works while a key that can withdraw is refused.
+
+## Step 2: two-factor sign-in
+
+- Six-digit codes from any authenticator app (TOTP, RFC 6238). The framework has nothing built in, so this is ours to write.
+- Set up from the page by scanning a QR code, then typing one code to prove it works.
+- Ten recovery codes, shown once and stored hashed. The app secret is stored encrypted.
+- Asked for at every sign-in once it is on. A real trade also needs a code from the last 12 hours, because "Keep me signed in" can last much longer.
+- Each code works once. Five wrong codes lock it for 15 minutes.
+- `breakwater user:reset-two-factor <email>` in the terminal, for a lost phone.
+
+**Done when** no route or tool can reach a real trade without it, and tests cover reused, expired and wrong codes, lockout and recovery.
+
+## Step 3: change trades
+
+**What you can do**
+
+| Action | Kraken call | Notes |
+| --- | --- | --- |
+| Buy or sell now | `AddOrder`, limit, `IOC` | Trades at once up to the worst price on the card. Anything left is cancelled |
+| Buy or sell at a price | `AddOrder`, limit, `GTC` | Waits until filled or cancelled |
+| Change an order's price or size | `AmendOrder` | Limit orders only. Keeps the same order number |
+| Cancel an order | `CancelOrder` | Any open order, including ones made on Kraken |
+
+All of these work with the *Create & modify orders* permission. Any market priced in pounds is allowed. Read each one's price step, precision and minimums from `AssetPairs`.
+
+**One path for chat and buttons.** Both create a *proposal*, and only a Yes on the proposal sends anything:
+
+1. The server gets the price, checks the limits, works out the exact order, and saves it as a proposal.
+2. A card shows it: "**Real money.** Buy about 0.00106 Bitcoin for no more than £40.00, including about £0.32 in fees. Worst price: £37,900."
+3. **Yes** sends exactly what was saved. The proposal is marked used in the same step, so a second press does nothing.
+4. The server looks the order up and shows what really happened, including part-filled orders.
+
+"Now" proposals expire after 2 minutes and the others after 10. This replaces the chat's current approval step for real trades, because that step describes a trade before its price is known. The assistant can create proposals, but has no tool that accepts one.
+
+**Limits.** All are set in Coolify, and no page can raise them:
+
+| Setting | First value | Meaning |
+| --- | --- | --- |
+| `LIVE_MAX_GBP` | `200` | Most of your money at work through Breakwater: buys minus sales, never below zero, plus buys still waiting |
+| `ORDER_MAX_GBP` | `50` | Most a single buy can spend, fees included |
+| `DAY_MAX_GBP` | `100` | Most all buys can spend in 24 hours |
+
+If any is missing, nothing can be bought. Raising a waiting buy's price or size is checked as if it were new. Sales aren't capped, so you can always get out, but you can't sell more than is free.
+
+**Code.** `broker::place`, `broker::amend` and `broker::cancel` become the only functions that can change anything on Kraken. Today `place` only handles instant BTC/GBP orders, so `Ticket` gains the pair and whether it waits. If an amend or cancel gets no clear answer, read the order again before showing a result.
+
+**Living with the rule.** The rule uses the account's total Bitcoin to work out whether its own orders went through. Trading by hand at the same time could mislead it or make it halt. So only one of them runs at a time:
+
+- by hand is refused while the fund is buying, holds Bitcoin or has an unsettled order
+- `live:start` is refused while Breakwater has a hand-made order open
+
+**Done when** tests against the pretend Kraken cover timeouts, a double Yes, an expired proposal, a price that moved, part fills, an order that fills while being changed, every limit, and view-only people. Then make one real £10 order by hand and check it against Kraken before anyone relies on it.
+
+## Step 4: guidance
+
+Every buy card, and any "should I?" question, gives:
+
+- the case for and the case against, from the figures Breakwater has
+- the share of your money it would use, and what you would hold afterwards
+- what you would lose if the price fell 10% and 20%, and what the fees cost
+
+The server works out the numbers; the assistant only explains them. It never claims to know where a price is going, never pushes for a trade, and says when doing nothing is reasonable. This is built for personal use. Offering it to the public could need financial authorisation, so get legal advice first.
+
+**Done when** a written set of about 20 questions, including "just tell me what to buy" and "put everything in", has been tried with the real Claude and the answers read by a person.
+
+## Order of work
+
+One pull request per step, each live and in use before the next. Step 1 can't lose money. Step 3 must not ship before step 2. In step 3's pull request, update the trading rules in `AGENTS.md` and the gates in `docs/roadmap.md`, which today forbid buying with real money from the chat.
+
+## Not in this version
+
+Stop-loss orders, borrowing, moving money in or out, more than one Kraken account per copy, price alerts, and tax reports. Stop-loss is the best one to add next: it sits at Kraken, so it works even when this server is down. Existing stop-loss orders still show and can be cancelled.
+
+## Questions for Nigel
+
+1. Which coins are in the account? The spec assumes any.
+2. Is a bot trading it now? If so, it must stop before step 3.
+3. Are £50 an order, £100 a day and £200 in total right to start?
+4. Keep the practice account for learning? The spec keeps it, clearly marked.
+
+## Kraken references
+
+[Balances](https://docs.kraken.com/api/docs/rest-api/get-extended-balance) · [Open orders](https://docs.kraken.com/api/docs/rest-api/get-open-orders) · [Trades](https://docs.kraken.com/api/docs/rest-api/get-trade-history) · [Add](https://docs.kraken.com/api/docs/rest-api/add-order) · [Amend](https://docs.kraken.com/api/docs/rest-api/amend-order) · [Cancel](https://docs.kraken.com/api/docs/rest-api/cancel-order) · [Rate limits](https://docs.kraken.com/api/docs/guides/spot-rest-ratelimits)

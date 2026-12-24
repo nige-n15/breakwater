@@ -5,8 +5,9 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 ## Project Layout
 
 - `src/app.rs` — Application configuration, including the five-minute timer that runs the pots.
-- `src/trading/` — The rule and limits (`account.rs`), Kraken's public prices (`kraken.rs`), the practice pots (`pilot.rs`), the real-money fund (`live.rs`) and Kraken's private API (`broker.rs`).
-- `src/http/`, `src/routes/web.rs` — Pages and actions. Every signed-in route goes through `block_read_only_changes`.
+- `src/trading/` — The rule and limits (`account.rs`), Kraken's public prices (`kraken.rs`), the practice pots (`pilot.rs`), the real-money fund (`live.rs`) and Kraken's private API (`broker.rs`). `desk.rs` is the practice account people trade by asking, and `market.rs` the price analysis.
+- `src/ai/` — The assistant behind the Ask button: its instructions and tools (`assistant.rs`) and saved chats (`chat.rs`).
+- `src/http/`, `src/routes/web.rs` — Pages and actions. Every signed-in route goes through `block_read_only_changes`, except asking the assistant and signing out.
 - `src/console/mod.rs` — Commands. Accounts are only ever created here.
 - `resources/js/pages/` — React pages, written for a 68-year-old reader: large text, plain English, problems first.
 - `tests/`, `tests/frontend/` — Behaviour tests.
@@ -16,6 +17,8 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 
 - `broker::place` is the only function that may place an order. Orders are saved before they are sent and never sent twice. If the result is unclear, look it up or halt.
 - `LIVE_MAX_GBP` is a hard ceiling. No page may start real trading or raise the ceiling before two-factor sign-in exists.
+- The assistant's trading tools must be marked `approve` and call `check_can_trade`. It may sell real Bitcoin and stop, but never buy with real money or start it. Its trades never touch the practice pots, whose record is evidence for the rule.
+- Keep the assistant's instructions and tools the same for everyone and free of dates or figures. Claude refuses a saved chat if they change partway.
 - Trading settings live in the `settings` table and are edited from the page. Their limits are in `src/http/handlers/settings.rs`; keep `ChangeSettings.tsx` in step.
 - Never run `live:*` commands with a real key. Test against the pretend Kraken in `tests/live.rs`.
 - Never ask for, print or commit a real key. Money is whole numbers scaled by 10^8, never floats.

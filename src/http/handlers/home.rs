@@ -2,7 +2,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::models::{Control, Fund, Order, Pot, Settings, Trade, User};
+use crate::models::{Control, Desk, DeskTrade, Fund, Order, Pot, Settings, Trade, User};
 use crate::trading::account::SLIPPAGE;
 use crate::trading::{CHECK_MINUTES, broker, kraken, pilot};
 
@@ -86,6 +86,17 @@ struct LiveView {
     trades: Vec<TradeView>,
 }
 
+/// Practice trades someone asked the assistant for.
+#[derive(Serialize)]
+struct DeskView {
+    start: f64,
+    value: f64,
+    cash: f64,
+    bitcoin: f64,
+    since: i64,
+    trades: Vec<TradeView>,
+}
+
 #[laravel::auth::page(home)]
 pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
     let pots = Pot::query().order_by(Pot::size).get().await?;
@@ -107,6 +118,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
         props! {
             name => &user.name,
             live => live_view(now, &settings).await?,
+            desk => desk_view().await?,
             rules => rules(&settings)?,
             canChange => !user.read_only,
             buying => control.buying,
@@ -173,6 +185,34 @@ async fn live_view(now: i64, settings: &Settings) -> laravel::Result<Option<Live
         stopped: fund.stopped,
         halted: fund.halted.is_some(),
         problem: fund.halted.or(fund.problem),
+        trades: trades.collect(),
+    }))
+}
+
+async fn desk_view() -> laravel::Result<Option<DeskView>> {
+    let Some(desk) = Desk::find(1).await? else {
+        return Ok(None);
+    };
+    let trades = DeskTrade::query()
+        .order_by(DeskTrade::id.desc())
+        .limit(20)
+        .get()
+        .await?;
+    let trades = trades.into_iter().map(|trade| TradeView {
+        id: trade.id,
+        size: 100,
+        time: trade.time,
+        amount: money(trade.price) * money(trade.quantity),
+        fee: money(trade.fee),
+        side: trade.side,
+    });
+
+    Ok(Some(DeskView {
+        start: money(desk.capital),
+        value: money(desk.value),
+        cash: money(desk.cash),
+        bitcoin: money(desk.value - desk.cash),
+        since: desk.started_at,
         trades: trades.collect(),
     }))
 }

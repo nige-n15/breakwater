@@ -1,0 +1,75 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+import { Conversation, explain, type Chat } from '../../resources/js/components/Ask';
+
+vi.mock('@inertiajs/react', () => ({ router: {}, useHttp: vi.fn() }));
+
+const chat = (more: Partial<Chat> = {}): Chat => ({
+    conversation: null,
+    messages: [],
+    waiting: [],
+    problem: null,
+    ...more,
+});
+const html = (more: Partial<Chat> = {}, rest = {}) =>
+    renderToStaticMarkup(
+        <Conversation
+            chat={chat(more)}
+            asked={null}
+            busy={false}
+            answers={{}}
+            canChange={true}
+            onAsk={vi.fn()}
+            onAnswer={vi.fn()}
+            {...rest}
+        />,
+    ).replaceAll('&#x27;', "'");
+const messages = [
+    { id: 1, mine: true, text: 'Buy £40' },
+    { id: 2, mine: false, text: 'Here it is.\n- <b>One</b> trade' },
+];
+
+describe('ask', () => {
+    it('starts with suggestions, and offers trading only to people who can trade', () => {
+        expect(html()).toContain('How is my money doing?');
+        expect(html()).toContain('Nothing is traded until you press Yes');
+        expect(html()).toContain('Claude, an AI made by Anthropic');
+        expect(html({}, { canChange: false })).not.toContain('buy or sell');
+    });
+
+    it('shows the chat as plain text, never as HTML', () => {
+        const page = html({ messages });
+        expect(page).toContain('Buy £40');
+        expect(page).toContain('&lt;b&gt;One&lt;/b&gt;');
+        expect(page).not.toContain('How is my money doing?');
+    });
+
+    it('says exactly what Yes will do and which money it uses', () => {
+        const practice = html({ messages, waiting: [{ id: 'a', text: 'Buy with £40.', real: false }] });
+        expect(practice).toContain('Practice money');
+        expect(practice).toContain('Buy with £40.');
+        expect(practice).toContain('Yes, do it');
+        const real = html({ messages, waiting: [{ id: 'a', text: 'Sell it all.', real: true }] });
+        expect(real).toContain('Real money');
+        expect(real).toContain('button stop');
+        expect(real).not.toContain('Practice money');
+    });
+
+    it('waits for an answer to each trade', () => {
+        const waiting = [
+            { id: 'a', text: 'First', real: false },
+            { id: 'b', text: 'Second', real: false },
+        ];
+        const page = html({ messages, waiting }, { answers: { a: false } });
+        expect(page).toContain('You chose No.');
+        expect(page.match(/Yes, do it/g)).toHaveLength(1);
+    });
+
+    it('explains failures in plain words', () => {
+        expect(explain(429, '{"message":"Try again later."}')).toBe('Try again later.');
+        expect(explain(500, '{"message":"Server Error"}')).toContain('Something went wrong');
+        expect(explain(502, '<html>Bad gateway</html>')).toContain('Something went wrong');
+        expect(explain(401, '{"message":"Unauthenticated."}')).toContain('signed out');
+    });
+});

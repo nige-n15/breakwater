@@ -287,7 +287,8 @@ footer {
     flex-wrap: wrap;
     justify-content: space-between;
     gap: 1rem 3rem;
-    padding-block: 1.5rem 3rem;
+    /* Leaves room for the Ask button. */
+    padding-block: 1.5rem 7rem;
     color: var(--quiet);
 }
 footer p {
@@ -296,7 +297,7 @@ footer p {
 .page a {
     text-decoration: underline;
 }
-:is(a, button, input):focus-visible {
+:is(a, button, input, textarea):focus-visible {
     outline: 4px solid var(--buoy);
     outline-offset: 3px;
 }
@@ -330,6 +331,88 @@ footer p {
 }
 .why + .button {
     margin-top: 1.5rem;
+}
+.ask-button {
+    position: fixed;
+    right: 1.25rem;
+    bottom: 1.25rem;
+    z-index: 1;
+    box-shadow: 0 0 0 4px white;
+}
+.ask {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    width: min(100%, 32rem);
+    border-left: 4px solid var(--deep);
+    background: white;
+    outline: none;
+}
+.ask header {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    padding: 0.75rem 1.25rem;
+    background: var(--sky);
+}
+.ask header h2 {
+    margin-right: auto;
+}
+.talk {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 1.25rem;
+    padding: 1.25rem;
+    overflow-y: auto;
+}
+.talk .plain {
+    white-space: normal;
+    text-align: left;
+}
+.mine,
+.reply {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.mine {
+    align-self: flex-end;
+    max-width: 85%;
+    padding: 0.75rem 1rem;
+    border-radius: 8px;
+    background: var(--sky);
+}
+.trade {
+    padding: 1rem 1.25rem;
+    border: 4px solid #ffd34d;
+    border-radius: 8px;
+}
+.trade.real {
+    border-color: #a8300b;
+}
+.trade p {
+    margin-block: 0.5rem 1rem;
+}
+.ask form {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.5rem 1rem;
+    padding: 1rem 1.25rem;
+    border-top: 1px solid #c4d3dc;
+}
+.ask label {
+    grid-column: 1 / -1;
+    font-weight: 700;
+}
+.ask textarea {
+    min-width: 0;
+    padding: 0.6rem 0.8rem;
+    border: 2px solid var(--quiet);
+    border-radius: 8px;
+    background: white;
+    resize: none;
 }
 .button:disabled {
     opacity: 0.6;

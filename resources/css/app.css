@@ -172,6 +172,40 @@ figcaption {
 .live .floor {
     margin-block: 1rem;
 }
+.holdings {
+    max-width: 46rem;
+}
+.holdings li {
+    padding-block: 0.75rem;
+    border-bottom: 1px solid #c4d3dc;
+}
+.holding {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    font-weight: 700;
+}
+.kraken {
+    padding-block: 3rem 1rem;
+}
+.kraken h2:not(:first-child) {
+    margin-top: 2.5rem;
+}
+.rule {
+    padding-block: 2rem;
+}
+.rule summary {
+    min-height: 48px;
+    font-size: 1.6rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+.rule .wrap {
+    padding-inline: 0;
+}
+.rule .button {
+    margin-block: 1rem;
+}
 .decides {
     padding-block: 1rem 2rem;
 }
@@ -297,7 +331,7 @@ footer p {
 .page a {
     text-decoration: underline;
 }
-:is(a, button, input, textarea):focus-visible {
+:is(a, button, input, textarea, summary):focus-visible {
     outline: 4px solid var(--buoy);
     outline-offset: 3px;
 }

@@ -20,6 +20,10 @@ fn market(app: &Application) -> Market {
     let mut market = Market::new();
     let replies = market.clone();
     let http = client::fake()
+        // The person's own account has its own tests.
+        .with("api.kraken.com/0/private/*", |_: &Request| {
+            client::response().status(502).body("Bad gateway")
+        })
         .with("api.kraken.com/*", move |request: &Request| replies.reply(request))
         .prevent_stray_requests();
     market.1 = Some(Arc::new(http));

@@ -10,7 +10,7 @@ use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use crate::models::{Control, Desk, DeskTrade, Fund, Order, Pot, Settings, Trade, User};
-use crate::trading::{CHECK_MINUTES, SCALE, broker, desk, kraken, live, market, pilot};
+use crate::trading::{CHECK_MINUTES, SCALE, broker, desk, kraken, live, market, pilot, portfolio};
 
 const INSTRUCTIONS: &str = "\
 You are the assistant inside Breakwater, a website that trades Bitcoin in pounds on Kraken. The person \
@@ -28,11 +28,15 @@ question, because they change. Never guess one or work it out from memory. If a 
 couldn't find out.
 - Say plainly whether something is practice money or real money whenever you mention a balance or a trade.
 
-There are three separate places money can be:
+There are four separate places money can be:
+- The person's own Kraken account, if it is connected. This is real money, and it includes every coin, open \
+order and trade there, whoever made it. You can only look at it. You can't place, change or cancel an order \
+in it, so if they ask you to, say that has to be done on Kraken for now.
 - The person's own practice account. You can buy and sell in it when they ask.
 - The practice pots. A fixed daily rule trades these to test the rule. You can't trade in them, because that \
 would spoil the test.
-- The real-money fund, if one has been started. The same rule trades it. You can sell everything and stop \
+- The real-money fund, if one has been started. It is a part of the Kraken account that the same rule trades, \
+so never add the two together. You can sell everything and stop \
 it. You can't buy with real money or start it: that is done from the server's terminal until two-factor \
 sign-in is added to the website.
 
@@ -122,7 +126,7 @@ impl Agent for Assistant {
     }
 }
 
-/// See all the money: the person's own practice account, the practice pots, the real-money fund, and the
+/// See all the money: the person's own Kraken account with every coin and its value, their practice account, the practice pots, the real-money fund, and the
 /// settings and limits the rule uses.
 #[ai::tool]
 async fn look_at_accounts() -> laravel::Result<Value> {
@@ -156,7 +160,29 @@ async fn look_at_accounts() -> laravel::Result<Value> {
         })
     });
 
+    let kraken = match portfolio::latest().await? {
+        None => json!({ "connected": false }),
+        Some(snapshot) => json!({
+            "connected": true,
+            "could_not_refresh_because": snapshot.problem,
+            "account": snapshot.account.map(|account| json!({
+                "checked_at": time(account.checked_at),
+                "total_value_pounds": pounds(account.total),
+                "total_leaves_out_coins_without_a_known_value": account.assets.iter().any(|asset| asset.value.is_none()),
+                "coins_and_cash": account.assets.iter().map(|asset| json!({
+                    "code": asset.code, "name": asset.name, "amount": bitcoin(asset.amount),
+                    "tied_up_in_open_orders": bitcoin(asset.in_orders),
+                    "staked_or_on_hold_so_maybe_not_sellable_now": bitcoin(asset.locked),
+                    "value_pounds": asset.value.map(pounds),
+                    "paid_pounds_with_fees_or_null_if_unknown": asset.paid.map(pounds),
+                })).collect::<Vec<_>>(),
+                "open_orders": account.orders.len(),
+            })),
+        }),
+    };
+
     Ok(json!({
+        "own_kraken_account_real_money": kraken,
         "own_practice_account": practice,
         "practice_pots": {
             "buying": control.buying,
@@ -187,16 +213,20 @@ async fn look_at_accounts() -> laravel::Result<Value> {
 /// See orders and trades with their full details, newest first.
 #[ai::tool]
 pub async fn look_at_orders(
-    /// Which money: "own_practice" for trades the person asked for, "practice_pots" for the rule's practice
-    /// trades, or "real" for every real-money order on Kraken, including any that failed.
-    #[validate(pattern = "^(own_practice|practice_pots|real)$")]
+    /// Which money: "kraken" for all open orders and past trades in the person's own Kraken account,
+    /// "own_practice" for practice trades the person asked for, "practice_pots" for the rule's practice trades,
+    /// or "real_fund" for every order the real-money fund sent, including any that failed.
+    #[validate(pattern = "^(kraken|own_practice|practice_pots|real_fund)$")]
     account: String,
-    /// One order's number, to see only that order. Leave it out to see the latest.
+    /// One order's number, to see only that order. Leave it out to see the latest. Not used for "kraken".
     order: Option<i64>,
     /// How many to show.
     #[validate(min = 1, max = 50)]
     limit: u64,
 ) -> laravel::Result<Value> {
+    if account == "kraken" {
+        return kraken_orders(limit as usize).await;
+    }
     let orders: Vec<Value> = match account.as_str() {
         "own_practice" => DeskTrade::query()
             .when(order.is_some(), |query| {
@@ -262,6 +292,40 @@ pub async fn look_at_orders(
     };
 
     Ok(json!({ "account": account, "orders": orders }))
+}
+
+async fn kraken_orders(limit: usize) -> laravel::Result<Value> {
+    let Some(snapshot) = portfolio::latest().await? else {
+        return Err(laravel::abort_with(422, "No Kraken account is connected"));
+    };
+    let Some(account) = snapshot.account else {
+        return Err(laravel::abort_with(
+            422,
+            snapshot
+                .problem
+                .unwrap_or_else(|| "The Kraken account hasn't been read yet".into()),
+        ));
+    };
+
+    Ok(json!({
+        "account": "kraken",
+        "checked_at": time(account.checked_at),
+        "could_not_refresh_because": snapshot.problem,
+        "open_orders": account.orders.iter().map(|order| json!({
+            "id": order.id, "placed_at": time(order.placed_at), "side": order.side, "kind": order.kind,
+            "coin": order.name, "priced_in": order.quote, "amount": bitcoin(order.amount),
+            "amount_traded_so_far": bitcoin(order.filled), "price": order.price.map(bitcoin),
+            "second_price": order.limit.map(bitcoin), "uses_borrowed_money": order.borrowed,
+            "in_krakens_words": order.text,
+        })).collect::<Vec<_>>(),
+        "trades": account.trades.iter().take(limit).map(|trade| json!({
+            "id": trade.id, "time": time(trade.time), "side": trade.side, "coin": trade.name,
+            "amount": bitcoin(trade.amount), "priced_in": trade.quote, "price": bitcoin(trade.price),
+            "cost": bitcoin(trade.cost), "fee": bitcoin(trade.fee),
+        })).collect::<Vec<_>>(),
+        "trades_known": account.trades.len(),
+        "older_trades_exist": !account.all_trades,
+    }))
 }
 
 /// Analyse Bitcoin's price: the latest price in pounds, daily finishes in US dollars, the rule's average,

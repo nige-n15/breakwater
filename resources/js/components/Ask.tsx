@@ -240,7 +240,8 @@ export function Conversation({
                     </ul>
                     <p className="note">
                         Answers come from Claude, an AI made by Anthropic. It sees your questions and the figures on
-                        this website. It can make mistakes, and it isn&apos;t a financial adviser.
+                        this website, including your Kraken account if it is connected. It can make mistakes, and it
+                        isn&apos;t a financial adviser.
                     </p>
                 </>
             )}

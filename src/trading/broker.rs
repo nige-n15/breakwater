@@ -11,12 +11,15 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::Value;
 use sha2::{Digest, Sha256, Sha512};
+use tokio::sync::Mutex;
 
 use super::account::{ceil, scaled};
 use super::kraken::field;
 use super::{SCALE, pilot};
 use crate::config::Live;
 
+/// What a key needs to show the account.
+const VIEW: [&str; 3] = ["query-funds", "query-open-trades", "query-closed-trades"];
 /// Kraken must refuse an order that reaches it later than this.
 const DEADLINE: i64 = 30;
 
@@ -162,23 +165,35 @@ pub async fn balance() -> laravel::Result<Balance> {
 /// Refuses a key that can do more than trade, or that works from any address.
 pub async fn check_key() -> laravel::Result<()> {
     let key = read("GetApiKeyInfo", "").await?;
-    let list = |name: &str| -> Vec<&str> {
-        key[name]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect()
-    };
-    let permissions = list("permissions");
-    let needed = [
-        "query-funds",
-        "query-open-trades",
-        "query-closed-trades",
-        "modify-trades",
-    ];
-    let harmless = ["close-trades", "query-ledger"];
+    check_permissions(
+        &key,
+        &[&VIEW[..], &["modify-trades"]].concat(),
+        &["close-trades", "query-ledger"],
+    )?;
+    if ["valid_until", "query_to"]
+        .iter()
+        .any(|name| key[*name].as_str().is_some_and(|time| time != "0"))
+    {
+        return Err(Error::msg(
+            "The Kraken key must not expire, or the fund could be left unable to sell",
+        ));
+    }
+    if list(&key, "ip_allowlist").is_empty() {
+        return Err(Error::msg("The Kraken key must be limited to this server's IP address"));
+    }
 
+    Ok(())
+}
+
+/// Accepts a key that can only look, or one that can also trade. Never one that can move money.
+pub(super) async fn check_view_key() -> laravel::Result<()> {
+    let key = read("GetApiKeyInfo", "").await?;
+
+    check_permissions(&key, &VIEW, &["modify-trades", "close-trades", "query-ledger"])
+}
+
+fn check_permissions(key: &Value, needed: &[&str], harmless: &[&str]) -> laravel::Result<()> {
+    let permissions = list(key, "permissions");
     if let Some(missing) = needed.iter().find(|name| !permissions.contains(name)) {
         return Err(Error::msg(format!("The Kraken key needs the {missing} permission")));
     }
@@ -190,22 +205,30 @@ pub async fn check_key() -> laravel::Result<()> {
             "The Kraken key must not have the {extra} permission. Make a new key without it"
         )));
     }
-    if ["valid_until", "query_to"]
-        .iter()
-        .any(|name| key[*name].as_str().is_some_and(|time| time != "0"))
-    {
-        return Err(Error::msg(
-            "The Kraken key must not expire, or the fund could be left unable to sell",
-        ));
-    }
-    if list("ip_allowlist").is_empty() {
-        return Err(Error::msg("The Kraken key must be limited to this server's IP address"));
-    }
 
     Ok(())
 }
 
-async fn read(endpoint: &str, params: &str) -> laravel::Result<Value> {
+fn list<'a>(key: &'a Value, name: &str) -> Vec<&'a str> {
+    key[name]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// A short name for the key in use, so figures saved for one account never show for another.
+/// `None` when no key is set.
+pub(super) fn key_name() -> Option<String> {
+    let settings = laravel::config().section::<Live>().clone();
+    filled(settings.secret)?;
+    let hash = Sha256::digest(filled(settings.key)?);
+
+    Some(hash.iter().take(6).map(|byte| format!("{byte:02x}")).collect())
+}
+
+pub(super) async fn read(endpoint: &str, params: &str) -> laravel::Result<Value> {
     let mut body = call(endpoint, params).await?;
     if let Some(why) = first_error(&body) {
         return Err(Error::msg(format!("Kraken refused {endpoint}: {why}")));
@@ -220,6 +243,9 @@ async fn call(endpoint: &str, params: &str) -> laravel::Result<Value> {
         return Err(Error::msg("KRAKEN_KEY and KRAKEN_SECRET are not set"));
     };
     let path = format!("/0/private/{endpoint}");
+    // Kraken refuses a nonce lower than the last one it saw, so requests must arrive in order.
+    static TURN: Mutex<()> = Mutex::const_new(());
+    let _turn = TURN.lock().await;
     let nonce = nonce();
     let body = format!("nonce={nonce}&{params}");
     let signature = sign(&path, nonce, &body, &secret)?;
@@ -295,7 +321,7 @@ fn refusal(body: &Value) -> Option<String> {
 }
 
 /// Balances have more decimals than orders. Anything below 0.00000001 is dropped.
-fn held(value: &Value) -> laravel::Result<i64> {
+pub(super) fn held(value: &Value) -> laravel::Result<i64> {
     let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
     let text = match text.split_once('.') {
         Some((whole, fraction)) if fraction.is_ascii() => {

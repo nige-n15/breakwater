@@ -5,7 +5,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 ## Project Layout
 
 - `src/app.rs` — Application configuration, including the five-minute timer that runs the pots.
-- `src/trading/` — The rule and limits (`account.rs`), Kraken's public prices (`kraken.rs`), the practice pots (`pilot.rs`), the real-money fund (`live.rs`) and Kraken's private API (`broker.rs`). `desk.rs` is the practice account people trade by asking, and `market.rs` the price analysis.
+- `src/trading/` — The rule and limits (`account.rs`), Kraken's public prices (`kraken.rs`), the practice pots (`pilot.rs`), the real-money fund (`live.rs`) and Kraken's private API (`broker.rs`). `portfolio.rs` reads the person's whole Kraken account, for showing only. `desk.rs` is the practice account people trade by asking, and `market.rs` the price analysis.
 - `src/ai/` — The assistant behind the Ask button: its instructions and tools (`assistant.rs`) and saved chats (`chat.rs`).
 - `src/http/`, `src/routes/web.rs` — Pages and actions. Every signed-in route goes through `block_read_only_changes`, except asking the assistant and signing out.
 - `src/console/mod.rs` — Commands. Accounts are only ever created here.

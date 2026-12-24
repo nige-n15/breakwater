@@ -5,6 +5,7 @@ pub mod kraken;
 pub mod live;
 pub mod market;
 pub mod pilot;
+pub mod portfolio;
 
 /// Money and Bitcoin are whole numbers scaled by 10^8, never floats.
 pub const SCALE: i64 = 100_000_000;

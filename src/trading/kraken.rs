@@ -102,6 +102,13 @@ async fn fetch_minimums() -> laravel::Result<(i64, i64)> {
 async fn fetch(endpoint: &str, pair: &str, extra: &[(&str, &str)]) -> laravel::Result<(Value, i64)> {
     let mut query = vec![("pair", pair)];
     query.extend(extra);
+    let (mut result, sent) = ask(endpoint, query).await?;
+
+    Ok((result[format!("XXBTZ{}", &pair[3..])].take(), sent))
+}
+
+/// A public answer, and when Kraken sent it.
+pub(super) async fn ask(endpoint: &str, query: Vec<(&str, &str)>) -> laravel::Result<(Value, i64)> {
     let response = client::get(format!("https://api.kraken.com/0/public/{endpoint}"))
         .query(query)
         .timeout(10.seconds())
@@ -122,9 +129,8 @@ async fn fetch(endpoint: &str, pair: &str, extra: &[(&str, &str)]) -> laravel::R
     if body["error"].as_array().is_none_or(|errors| !errors.is_empty()) {
         return Err(Error::msg(format!("Kraken refused {endpoint}")));
     }
-    let result = body["result"][format!("XXBTZ{}", &pair[3..])].take();
 
-    Ok((result, sent))
+    Ok((body["result"].take(), sent))
 }
 
 fn closes_key(day: i64) -> String {

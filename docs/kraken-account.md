@@ -1,6 +1,6 @@
 # Spec: see and change your Kraken trades
 
-Status: **draft, nothing built.**
+Status: **step 1 is built.** Steps 2 to 4 are not.
 
 Breakwater becomes a simple way to look after one Kraken account, with an assistant that can explain it and prepare trades. The 50-day rule becomes an optional extra.
 

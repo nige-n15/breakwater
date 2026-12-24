@@ -34,6 +34,13 @@ One container runs everything: the site, the database file and the five-minute t
 | `breakwater fund:restart` | Let the fund buy again after its floor. The floor then counts from the lower value |
 | `breakwater user:add someone@example.com` | Also resets that person's password and signs them out |
 
+## Show your Kraken account
+
+1. In Kraken, make a **new** API key with only these permissions: Query funds, Query open orders & trades, and Query closed orders & trades. It can look but can't trade or move money. Limit it to this server's IP address.
+2. Add `KRAKEN_KEY` and `KRAKEN_SECRET` in Coolify as secrets and redeploy. Never send them to anyone or put them in Git.
+
+The account appears within a minute or two, for everyone who can sign in. Breakwater refuses a key that can deposit, withdraw or use Earn. When someone asks the assistant about the account, its figures are sent to Anthropic. For real trading, replace this key with the one described under [Real money](#real-money).
+
 ## The Ask button
 
 1. In the [Claude Console](https://platform.claude.com), make an API key just for this website and set a monthly spending limit. This is billed separately from a claude.ai plan.

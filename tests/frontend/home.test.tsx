@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
+import { describe as words, money, type OpenOrder } from '../../resources/js/components/Account';
 import ChangeSettings, { changes, current, payload } from '../../resources/js/components/ChangeSettings';
 import Home, { type Props } from '../../resources/js/pages/Home';
 
@@ -49,6 +50,7 @@ const rules = {
 };
 const props: Props = {
     rules,
+    account: null,
     desk: null,
     live: null,
     name: 'Wayne Smith',
@@ -65,6 +67,45 @@ const props: Props = {
         pot(55, { value: 188.5, cash: 90, bitcoin: 98.5, lockAt: 100 }),
     ],
     trades: [{ id: 1, size: 25, time: day, side: 'Buy', amount: 49.6, fee: 0.4 }],
+};
+const order: OpenOrder = {
+    id: 'O1',
+    name: 'Bitcoin',
+    quote: 'GBP',
+    side: 'sell',
+    kind: 'limit',
+    amount: 0.002,
+    filled: 0,
+    price: 45000,
+    limit: null,
+    borrowed: false,
+    placed: day,
+    text: 'sell it',
+};
+const account: NonNullable<Props['account']> = {
+    checked: day,
+    stale: false,
+    problem: null,
+    total: 270.5,
+    assets: [
+        { code: 'XBT', name: 'Bitcoin', amount: 0.005, inOrders: 0.002, locked: 0, value: 190, paid: 180.4 },
+        { code: 'GBP', name: 'Pounds', amount: 80.5, inOrders: 0, locked: 0, value: 80.5, paid: null },
+        { code: 'ODD', name: 'ODD', amount: 3, inOrders: 0, locked: 3, value: null, paid: null },
+    ],
+    orders: [order],
+    trades: [
+        {
+            id: 'T1',
+            time: day,
+            name: 'Bitcoin',
+            quote: 'GBP',
+            side: 'buy',
+            amount: 0.005,
+            price: 35800,
+            cost: 179,
+            fee: 1.4,
+        },
+    ],
 };
 const text = (more: Partial<Props> = {}) =>
     renderToStaticMarkup(<Home {...props} {...more} />)
@@ -99,6 +140,61 @@ describe('home', () => {
         expect(page).toContain('Practice pots');
         expect(text()).not.toContain('Your practice account');
         expect(text()).toContain('Ask a question');
+    });
+
+    it('puts the Kraken account first and tucks the unused rule away', () => {
+        const page = text({ ...nothing, account, buying: false, canChange: true });
+        for (const words of [
+            'Real money',
+            'You have £270.50 on Kraken.',
+            'Bitcoin£190.00',
+            'You hold 0.005 Bitcoin. Of that, 0.002 is tied up in waiting orders.',
+            'Up £9.60 on the £180.40 you paid',
+            "What you paid isn't known.",
+            'Value not known',
+            'The total leaves out',
+            'is staked, earning rewards or on hold',
+            'Sell 0.002 Bitcoin at £45,000.00 or more.',
+            'Bought 0.005 Bitcoin for £179.00, at £35,800.00 each. The fee was £1.40.',
+            'Automatic trading rule (not running)',
+            'Start the practice run',
+        ]) {
+            expect(page).toContain(words);
+        }
+        expect(page).not.toMatch(
+            /No real money is being used|Nothing is running yet|NaN|undefined|couldn't be updated/,
+        );
+        // Once it runs, the rule is no longer hidden.
+        expect(text({ account })).not.toContain('not running');
+        expect(text({ account, live })).toContain('part of your Kraken account, not on top of it');
+    });
+
+    it('says when the Kraken account is loading, empty or out of date', () => {
+        const waiting = { ...account, checked: null, assets: [], orders: [], trades: [] };
+        expect(text({ ...nothing, account: waiting })).toContain('Reading your Kraken account.');
+        expect(text({ ...nothing, account: waiting })).not.toContain('This account is empty');
+        const empty = text({ ...nothing, account: { ...waiting, checked: day } });
+        expect(empty).toContain('This account is empty.');
+        expect(empty).toContain('Nothing is waiting to buy or sell.');
+        const old = text({ account: { ...account, stale: true, problem: 'Kraken is closed' } });
+        expect(old).toContain("Your Kraken account couldn't be updated. These figures are from 10 June");
+        expect(old).toContain('The reason: Kraken is closed.');
+        expect(old).toContain('£270.50');
+    });
+
+    it('describes every kind of waiting order', () => {
+        const say = (more: Partial<OpenOrder>) => words({ ...order, ...more });
+        expect(say({ side: 'buy' })).toBe('Buy 0.002 Bitcoin at £45,000.00 or less.');
+        expect(say({ kind: 'stop-loss' })).toBe('Sell 0.002 Bitcoin if the price falls to £45,000.00.');
+        expect(say({ kind: 'stop-loss', side: 'buy' })).toContain('if the price rises to');
+        expect(say({ kind: 'take-profit' })).toContain('if the price rises to');
+        expect(say({ kind: 'take-profit', side: 'buy' })).toContain('if the price falls to');
+        expect(say({ kind: 'stop-loss-limit', limit: 44000 })).toBe(
+            'Sell 0.002 Bitcoin if the price falls to £45,000.00, for £44,000.00 or more.',
+        );
+        expect(say({ kind: 'trailing-stop', price: null })).toContain('Kraken describes it as "sell it".');
+        expect(money(0.00000812, 'GBP')).toBe('£0.00000812');
+        expect(money(0.5, 'XBT')).toBe('0.5 XBT');
     });
 
     it('explains waiting in cash', () => {
@@ -148,6 +244,9 @@ describe('home', () => {
     it('says plainly when real trading has a problem', () => {
         const problem = 'Kraken holds less Bitcoin than this fund should have.';
         expect(text({ live: { ...live, halted: true, problem } })).toContain('Real trading has halted');
+        const stuck = text({ live: { ...live, halted: true, stopped: true, bitcoin: 0.001, problem } });
+        expect(stuck).toContain('No Bitcoin is being sold while it is halted');
+        expect(stuck).not.toContain('The last Bitcoin is being sold');
         expect(text({ live: { ...live, problem } })).toContain(problem);
         expect(text({ live: { ...live, stale: true } })).toContain('real money figures are out of date');
         expect(text({ live: { ...live, buying: false } })).toContain('Real buying is paused');

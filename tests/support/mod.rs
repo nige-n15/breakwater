@@ -36,8 +36,24 @@ impl Market {
     pub fn reply(&self, request: &Request) -> client::FakeResponse {
         let (closes, price, age) = self.0.lock().unwrap().clone();
         let now = laravel::now().timestamp();
-        let (pair, result) = if request.url().contains("OHLC") {
-            assert!(request.url().contains("pair=XBTUSD") && request.url().contains("interval=1440"));
+        let url = request.url();
+        if !url.contains("pair=") {
+            let names = json!({
+                "XXBT": { "altname": "XBT" }, "ZGBP": { "altname": "GBP" },
+                "XXBTZGBP": { "altname": "XBTGBP", "base": "XXBT", "quote": "ZGBP" },
+            });
+            return client::response()
+                .header("date", &now.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string())
+                .json(json!({ "error": [], "result": names }));
+        }
+        let (pair, result) = if url.contains("OHLC") {
+            assert!(url.contains("interval=1440"));
+            let pair = if url.contains("pair=XXBTZGBP") {
+                "XXBTZGBP"
+            } else {
+                "XXBTZUSD"
+            };
+            assert!(pair == "XXBTZGBP" || url.contains("pair=XBTUSD"));
             let today = now.as_second().div_euclid(DAY) * DAY;
             let days = closes.len() as i64;
             let mut rows: Vec<_> = (0..days)
@@ -56,9 +72,9 @@ impl Market {
                 .collect();
             // The unfinished day would flip the signal if it were read.
             rows.push(json!([today, "1", "1", "1", "1", "1", "1", 5]));
-            ("XXBTZUSD", json!(rows))
+            (pair, json!(rows))
         } else {
-            assert!(request.url().contains("pair=XBTGBP"));
+            assert!(url.contains("pair=XBTGBP") || url.contains("pair=XXBTZGBP"));
             let result = if request.url().contains("AssetPairs") {
                 json!({ "status": "online", "lot_decimals": 8, "tick_size": "0.1", "ordermin": "0.00006", "costmin": "0.43" })
             } else {

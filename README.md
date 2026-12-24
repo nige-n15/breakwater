@@ -9,12 +9,16 @@ Two pots start with £200 each. Once a day, each asks one question: did Bitcoin 
 
 BTC/USD prices decide because that market is busiest. Trades are simulated at live BTC/GBP prices with Kraken's fee and a little slippage. A pot that falls too far from its peak stops buying until someone unlocks it.
 
+## Your Kraken account
+
+Add a Kraken API key and the home page shows the whole account: what it is worth in pounds, each coin, orders waiting and the latest trades. It updates every minute. A key that can only look is enough. See [deploy/README.md](deploy/README.md#show-your-kraken-account).
+
 ## Ask
 
 Everyone who signs in has an **Ask a question** button. It answers questions about the money, the trades and Bitcoin's price, using Claude. People with full access can also ask it to:
 
-- buy or sell in their own practice account, which the daily rule never touches
-- sell all the real Bitcoin and stop real trading
+- buy or sell Bitcoin in the practice account, which everyone shares and the daily rule never touches
+- sell all the real-money fund's Bitcoin and stop real trading
 
 Nothing is traded until they press **Yes**. It can't buy with real money.
 

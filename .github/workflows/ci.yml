@@ -22,7 +22,8 @@ jobs:
             # Override .cargo/config.toml's shared local build-dir for rust-cache...
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
             DB_CONNECTION: sqlite
-            DATABASE_URL: sqlite://storage/app/testing.sqlite?mode=rwc
+            # With files, a test can be handed a database the last test has not let go of yet.
+            DATABASE_URL: 'sqlite::memory:'
         steps:
             - uses: actions/checkout@v7
 

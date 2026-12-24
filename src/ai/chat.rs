@@ -93,7 +93,7 @@ impl Chat {
         Ok(Chat {
             conversation: Some(conversation.to_owned()),
             messages: lines.collect(),
-            waiting: waiting(&messages),
+            waiting: waiting(&messages).await?,
             problem: None,
         })
     }
@@ -133,23 +133,25 @@ async fn saved(conversation: &str) -> laravel::Result<Vec<Saved>> {
         .collect()
 }
 
-fn waiting(messages: &[Saved]) -> Vec<Waiting> {
+async fn waiting(messages: &[Saved]) -> laravel::Result<Vec<Waiting>> {
     let now = laravel::now().timestamp().as_second();
     let asked = messages.iter().rfind(|saved| saved.message.role == Role::Assistant);
     if asked.is_none_or(|asked| now - asked.sent.as_second() > APPROVE_WITHIN) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
-    unanswered(messages)
-        .into_iter()
-        .filter_map(|call| {
-            Some(Waiting {
-                text: describe(&call.name, &call.arguments)?,
+    let mut waiting = Vec::new();
+    for call in unanswered(messages) {
+        if let Some(text) = describe(&call.name, &call.arguments).await? {
+            waiting.push(Waiting {
+                text,
                 real: uses_real_money(&call.name),
                 id: call.id.clone(),
-            })
-        })
-        .collect()
+            });
+        }
+    }
+
+    Ok(waiting)
 }
 
 /// Tools the assistant's last message asked for that have no result yet.

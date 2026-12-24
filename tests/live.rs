@@ -3,6 +3,7 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use app::ai::Assistant;
+use app::ai::assistant::describe;
 use app::models::{Fund, Order, Settings, User};
 use app::trading::broker::{self, Placed, Ticket};
 use app::trading::{SCALE, live};
@@ -807,7 +808,6 @@ async fn the_website_can_stop_real_trading_but_not_start_it(app: Application) ->
     Ok(())
 }
 
-/// Hundreds of checks with random prices, days and failures. The books must always match Kraken's.
 /// The chat may sell the fund and stop it, after Yes. It has no way to buy or start.
 #[laravel::test]
 async fn the_chat_can_sell_real_bitcoin_only_after_yes(app: Application) -> laravel::Result<()> {
@@ -826,7 +826,26 @@ async fn the_chat_can_sell_real_bitcoin_only_after_yes(app: Application) -> lara
         .assert_ok()
         .json();
     assert_eq!(chat["waiting"][0]["real"], true);
+    let card = chat["waiting"][0]["text"].as_str().unwrap();
+    assert!(
+        card.contains("worth about £") && card.contains("Nothing else in your Kraken account is sold"),
+        "{card}"
+    );
     assert_eq!(exchange.sides(), ["buy"]);
+
+    // While it is halted nothing can sell, and the card must not suggest otherwise.
+    let card = async || {
+        describe("sell_real_bitcoin_and_stop", &json!({}))
+            .await
+            .map(Option::unwrap)
+    };
+    let mut halted = fund().await?;
+    update!(halted {
+        halted: Some("Kraken shows less Bitcoin".to_owned())
+    })
+    .await?;
+    assert!(card().await?.contains("will NOT sell"));
+    update!(halted { halted: None::<String> }).await?;
 
     let trade = chat["waiting"][0]["id"].as_str().unwrap();
     app.post(format!(

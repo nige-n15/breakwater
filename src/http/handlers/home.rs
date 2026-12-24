@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::models::{Control, Desk, DeskTrade, Fund, Order, Pot, Settings, Trade, User};
 use crate::trading::account::SLIPPAGE;
+use crate::trading::portfolio::{self, Asset, Fill, OpenOrder};
 use crate::trading::{CHECK_MINUTES, broker, kraken, pilot};
 
 const SCALE: f64 = crate::trading::SCALE as f64;
@@ -97,6 +98,61 @@ struct DeskView {
     trades: Vec<TradeView>,
 }
 
+/// The person's own Kraken account. Only there when a key is set.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountView {
+    /// `None` until the first check finishes.
+    checked: Option<i64>,
+    stale: bool,
+    problem: Option<String>,
+    total: f64,
+    assets: Vec<AssetView>,
+    orders: Vec<OpenOrderView>,
+    trades: Vec<FillView>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AssetView {
+    code: String,
+    name: String,
+    amount: f64,
+    in_orders: f64,
+    locked: f64,
+    value: Option<f64>,
+    paid: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct OpenOrderView {
+    id: String,
+    name: String,
+    quote: String,
+    side: String,
+    kind: String,
+    amount: f64,
+    filled: f64,
+    price: Option<f64>,
+    limit: Option<f64>,
+    borrowed: bool,
+    placed: i64,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct FillView {
+    id: String,
+    time: i64,
+    name: String,
+    quote: String,
+    side: String,
+    amount: f64,
+    price: f64,
+    cost: f64,
+    fee: f64,
+}
+
 #[laravel::auth::page(home)]
 pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
     let pots = Pot::query().order_by(Pot::size).get().await?;
@@ -117,6 +173,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
         "Home",
         props! {
             name => &user.name,
+            account => account_view(now).await?,
             live => live_view(now, &settings).await?,
             desk => desk_view().await?,
             rules => rules(&settings)?,
@@ -187,6 +244,71 @@ async fn live_view(now: i64, settings: &Settings) -> laravel::Result<Option<Live
         problem: fund.halted.or(fund.problem),
         trades: trades.collect(),
     }))
+}
+
+/// What the timer last fetched, like everything else on this page.
+async fn account_view(now: i64) -> laravel::Result<Option<AccountView>> {
+    let Some(snapshot) = portfolio::saved().await? else {
+        return Ok(None);
+    };
+    let checked = snapshot.account.as_ref().map(|account| account.checked_at);
+    let (total, assets, orders, trades) = snapshot
+        .account
+        .map(|account| (account.total, account.assets, account.orders, account.trades))
+        .unwrap_or_default();
+
+    Ok(Some(AccountView {
+        checked,
+        stale: checked.is_some_and(|checked| now - checked > 600),
+        problem: snapshot.problem,
+        total: money(total),
+        assets: assets.into_iter().map(asset_view).collect(),
+        orders: orders.into_iter().map(open_order_view).collect(),
+        trades: trades.into_iter().take(20).map(fill_view).collect(),
+    }))
+}
+
+fn asset_view(asset: Asset) -> AssetView {
+    AssetView {
+        amount: money(asset.amount),
+        in_orders: money(asset.in_orders),
+        locked: money(asset.locked),
+        value: asset.value.map(money),
+        paid: asset.paid.map(money),
+        code: asset.code,
+        name: asset.name,
+    }
+}
+
+fn open_order_view(order: OpenOrder) -> OpenOrderView {
+    OpenOrderView {
+        amount: money(order.amount),
+        filled: money(order.filled),
+        price: order.price.map(money),
+        limit: order.limit.map(money),
+        borrowed: order.borrowed,
+        placed: order.placed_at,
+        id: order.id,
+        name: order.name,
+        quote: order.quote,
+        side: order.side,
+        kind: order.kind,
+        text: order.text,
+    }
+}
+
+fn fill_view(trade: Fill) -> FillView {
+    FillView {
+        time: trade.time,
+        amount: money(trade.amount),
+        price: money(trade.price),
+        cost: money(trade.cost),
+        fee: money(trade.fee),
+        id: trade.id,
+        name: trade.name,
+        quote: trade.quote,
+        side: trade.side,
+    }
 }
 
 async fn desk_view() -> laravel::Result<Option<DeskView>> {

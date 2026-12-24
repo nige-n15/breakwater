@@ -1,8 +1,10 @@
 import { router, usePoll } from '@inertiajs/react';
 import { useState, type ReactNode } from 'react';
 
+import Account, { accountProblems, type KrakenAccount } from '../components/Account';
 import Ask from '../components/Ask';
 import ChangeSettings from '../components/ChangeSettings';
+import { date, pounds, when } from '../format';
 
 interface Day {
     day: number;
@@ -73,6 +75,7 @@ export interface Rules {
 
 export interface Props {
     rules: Rules;
+    account: KrakenAccount | null;
     live: Live | null;
     desk: Desk | null;
     name: string;
@@ -88,11 +91,7 @@ export interface Props {
     trades: Trade[];
 }
 
-const pounds = (amount: number) => amount.toLocaleString('en-GB', { style: 'currency', currency: 'GBP' });
 const dollars = (amount: number) => '$' + amount.toLocaleString('en-GB', { maximumFractionDigits: 0 });
-const when = (time: number, options: Intl.DateTimeFormatOptions) =>
-    new Date(time * 1000).toLocaleString('en-GB', { timeZone: 'Europe/London', ...options });
-const date = (time: number) => when(time, { day: 'numeric', month: 'long' });
 // Kraken's days are UTC days, so name them in UTC.
 const marketDay = (time: number) => when(time, { day: 'numeric', month: 'long', timeZone: 'UTC' });
 
@@ -101,7 +100,10 @@ function greeting() {
     return hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
 }
 
-function headline({ live, pots, buying }: Props) {
+function headline({ account, live, pots, buying }: Props) {
+    if (account) {
+        return account.checked ? `You have ${pounds(account.total)} on Kraken.` : 'Reading your Kraken account.';
+    }
     if (live) {
         return live.bitcoin > 0 ? "You're holding some Bitcoin." : 'Your money is waiting in cash.';
     }
@@ -124,7 +126,9 @@ function liveProblems(live: Live | null) {
     if (live.stale) {
         found.push('The real money figures are out of date.');
     }
-    if (live.stopped) {
+    if (live.halted && live.bitcoin > 0) {
+        found.push('No Bitcoin is being sold while it is halted. To get out sooner, sell on Kraken itself.');
+    } else if (live.stopped) {
         found.push(
             live.bitcoin > 0
                 ? 'Real trading is stopped. The last Bitcoin is being sold.'
@@ -156,8 +160,13 @@ function problems({ stale, updated, pots, buying, stopped }: Props) {
     return found;
 }
 
-function reason({ live, signal, rules, ...practice }: Props) {
+function reason({ account, live, signal, rules, ...practice }: Props) {
     const { buying, stopped } = live ?? practice;
+    if (account && !live && !practice.pots.length) {
+        return account.checked
+            ? `Real money, last checked at ${when(account.checked, { hour: '2-digit', minute: '2-digit' })}.`
+            : 'It will appear here within a minute or two.';
+    }
     if (!signal) {
         if (live) {
             return "Bitcoin's price will appear here within five minutes.";
@@ -179,15 +188,22 @@ function reason({ live, signal, rules, ...practice }: Props) {
 
 export default function Home(props: Props) {
     usePoll(60_000);
-    const { name, canChange, live, buying, stopped, floor, updated, signal, market, pots, trades } = props;
+    const { name, canChange, account, live, buying, stopped, floor, updated, signal, market, pots, trades } = props;
+    const real = live !== null || account !== null;
+    const started = live !== null || pots.length > 0 || buying;
+    const start = canChange && !started && (
+        <button className="button" onClick={() => setBuying(true)}>
+            Start the practice run
+        </button>
+    );
 
     return (
         <div className="page">
             <div className="sky">
                 <header className="wrap top">
                     <b className="brand">Breakwater</b>
-                    <span className={live ? 'practice real' : 'practice'}>
-                        {live ? 'Real money' : 'Practice money'}
+                    <span className={real ? 'practice real' : 'practice'}>
+                        {real ? 'Real money' : 'Practice money'}
                     </span>
                     <button className="plain" onClick={() => router.post('/logout')}>
                         Sign out
@@ -198,27 +214,24 @@ export default function Home(props: Props) {
                         {greeting()}, {name.split(' ')[0]}.
                     </p>
                     <h1>{headline(props)}</h1>
-                    {[...liveProblems(live), ...problems(props)].map((problem) => (
+                    {[...accountProblems(account), ...liveProblems(live), ...problems(props)].map((problem) => (
                         <p key={problem} className="problem">
                             {problem}
                         </p>
                     ))}
                     <p className="why">{reason(props)}</p>
-                    {canChange && !live && !pots.length && !buying && (
-                        <button className="button" onClick={() => setBuying(true)}>
-                            Start the practice run
-                        </button>
-                    )}
+                    {!account && start}
                 </div>
             </div>
 
             <main>
+                {account?.checked && <Account account={account} />}
                 {signal && <Sea market={market} signal={signal} averageDays={props.rules.averageDays} />}
-                {live && <LiveFund live={live} canChange={canChange} />}
+                {live && <LiveFund live={live} canChange={canChange} inAccount={account !== null} />}
                 {props.desk && <OwnTrades desk={props.desk} />}
                 {pots.length > 0 && (
                     <>
-                        {(live || props.desk) && <h2 className="wrap practice-title">Practice pots</h2>}
+                        {(real || props.desk) && <h2 className="wrap practice-title">Practice pots</h2>}
                         <div className="wrap pots">
                             {pots.map((pot) => (
                                 <PotCard key={pot.size} pot={pot} />
@@ -233,12 +246,23 @@ export default function Home(props: Props) {
                         </div>
                     </>
                 )}
-                <Decides {...props} />
+                {account && !started ? (
+                    <details className="wrap rule">
+                        <summary>Automatic trading rule (not running)</summary>
+                        <p>
+                            You don&apos;t need this to look after your own trades. It can be tried with practice money.
+                        </p>
+                        {start}
+                        <Decides {...props} />
+                    </details>
+                ) : (
+                    <Decides {...props} />
+                )}
             </main>
 
             <footer className="wrap">
                 <p>
-                    {!live && 'No real money is being used. '}Prices come from Kraken
+                    {!real && 'No real money is being used. '}Prices come from Kraken
                     {pots.length > 0 && ', and each practice trade includes an estimated fee'}.
                     {updated && ` Last updated at ${when(updated, { hour: '2-digit', minute: '2-digit' })}.`}
                 </p>
@@ -377,13 +401,14 @@ function Setting({ name, children }: { name: string; children: ReactNode }) {
     );
 }
 
-function LiveFund({ live, canChange }: { live: Live; canChange: boolean }) {
+function LiveFund({ live, canChange, inAccount }: { live: Live; canChange: boolean; inAccount: boolean }) {
     const [asking, setAsking] = useState(false);
 
     return (
         <section className="wrap live">
             <div>
-                <h2>Real money</h2>
+                <h2>{inAccount ? 'Run by the rule' : 'Real money'}</h2>
+                {inAccount && <p className="note">This is part of your Kraken account, not on top of it.</p>}
                 <p className="value">{pounds(live.value)}</p>
                 <Change now={live.value} start={live.start} since={live.since} />
                 <Split bitcoin={live.bitcoin} cash={live.cash} value={live.value} />

@@ -16,7 +16,12 @@ export interface Chat {
 
 const empty: Chat = { conversation: null, messages: [], waiting: [], problem: null };
 
-const suggestions = ['How is my money doing?', "What has Bitcoin's price been doing?", 'Show me the latest trades'];
+const suggestions = [
+    'How is my money doing?',
+    "What has Bitcoin's price been doing?",
+    'Explain my latest trade',
+    'What can you help me with?',
+];
 
 /** The server's own words when it sent some, otherwise plain ones. */
 export function explain(status: number, body: string) {
@@ -227,7 +232,8 @@ export function Conversation({
                 <>
                     <p>
                         Ask about your money, your trades or Bitcoin&apos;s price.
-                        {canChange && ' You can also ask it to buy or sell. Nothing is traded until you press Yes.'}
+                        {canChange &&
+                            ' You can also ask it to buy or sell with practice money. Nothing is traded until you press Yes.'}
                     </p>
                     <ul>
                         {suggestions.map((suggestion) => (
@@ -265,16 +271,17 @@ export function Conversation({
                                 disabled={busy}
                                 onClick={() => onAnswer(trade.id, true)}
                             >
-                                Yes, do it
+                                {trade.real ? 'Yes, sell for real' : 'Yes, do it'}
                             </button>
                             <button className="plain keep" disabled={busy} onClick={() => onAnswer(trade.id, false)}>
-                                No
+                                {trade.real ? "No, don't sell" : 'No'}
                             </button>
+                            <p className="note">Please press a button. Typing an answer cancels this.</p>
                         </>
                     )}
                 </div>
             ))}
-            {busy && <p className="note">One moment…</p>}
+            {busy && <p className="note">Working on it. This can take a minute or two.</p>}
             {chat.problem && (
                 <p role="alert" className="problem">
                     {chat.problem}

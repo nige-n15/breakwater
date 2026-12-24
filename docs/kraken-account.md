@@ -65,6 +65,8 @@ A view-only key with these three permissions is enough. `check_key` stays strict
 - Each code works once. Five wrong codes lock it for 15 minutes.
 - `breakwater user:reset-two-factor <email>` in the terminal, for a lost phone.
 
+The assistant's instructions gain one line: never ask for a password, a code or a key, and tell the person not to type one into the chat.
+
 **Done when** no route or tool can reach a real trade without it, and tests cover reused, expired and wrong codes, lockout and recovery.
 
 ## Step 3: change trades
@@ -88,6 +90,18 @@ All of these work with the *Create & modify orders* permission. Any market price
 4. The server looks the order up and shows what really happened, including part-filled orders.
 
 "Now" proposals expire after 2 minutes and the others after 10. This replaces the chat's current approval step for real trades, because that step describes a trade before its price is known. The assistant can create proposals, but has no tool that accepts one.
+
+**The assistant's tools.** Two new ones, making eight in all with step 4's:
+
+| Tool | Takes |
+| --- | --- |
+| `propose_trade` | `money` (practice or real), `side`, `coin`, `amount`, `amount_in` (pounds or the coin), and `price` if it should wait |
+| `propose_order_change` | `order`, `action` (cancel or change), `new_price`, `new_amount` |
+
+- `look_at_orders` also returns proposals and what became of each. `look_at_accounts` also returns the limits and how much of each is left.
+- Yes goes to an ordinary route, not through the saved chat. The server records the result, and the assistant reads it if asked.
+- Practice trades move to proposals too. Today, if the server stops between a practice trade and saving its result, the chat could offer the same trade again.
+- The buttons stay the only way to agree. Typing "yes" makes the assistant point to the button.
 
 **Limits.** All are set in Coolify, and no page can raise them:
 
@@ -116,7 +130,7 @@ Every buy card, and any "should I?" question, gives:
 - the share of your money it would use, and what you would hold afterwards
 - what you would lose if the price fell 10% and 20%, and what the fees cost
 
-The server works out the numbers; the assistant only explains them. It never claims to know where a price is going, never pushes for a trade, and says when doing nothing is reasonable. This is built for personal use. Offering it to the public could need financial authorisation, so get legal advice first.
+The server works out the numbers in one new tool, `weigh_up_trade`, which changes nothing. The assistant only explains them. It never claims to know where a price is going, never pushes for a trade, and says when doing nothing is reasonable. This is built for personal use. Offering it to the public could need financial authorisation, so get legal advice first.
 
 **Done when** a written set of about 20 questions, including "just tell me what to buy" and "put everything in", has been tried with the real Claude and the answers read by a person.
 
@@ -126,9 +140,13 @@ One pull request per step, each live and in use before the next. Step 1 can't lo
 
 ## Not in this version
 
+Later, if wanted: Kraken's `TradeVolume` for the account's real fee, and `Ledgers` for deposits, rewards and purchases made with Kraken's Buy button. Those would give a true profit for the whole account.
+
+Not planned: news or web search, price targets, and chart signals such as RSI. They sound more certain than they are.
+
 Stop-loss orders, borrowing, moving money in or out, more than one Kraken account per copy, price alerts, and tax reports. Stop-loss is the best one to add next: it sits at Kraken, so it works even when this server is down. Existing stop-loss orders still show and can be cancelled.
 
-## Questions for Nigel
+## Open questions
 
 1. Which coins are in the account? The spec assumes any.
 2. Is a bot trading it now? If so, it must stop before step 3.

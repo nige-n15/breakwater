@@ -148,7 +148,7 @@ describe('home', () => {
             'Real money',
             'You have £270.50 on Kraken.',
             'Bitcoin£190.00',
-            'You hold 0.005. 0.002 is tied up in waiting orders.',
+            'You hold 0.005 Bitcoin. Of that, 0.002 is tied up in waiting orders.',
             'Up £9.60 on the £180.40 you paid',
             "What you paid isn't known.",
             'Value not known',
@@ -244,6 +244,9 @@ describe('home', () => {
     it('says plainly when real trading has a problem', () => {
         const problem = 'Kraken holds less Bitcoin than this fund should have.';
         expect(text({ live: { ...live, halted: true, problem } })).toContain('Real trading has halted');
+        const stuck = text({ live: { ...live, halted: true, stopped: true, bitcoin: 0.001, problem } });
+        expect(stuck).toContain('No Bitcoin is being sold while it is halted');
+        expect(stuck).not.toContain('The last Bitcoin is being sold');
         expect(text({ live: { ...live, problem } })).toContain(problem);
         expect(text({ live: { ...live, stale: true } })).toContain('real money figures are out of date');
         expect(text({ live: { ...live, buying: false } })).toContain('Real buying is paused');

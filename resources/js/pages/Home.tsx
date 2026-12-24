@@ -126,7 +126,9 @@ function liveProblems(live: Live | null) {
     if (live.stale) {
         found.push('The real money figures are out of date.');
     }
-    if (live.stopped) {
+    if (live.halted && live.bitcoin > 0) {
+        found.push('No Bitcoin is being sold while it is halted. To get out sooner, sell on Kraken itself.');
+    } else if (live.stopped) {
         found.push(
             live.bitcoin > 0
                 ? 'Real trading is stopped. The last Bitcoin is being sold.'

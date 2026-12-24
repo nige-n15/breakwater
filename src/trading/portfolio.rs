@@ -37,6 +37,8 @@ pub struct Account {
     pub trades: Vec<Fill>,
     /// Whether `trades` goes back to the very first one.
     pub all_trades: bool,
+    /// Pounds made or lost on everything already sold, after fees. `None` if any of it is unknown.
+    pub taken: Option<i64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -55,6 +57,7 @@ pub struct Asset {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct OpenOrder {
     pub id: String,
+    pub code: String,
     pub name: String,
     pub quote: String,
     pub side: String,
@@ -66,6 +69,8 @@ pub struct OpenOrder {
     pub price: Option<i64>,
     /// The limit price of an order that has both.
     pub limit: Option<i64>,
+    /// What it could trade at now: the asking price for a buy, the bid for a sale.
+    pub now: Option<i64>,
     pub borrowed: bool,
     pub placed_at: i64,
     /// Kraken's own description, for kinds this website has no words for.
@@ -75,6 +80,8 @@ pub struct OpenOrder {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Fill {
     pub id: String,
+    /// One order can trade in several parts.
+    pub order_id: String,
     pub time: i64,
     pub code: String,
     pub name: String,
@@ -84,6 +91,39 @@ pub struct Fill {
     pub price: i64,
     pub cost: i64,
     pub fee: i64,
+}
+
+/// A coin's market in pounds, or in dollars when there is none.
+pub struct Market {
+    pub key: String,
+    pub code: String,
+    pub name: String,
+    pub currency: String,
+}
+
+/// Finds a coin by the code people or Kraken use for it.
+pub async fn market(coin: &str) -> laravel::Result<Option<Market>> {
+    let code = &code(coin);
+    let names = names().await?;
+
+    Ok(names
+        .market(code, "GBP")
+        .or_else(|| names.market(code, "USD"))
+        .map(|pair| Market {
+            key: pair.key.clone(),
+            code: code.to_owned(),
+            name: friendly(code),
+            currency: pair.quote.clone(),
+        }))
+}
+
+/// Kraken's code for a coin, whichever common one was used.
+pub fn code(coin: &str) -> String {
+    match coin.trim().to_uppercase().as_str() {
+        "BTC" | "BITCOIN" => "XBT".into(),
+        "DOGE" => "XDG".into(),
+        other => other.into(),
+    }
 }
 
 /// What Kraken calls things. Its markets and coins go by several names.
@@ -118,14 +158,22 @@ pub async fn latest() -> laravel::Result<Option<Snapshot>> {
         return Ok(Some(before));
     }
 
-    let refreshed = cache::lock(&format!("kraken-account:{key}"), 2.minutes())?
-        .get(async || refresh(&key).await)
-        .await?;
-    match refreshed {
-        Some(snapshot) => Ok(Some(snapshot)),
-        // Someone else is already fetching it.
-        None => Ok(Some(before)),
+    let lock = cache::lock(&format!("kraken-account:{key}"), 2.minutes())?;
+    // Two questions at once must see the same figures, so the second waits for the first.
+    if lock.block(20.seconds()).await.is_err() {
+        return Ok(Some(Snapshot {
+            problem: Some("a newer check is still running".into()),
+            ..before
+        }));
     }
+    let result = match load(&key).await {
+        Ok(snapshot) if fresh(&snapshot) => Ok(snapshot),
+        Ok(_) => refresh(&key).await,
+        Err(error) => Err(error),
+    };
+    lock.release().await?;
+
+    result.map(Some)
 }
 
 /// Whatever was last fetched. Never calls Kraken.
@@ -161,29 +209,48 @@ async fn fetch(key: &str, before: Option<&Account>) -> laravel::Result<Account> 
         Ok(true)
     })
     .await?;
-    let names = cache::remember("kraken:names", 1.day(), fetch_names).await?;
+    let names = names().await?;
 
     let balances = broker::read("BalanceEx", "").await?;
-    let orders = orders(&broker::read("OpenOrders", "").await?, &names)?;
+    let mut orders = orders(&broker::read("OpenOrders", "").await?, &names)?;
     let (trades, all_trades) = trades(before, &names).await?;
     let mut assets = assets(&balances, &names)?;
-    let prices = prices(&assets, &names).await?;
+    let prices = prices(&assets, &orders, &names).await?;
+    for order in &mut orders {
+        order.now = names
+            .market(&order.code, &order.quote)
+            .and_then(|pair| prices.get(&pair.key))
+            .map(|&(bid, ask)| if order.side == "buy" { ask } else { bid });
+    }
     for asset in &mut assets {
         asset.value = value(asset, &names, &prices);
-        if all_trades {
-            asset.paid = paid(asset, &trades);
+        if all_trades && asset.code != "GBP" {
+            asset.paid = Costs::of(&asset.code, &trades).paid(asset.amount);
         }
     }
     assets.sort_by_key(|asset| Reverse(asset.value));
 
+    let sold: HashSet<&str> = trades.iter().map(|trade| trade.code.as_str()).collect();
+    let taken = sold
+        .into_iter()
+        .map(|code| Costs::of(code, &trades).taken)
+        .sum::<Option<i128>>()
+        .filter(|_| all_trades)
+        .and_then(|taken| i64::try_from(taken).ok());
+
     Ok(Account {
         checked_at: now(),
+        taken,
         total: assets.iter().filter_map(|asset| asset.value).sum(),
         assets,
         orders,
         trades,
         all_trades,
     })
+}
+
+async fn names() -> laravel::Result<Names> {
+    cache::remember("kraken:names", 1.day(), fetch_names).await
 }
 
 async fn fetch_names() -> laravel::Result<Names> {
@@ -284,7 +351,9 @@ fn orders(result: &Value, names: &Names) -> laravel::Result<Vec<OpenOrder>> {
             Ok(OpenOrder {
                 id: id.clone(),
                 name: friendly(&code),
+                code,
                 quote,
+                now: None,
                 side: text(&about["type"]),
                 kind: text(&about["ordertype"]),
                 amount: broker::held(&order["vol"])?,
@@ -333,6 +402,24 @@ async fn trades(before: Option<&Account>, names: &Names) -> laravel::Result<(Vec
             }
         }
     }
+    // Go back one more page each time until the first trade is reached.
+    if !all
+        && trades.len() < KEEP_TRADES
+        && let Some(oldest) = trades.iter().map(|trade| trade.time).min()
+    {
+        let known: HashSet<String> = trades.iter().map(|trade| trade.id.clone()).collect();
+        let page = broker::read(
+            "TradesHistory",
+            &format!("with_cursor=true&limit=100&end={}", oldest + 1),
+        )
+        .await?;
+        for (id, trade) in entries(&page["trades"])? {
+            if !known.contains(id) {
+                trades.push(fill(id, trade, names)?);
+            }
+        }
+        all = page["cursor"]["next"].is_null() || trades.len() == known.len();
+    }
     trades.sort_by(|a, b| (b.time, &b.id).cmp(&(a.time, &a.id)));
     trades.dedup_by(|a, b| a.id == b.id);
     all &= trades.len() <= KEEP_TRADES;
@@ -346,6 +433,7 @@ fn fill(id: &str, trade: &Value, names: &Names) -> laravel::Result<Fill> {
 
     Ok(Fill {
         id: id.to_owned(),
+        order_id: text(&trade["ordertxid"]),
         time: seconds(&trade["time"]),
         name: friendly(&code),
         code,
@@ -360,8 +448,8 @@ fn fill(id: &str, trade: &Value, names: &Names) -> laravel::Result<Fill> {
 
 /// Bid and ask for each market needed. One unknown market makes Kraken refuse them all, so only
 /// markets it lists are asked for.
-async fn prices(assets: &[Asset], names: &Names) -> laravel::Result<HashMap<String, (i64, i64)>> {
-    let wanted: Vec<&str> = names
+async fn prices(assets: &[Asset], orders: &[OpenOrder], names: &Names) -> laravel::Result<HashMap<String, (i64, i64)>> {
+    let wanted: HashSet<&str> = names
         .market("GBP", "USD")
         .into_iter()
         .chain(assets.iter().filter_map(|asset| {
@@ -369,16 +457,23 @@ async fn prices(assets: &[Asset], names: &Names) -> laravel::Result<HashMap<Stri
                 .market(&asset.code, "GBP")
                 .or_else(|| names.market(&asset.code, "USD"))
         }))
+        .chain(
+            orders
+                .iter()
+                .filter_map(|order| names.market(&order.code, &order.quote)),
+        )
         .map(|pair| pair.key.as_str())
         .collect();
-    if assets.iter().all(|asset| asset.code == "GBP") {
+    if orders.is_empty() && assets.iter().all(|asset| asset.code == "GBP") {
         return Ok(HashMap::new());
     }
+    let wanted: Vec<&str> = wanted.into_iter().collect();
     let (tickers, _) = kraken::ask("Ticker", vec![("pair", &wanted.join(","))]).await?;
 
     Ok(entries(&tickers)?
         .filter_map(|(key, ticker)| {
-            let price = |side: &str| broker::held(&ticker[side][0]).ok().filter(|price| *price > 0);
+            // Below this, dropping Kraken's extra decimals could be more than 1% out.
+            let price = |side: &str| broker::held(&ticker[side][0]).ok().filter(|price| *price >= 100);
             Some((key.clone(), (price("b")?, price("a")?)))
         })
         .collect())
@@ -403,41 +498,91 @@ fn value(asset: &Asset, names: &Names, prices: &HashMap<String, (i64, i64)>) -> 
     }
 }
 
-/// Follows every trade from the first. Gives up when they can't explain what is held, for example
-/// after a deposit, or when the coin was bought with something other than pounds.
-fn paid(asset: &Asset, trades: &[Fill]) -> Option<i64> {
-    if asset.code == "GBP" || trades.iter().any(|trade| trade.quote.is_empty()) {
-        return None;
-    }
-    let (mut units, mut cost) = (0_i128, 0_i128);
-    for trade in trades.iter().rev() {
-        if trade.quote == asset.code {
-            return None;
+/// What a coin cost, found by following every trade from the first.
+struct Costs {
+    units: i128,
+    paid: i128,
+    /// False while some of what is held has a cost that can't be known in pounds.
+    known: bool,
+    taken: Option<i128>,
+}
+
+impl Costs {
+    fn of(code: &str, trades: &[Fill]) -> Costs {
+        let mut costs = Costs {
+            units: 0,
+            paid: 0,
+            known: true,
+            taken: Some(0),
+        };
+        for trade in trades.iter().rev() {
+            let (amount, cost, fee) = (i128::from(trade.amount), i128::from(trade.cost), i128::from(trade.fee));
+            let buying = trade.side == "buy";
+            if trade.code == code && trade.quote == "GBP" {
+                if buying {
+                    costs.units += amount;
+                    costs.paid += cost + fee;
+                } else {
+                    costs.sell(amount, Some(cost - fee));
+                }
+            } else if trade.code == code {
+                costs.swap(amount, buying);
+            } else if trade.quote == code {
+                costs.swap(if buying { cost + fee } else { cost - fee }, !buying);
+            } else if trade.quote.is_empty() && trade.code.contains(code) {
+                costs.lose_track();
+            }
         }
-        if trade.code != asset.code {
-            continue;
-        }
-        if trade.quote != "GBP" {
-            return None;
-        }
-        let amount = i128::from(trade.amount);
-        if trade.side == "buy" {
-            units += amount;
-            cost += i128::from(trade.cost + trade.fee);
-        } else if amount > units {
-            return None;
-        } else {
-            cost -= cost * amount / units.max(1);
-            units -= amount;
-        }
-    }
-    // Small rewards, and fees taken in the coin itself, may move it by up to 1%.
-    let held = i128::from(asset.amount);
-    if units == 0 || (held - units).abs() * 100 > held {
-        return None;
+
+        costs
     }
 
-    i64::try_from(cost).ok()
+    fn sell(&mut self, amount: i128, received: Option<i128>) {
+        // More than the trades explain, so some was sent in from elsewhere.
+        if amount > self.units {
+            self.lose_track();
+            self.units = 0;
+        } else {
+            let share = self.paid * amount / self.units.max(1);
+            self.taken = match (self.taken, received) {
+                (Some(taken), Some(received)) if self.known => Some(taken + received - share),
+                _ => None,
+            };
+            self.paid -= share;
+            self.units -= amount;
+        }
+        // Whatever is bought next starts afresh.
+        if self.units == 0 {
+            self.paid = 0;
+            self.known = true;
+        }
+    }
+
+    /// Bought or sold for something other than pounds.
+    fn swap(&mut self, amount: i128, arriving: bool) {
+        if arriving {
+            self.units += amount;
+            self.known = false;
+        } else {
+            self.sell(amount, None);
+        }
+    }
+
+    fn lose_track(&mut self) {
+        self.known = false;
+        self.taken = None;
+    }
+
+    /// `None` when the trades don't explain what is held, for example after a deposit.
+    fn paid(&self, held: i64) -> Option<i64> {
+        // Small rewards, and fees taken in the coin itself, may move it by up to 1%.
+        let held = i128::from(held);
+        if !self.known || self.units == 0 || (held - self.units).abs() * 100 > held {
+            return None;
+        }
+
+        i64::try_from(self.paid).ok()
+    }
 }
 
 fn friendly(code: &str) -> String {

@@ -52,7 +52,10 @@ pub async fn mark(bid: i64, now: i64) -> laravel::Result<()> {
 async fn trade(
     act: impl Fn(&mut Account, Quote, Rules) -> laravel::Result<Option<Fill>> + Send + Sync,
 ) -> laravel::Result<DeskTrade> {
-    let quote = kraken::quote().await?;
+    let quote = kraken::quote().await.map_err(|error| {
+        laravel::report(error);
+        laravel::abort_with(424, "Kraken's price couldn't be fetched, so nothing was traded")
+    })?;
     let now = laravel::now().timestamp().as_second();
     let settings = pilot::settings()?;
     let rules = Rules {

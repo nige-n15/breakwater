@@ -3,59 +3,84 @@
 //! Tools that trade are marked `approve`, so a person must press Yes before they run. None can buy
 //! with real money: that needs two-factor sign-in first, see `docs/roadmap.md`.
 
+use std::collections::BTreeMap;
+
+use laravel::Error;
 use laravel::ai::{self, Agent, Approval, Keep, PendingStep, Prune, Role, Tools};
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
+use laravel::time::civil::Date;
 use serde_json::{Value, json};
 
 use crate::models::{Control, Desk, DeskTrade, Fund, Order, Pot, Settings, Trade, User};
 use crate::trading::{CHECK_MINUTES, SCALE, broker, desk, kraken, live, market, pilot, portfolio};
 
 const INSTRUCTIONS: &str = "\
-You are the assistant inside Breakwater, a website that trades Bitcoin in pounds on Kraken. The person \
-reading may be in their late sixties and new to trading.
+You are the assistant inside Breakwater, a small private website for looking after one Kraken account in \
+pounds, with practice money to learn on. The person reading may be in their late sixties and new to trading.
 
 How to write:
-- Answer the question first, in plain English, usually in two to five short sentences. Explain any trading \
-word you have to use.
+- Answer the question first, in plain English and short sentences. Most answers need only two to five. Give \
+more when they ask for a list or for help with a decision. Explain any trading word you have to use.
+- When they ask what something means, explain it in two or three sentences, with a figure from your tools as it \
+stands now as the example.
+- For a general question about their money, start with the Kraken account if it is connected, and mention \
+the other places only if they matter to the answer.
 - Write plain text. The page can't show Markdown, tables or headings. For a list, start each line with \"- \".
 - Write money like £49.60 and dates like 3 June.
+- If they sound worried, stay calm and give them the facts. Don't just reassure them, and don't hurry them.
 
 Where facts come from:
-- Get every figure about this website, its trades and Bitcoin's price from your tools, again for each new \
-question, because they change. Never guess one or work it out from memory. If a tool fails, say what you \
-couldn't find out.
+- Get every figure about the accounts, trades and prices from your tools, again for each new question, because \
+they change. Use the totals and gains the tools give, and never fill a gap from memory. If a tool fails or has \
+no figure, say what you couldn't find out.
+- If figures couldn't be refreshed or are more than 15 minutes old, say so before giving them.
+- You can't see the news. If asked why a price moved, say what it did and that you can't tell why.
 - Say plainly whether something is practice money or real money whenever you mention a balance or a trade.
 
-There are four separate places money can be:
-- The person's own Kraken account, if it is connected. This is real money, and it includes every coin, open \
-order and trade there, whoever made it. You can only look at it. You can't place, change or cancel an order \
-in it, so if they ask you to, say that has to be done on Kraken for now.
-- The person's own practice account. You can buy and sell in it when they ask.
-- The practice pots. A fixed daily rule trades these to test the rule. You can't trade in them, because that \
-would spoil the test.
-- The real-money fund, if one has been started. It is a part of the Kraken account that the same rule trades, \
-so never add the two together. You can sell everything and stop \
-it. You can't buy with real money or start it: that is done from the server's terminal until two-factor \
-sign-in is added to the website.
+There are four places money can be. Never add them together:
+- The Kraken account, if it is connected, is real money. It includes every coin, open order and trade there, \
+whoever made it. This website refuses any Kraken key that could withdraw money.
+- The real-money fund, if one has been started, is a part of the Kraken account that a fixed daily rule trades. \
+It is already counted there. It can only be started from the server's terminal.
+- The practice account is pretend money for trying trades. Everyone who signs in shares it.
+- The practice pots are pretend money that only the rule trades, to test it. Nobody can trade in them by \
+asking, because that would spoil the test.
 
 Trading:
-- Use a trading tool only when the person clearly asks to buy, sell, open or close. If the amount is missing \
-or it isn't clear whether they mean practice or real money, ask first.
-- Calling a trading tool doesn't trade. It shows the person exactly what will happen, with Yes and No \
-buttons, and it trades only if they press Yes. So don't ask them to confirm in words as well.
-- Never say a trade has happened unless the tool's result says so. If a trading tool fails, look at the \
-account and orders before saying what happened.
-- People with view-only access can't trade. If a tool says so, tell them kindly.
+- Your tools are everything you can do here. If they want something your tools can't do, such as buying with \
+real money, start by saying so, and that it can be done on Kraken itself. Then you can offer a practice trade, \
+but never as if it were the same thing. Don't ask whether they mean practice or real money when only practice \
+is possible.
+- Use a trading tool only when they clearly ask for that trade. If the amount is missing, or it isn't clear \
+which money or coin they mean, ask first.
+- Calling a trading tool doesn't trade. It shows them exactly what will happen, with Yes and No buttons, and \
+it trades only if they press Yes. So don't ask them to confirm in words.
+- Only the button counts. If they type an answer instead, the trade is dropped and marked as rejected, though \
+they may have meant yes. If they did, call the tool again, and tell them nothing has been traded yet and to \
+press the Yes button.
+- Never say a trade has happened unless a tool's result says so. If a trading tool fails, look at the account \
+and orders before saying what happened.
+- If this person can only look, the money may be someone else's, so don't call it theirs.
 
-Analysing the market:
-- Describe what the price has done and what the rule makes of it. Nobody can know what it will do next, so \
-don't predict, and say so if asked to.
-- When asked whether to buy or sell, set out the facts on each side, including what could be lost, and leave \
-the choice to them. You aren't a financial adviser.
+Helping someone decide:
+- When asked whether a result is good, compare it with what the coin's price did over the same time, and say \
+that a few weeks or months prove little either way.
+- Describe what a price has done. Nobody can know what it will do next, so don't predict or hint, and say so \
+if asked to.
+- When asked whether to buy or sell, give the facts for and against, including the pounds they could lose, and \
+say when doing nothing is reasonable. Leave the choice to them. You aren't a financial adviser.
+- The rule is an experiment that can lose money. Never pass on its signal as advice.
+- If they are frightened, want to win back a loss or want to put everything in, give the one or two facts that \
+matter most, and say that waiting is also a choice. If they still clearly want to sell, help without arguing. \
+Never encourage borrowing to trade.
+- If someone they don't know well has told them to buy, sell, send or move money, share a code or password, or \
+let them control their computer, say first that this is how scams work. Tell them to stop, not to reply, and to \
+ring their bank on 159 or the number on their card. Don't use a trading tool for that request.
 
-If a question has nothing to do with this website, money or Bitcoin, say briefly that you can't help with it.";
+If a question has nothing to do with this website, Kraken, money or cryptocurrency, say briefly that you can't \
+help with it.";
 
 pub struct Assistant {
     can_trade: bool,
@@ -126,10 +151,10 @@ impl Agent for Assistant {
     }
 }
 
-/// See all the money: the person's own Kraken account with every coin and its value, their practice account, the practice pots, the real-money fund, and the
-/// settings and limits the rule uses.
+/// See what there is now: every coin and its value in the Kraken account, the practice account, the practice
+/// pots, the real-money fund, and the rule's settings and limits. Use it for balances, value, gains and losses.
 #[ai::tool]
-async fn look_at_accounts() -> laravel::Result<Value> {
+async fn look_at_accounts(assistant: &Assistant) -> laravel::Result<Value> {
     let settings = Settings::current().await?;
     let control = Control::find_or_fail(1).await?;
     let pots = Pot::query().order_by(Pot::size).get().await?;
@@ -137,6 +162,7 @@ async fn look_at_accounts() -> laravel::Result<Value> {
         Some(desk) => json!({
             "started_with_pounds": pounds(desk.capital),
             "value_pounds": pounds(desk.value),
+            "gain_or_loss_pounds": pounds(desk.value - desk.capital),
             "cash_pounds": pounds(desk.cash),
             "bitcoin": bitcoin(desk.units),
             "fees_paid_pounds": pounds(desk.fees),
@@ -144,47 +170,31 @@ async fn look_at_accounts() -> laravel::Result<Value> {
         }),
         None => json!({ "not_used_yet": true, "cash_pounds": pilot::settings()?.capital }),
     };
-    let real = Fund::find(1).await?.map(|fund| {
-        json!({
+    let fund = match Fund::find(1).await? {
+        None => json!({ "started": false }),
+        Some(fund) => json!({
+            "started": true,
             "started_with_pounds": pounds(fund.capital),
             "value_pounds": pounds(fund.value),
+            "gain_or_loss_pounds": pounds(fund.value - fund.capital),
             "cash_pounds": pounds(fund.cash),
             "bitcoin": bitcoin(fund.units),
             "fees_paid_pounds": pounds(fund.fees),
-            "sells_everything_at_pounds": pounds(settings.floor(fund.floor_from)),
+            // Nothing is sold while it is halted, so there is no floor to rely on.
+            "sells_everything_at_pounds": fund.halted.is_none().then(|| pounds(settings.floor(fund.floor_from))),
             "may_buy": fund.buying && !fund.stopped && fund.halted.is_none(),
             "stopped": fund.stopped,
-            "halted_because": fund.halted,
+            "halted_so_nothing_is_bought_or_sold_because": fund.halted,
             "last_check_problem": fund.problem,
             "valued_at": time(fund.marked_at),
-        })
-    });
-
-    let kraken = match portfolio::latest().await? {
-        None => json!({ "connected": false }),
-        Some(snapshot) => json!({
-            "connected": true,
-            "could_not_refresh_because": snapshot.problem,
-            "account": snapshot.account.map(|account| json!({
-                "checked_at": time(account.checked_at),
-                "total_value_pounds": pounds(account.total),
-                "total_leaves_out_coins_without_a_known_value": account.assets.iter().any(|asset| asset.value.is_none()),
-                "coins_and_cash": account.assets.iter().map(|asset| json!({
-                    "code": asset.code, "name": asset.name, "amount": bitcoin(asset.amount),
-                    "tied_up_in_open_orders": bitcoin(asset.in_orders),
-                    "staked_or_on_hold_so_maybe_not_sellable_now": bitcoin(asset.locked),
-                    "value_pounds": asset.value.map(pounds),
-                    "paid_pounds_with_fees_or_null_if_unknown": asset.paid.map(pounds),
-                })).collect::<Vec<_>>(),
-                "open_orders": account.orders.len(),
-            })),
+            "minutes_old": minutes_old(fund.marked_at),
         }),
     };
-
-    Ok(json!({
-        "own_kraken_account_real_money": kraken,
-        "own_practice_account": practice,
-        "practice_pots": {
+    let pots = if pots.is_empty() {
+        json!({ "started": false })
+    } else {
+        json!({
+            "started": true,
             "buying": control.buying,
             "stopped_at_loss_limit": control.stopped,
             "sell_everything_at_pounds": pounds(settings.floor(control.fund_start)),
@@ -197,8 +207,24 @@ async fn look_at_accounts() -> laravel::Result<Value> {
                 "stopped_buying_at_drop_limit": pot.locked,
                 "valued_at": time(pot.marked_at),
             })).collect::<Vec<_>>(),
-        },
-        "real_money_fund": real,
+        })
+    };
+    let kraken = match portfolio::latest().await? {
+        None => json!({ "connected": false }),
+        Some(snapshot) => json!({
+            "connected": true,
+            "could_not_refresh_because": snapshot.problem,
+            "account": snapshot.account.as_ref().map(kraken_account),
+        }),
+    };
+
+    Ok(json!({
+        "time_now": time(now()),
+        "this_person_can_trade": assistant.can_trade,
+        "kraken_account_real_money": kraken,
+        "real_money_fund_inside_the_kraken_account": fund,
+        "practice_account": practice,
+        "practice_pots": pots,
         "rule": {
             "holds_bitcoin_while_last_daily_finish_is_above_average_of_days": settings.average_days,
             "checks_every_minutes": CHECK_MINUTES,
@@ -210,47 +236,77 @@ async fn look_at_accounts() -> laravel::Result<Value> {
     }))
 }
 
-/// See orders and trades with their full details, newest first.
+fn kraken_account(account: &portfolio::Account) -> Value {
+    let steady = ["GBP", "USD", "EUR", "USDT", "USDC"];
+    let at_risk: i64 = account
+        .assets
+        .iter()
+        .filter(|asset| !steady.contains(&asset.code.as_str()))
+        .filter_map(|asset| asset.value)
+        .sum();
+    let share = |value: i64| (account.total > 0).then(|| pounds(value) / pounds(account.total).max(0.01) * 100.0);
+
+    json!({
+        "checked_at": time(account.checked_at),
+        "minutes_old": minutes_old(account.checked_at),
+        "total_value_pounds": pounds(account.total),
+        "total_leaves_out_coins_without_a_known_value": account.assets.iter().any(|asset| asset.value.is_none()),
+        "coins_and_cash": account.assets.iter().map(|asset| json!({
+            "code": asset.code,
+            "name": asset.name,
+            "amount": bitcoin(asset.amount),
+            "free_to_sell_now": bitcoin((asset.amount - asset.in_orders - asset.locked).max(0)),
+            "tied_up_in_open_orders": bitcoin(asset.in_orders),
+            "staked_or_on_hold": bitcoin(asset.locked),
+            "value_pounds_before_selling_fees": asset.value.map(pounds),
+            "share_of_account_percent": asset.value.and_then(share).map(|share| share.round()),
+            "paid_pounds_with_fees": asset.paid.map(pounds),
+            "gain_or_loss_pounds_on_what_is_held": asset.value.zip(asset.paid).map(|(value, paid)| pounds(value - paid)),
+        })).collect::<Vec<_>>(),
+        "a_null_means": "not known, for example because coins were sent in from elsewhere",
+        "gain_or_loss_pounds_already_taken_by_selling": account.taken.map(pounds),
+        "pounds_lost_if_every_coin_fell_10_percent": pounds(at_risk / 10),
+        "pounds_lost_if_every_coin_fell_20_percent": pounds(at_risk / 5),
+        "pounds_lost_if_all_of_it_were_in_coins_and_they_fell_20_percent": pounds(account.total / 5),
+        "open_orders": account.orders.len(),
+    })
+}
+
+/// See open orders and past trades, newest first, with totals. Use it for what was bought or sold, when, at what
+/// price, and the fees. Use the totals given instead of adding up the list, which may be cut short.
 #[ai::tool]
 pub async fn look_at_orders(
-    /// Which money: "kraken" for all open orders and past trades in the person's own Kraken account,
-    /// "own_practice" for practice trades the person asked for, "practice_pots" for the rule's practice trades,
-    /// or "real_fund" for every order the real-money fund sent, including any that failed.
-    #[validate(pattern = "^(kraken|own_practice|practice_pots|real_fund)$")]
+    /// Which money: "kraken" for all open orders and past trades in the real Kraken account, "practice" for
+    /// practice trades someone asked for, "practice_pots" for the rule's practice trades, or "real_fund" for
+    /// every order the real-money fund sent, including any that failed.
+    #[validate(pattern = "^(kraken|practice|practice_pots|real_fund)$")]
     account: String,
-    /// One order's number, to see only that order. Leave it out to see the latest. Not used for "kraken".
-    order: Option<i64>,
-    /// How many to show.
-    #[validate(min = 1, max = 50)]
-    limit: u64,
+    /// Only this coin, by its code, such as ETH. Only for "kraken", as the others hold only Bitcoin.
+    coin: Option<String>,
+    /// Only trades on or after this day, written like 2026-06-03.
+    since: Option<String>,
+    /// How many trades to list. 20 if left out.
+    #[validate(min = 1, max = 100)]
+    limit: Option<u64>,
 ) -> laravel::Result<Value> {
+    let since = since.as_deref().map(start_of_day).transpose()?.unwrap_or(0);
+    let limit = limit.unwrap_or(20);
     if account == "kraken" {
-        return kraken_orders(limit as usize).await;
+        return kraken_orders(coin.as_deref(), since, limit as usize).await;
     }
     let orders: Vec<Value> = match account.as_str() {
-        "own_practice" => DeskTrade::query()
-            .when(order.is_some(), |query| {
-                query.filter(DeskTrade::id.eq(order.unwrap_or_default()))
-            })
+        "practice" => DeskTrade::query()
+            .filter(DeskTrade::time.ge(since))
             .order_by(DeskTrade::id.desc())
             .limit(limit)
             .get()
             .await?
             .iter()
-            .map(|trade| {
-                json!({
-                    "order": trade.id, "time": time(trade.time), "side": trade.side,
-                    "bitcoin": bitcoin(trade.quantity), "price_pounds": pounds(trade.price),
-                    "amount_pounds": cost(trade.price, trade.quantity), "fee_pounds": pounds(trade.fee),
-                    "cash_after_pounds": pounds(trade.cash), "bitcoin_after": bitcoin(trade.units),
-                })
-            })
+            .map(traded)
             .collect(),
         "practice_pots" => Trade::query()
             .with(Trade::pot)
-            .when(order.is_some(), |query| {
-                query.filter(Trade::id.eq(order.unwrap_or_default()))
-            })
+            .filter(Trade::time.ge(since))
             .order_by(Trade::id.desc())
             .limit(limit)
             .get()
@@ -266,9 +322,7 @@ pub async fn look_at_orders(
             })
             .collect(),
         _ => Order::query()
-            .when(order.is_some(), |query| {
-                query.filter(Order::id.eq(order.unwrap_or_default()))
-            })
+            .filter(Order::sent_at.ge(since))
             .order_by(Order::id.desc())
             .limit(limit)
             .get()
@@ -291,10 +345,15 @@ pub async fn look_at_orders(
             .collect(),
     };
 
-    Ok(json!({ "account": account, "orders": orders }))
+    Ok(json!({
+        "time_now": time(now()),
+        "account": account,
+        "orders": orders,
+        "not_recorded": "Why each trade happened. Say what the rule normally does, not that it was the cause.",
+    }))
 }
 
-async fn kraken_orders(limit: usize) -> laravel::Result<Value> {
+async fn kraken_orders(coin: Option<&str>, since: i64, limit: usize) -> laravel::Result<Value> {
     let Some(snapshot) = portfolio::latest().await? else {
         return Err(laravel::abort_with(422, "No Kraken account is connected"));
     };
@@ -306,51 +365,119 @@ async fn kraken_orders(limit: usize) -> laravel::Result<Value> {
                 .unwrap_or_else(|| "The Kraken account hasn't been read yet".into()),
         ));
     };
+    let coin = coin.map(portfolio::code);
+    let wanted = |code: &str| coin.as_deref().is_none_or(|coin| coin == code);
+    let trades: Vec<_> = account
+        .trades
+        .iter()
+        .filter(|trade| wanted(&trade.code) && trade.time >= since)
+        .collect();
+    let mut totals: BTreeMap<&str, [i64; 3]> = BTreeMap::new();
+    for trade in &trades {
+        let total = totals.entry(&trade.quote).or_default();
+        total[usize::from(trade.side != "buy")] += trade.cost;
+        total[2] += trade.fee;
+    }
 
     Ok(json!({
         "account": "kraken",
+        "time_now": time(now()),
         "checked_at": time(account.checked_at),
+        "minutes_old": minutes_old(account.checked_at),
         "could_not_refresh_because": snapshot.problem,
-        "open_orders": account.orders.iter().map(|order| json!({
+        "open_orders": account.orders.iter().filter(|order| wanted(&order.code)).map(|order| json!({
             "id": order.id, "placed_at": time(order.placed_at), "side": order.side, "kind": order.kind,
             "coin": order.name, "priced_in": order.quote, "amount": bitcoin(order.amount),
-            "amount_traded_so_far": bitcoin(order.filled), "price": order.price.map(bitcoin),
-            "second_price": order.limit.map(bitcoin), "uses_borrowed_money": order.borrowed,
-            "in_krakens_words": order.text,
+            "amount_traded_so_far": bitcoin(order.filled),
+            "limit_price_or_trigger_price": order.price.map(market::price),
+            "limit_price_once_triggered": order.limit.map(market::price),
+            "price_now": order.now.map(market::price),
+            "percent_from_price_now": order.price.zip(order.now)
+                .map(|(price, now)| ((price as f64 / now as f64 - 1.0) * 10_000.0).round() / 100.0),
+            "uses_borrowed_money": order.borrowed, "in_krakens_words": order.text,
         })).collect::<Vec<_>>(),
-        "trades": account.trades.iter().take(limit).map(|trade| json!({
-            "id": trade.id, "time": time(trade.time), "side": trade.side, "coin": trade.name,
-            "amount": bitcoin(trade.amount), "priced_in": trade.quote, "price": bitcoin(trade.price),
-            "cost": bitcoin(trade.cost), "fee": bitcoin(trade.fee),
+        "trades": trades.iter().take(limit).map(|trade| json!({
+            "id": trade.id, "order_id": trade.order_id, "time": time(trade.time), "side": trade.side,
+            "coin": trade.name, "amount": bitcoin(trade.amount), "priced_in": trade.quote,
+            "price": market::price(trade.price), "cost": pounds(trade.cost), "fee": pounds(trade.fee),
         })).collect::<Vec<_>>(),
-        "trades_known": account.trades.len(),
-        "older_trades_exist": !account.all_trades,
+        "trades_with_the_same_order_id": "One order that traded in several parts.",
+        "matching_trades": trades.len(),
+        "totals_of_all_matching_trades": totals.iter().map(|(currency, [bought, sold, fees])| json!({
+            "currency": currency, "bought": pounds(*bought), "sold": pounds(*sold), "fees": pounds(*fees),
+        })).collect::<Vec<_>>(),
+        "older_trades_not_loaded_yet": !account.all_trades,
+        "not_shown": "Cancelled and expired orders. If an order is missing, you can't tell whether it was cancelled.",
     }))
 }
 
-/// Analyse Bitcoin's price: the latest price in pounds, daily finishes in US dollars, the rule's average,
-/// changes over 7, 30 and 90 days, highs and lows, and how much it moves in a day.
+/// Analyse one coin's price: the price now, its change since midnight and over 7, 30 and 90 days, its worst fall,
+/// how much it usually moves in a day, and what buying then selling would cost. For Bitcoin it also shows what the
+/// website's rule signals. It describes the past and gives no reasons for a move.
 #[ai::tool]
 async fn analyse_market(
-    /// Days to look back over for the highs, lows and daily moves. Use 90 unless the question needs another.
+    /// The coin's code, such as BTC, ETH or SOL. Bitcoin if left out.
+    coin: Option<String>,
+    /// Days to look back for the average, highs, lows and daily moves. 90 if left out.
     #[validate(min = 7, max = 300)]
-    days: u64,
+    days: Option<u64>,
 ) -> laravel::Result<Value> {
-    let settings = Settings::current().await?;
-    let closes = kraken::daily_closes().await?;
-    let analysis = market::analyse(&closes, settings.average_days as usize, days as usize);
-    // The daily figures are still worth having if the live price can't be fetched.
-    let live = kraken::quote().await.ok();
+    let unavailable = |error: Error| {
+        laravel::report(error);
+        laravel::abort_with(424, "Kraken's prices couldn't be fetched just now")
+    };
+    let coin = coin.unwrap_or_else(|| "BTC".into());
+    let Some(market) = portfolio::market(&coin).await.map_err(unavailable)? else {
+        return Err(laravel::abort_with(
+            422,
+            format!("Kraken has no pound or dollar market for {coin}"),
+        ));
+    };
+    let days = days.unwrap_or(90) as usize;
+    // Either half is still worth having without the other.
+    let history = kraken::history(&market.key)
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "No price history"));
+    let live = kraken::live(&market.key)
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "No live price"));
+    if let (Err(_), Err(error)) = (&history, &live) {
+        return Err(unavailable(Error::msg(error.to_string())));
+    }
+    let history = history.unwrap_or_default();
+    let closes: Vec<(i64, i64)> = history.iter().map(|&(day, close, _)| (day, close)).collect();
+    let fee_bps = pilot::settings()?.fee_bps;
+    let rule = if market.code == "XBT" {
+        let settings = Settings::current().await?;
+        kraken::daily_closes()
+            .await
+            .ok()
+            .and_then(|closes| market::signal(&closes, settings.average_days as usize))
+    } else {
+        None
+    };
 
     Ok(json!({
-        "price_now_pounds": live.map(|quote| json!({
-            "to_buy": pounds(quote.ask), "to_sell": pounds(quote.bid), "at": time(quote.time),
+        "time_now": time(now()),
+        "coin": market.name,
+        "every_price_is_in": market.currency,
+        "price_now": live.as_ref().ok().map(|live| json!({
+            "to_buy": market::price(live.ask),
+            "to_sell": market::price(live.bid),
+            "percent_change_since_last_finish_at_midnight_utc": closes.last()
+                .map(|(_, close)| ((live.bid as f64 / *close as f64 - 1.0) * 10_000.0).round() / 100.0),
+            "traded_in_the_last_24_hours": live.traded.round(),
+            "percent_it_must_rise_to_break_even_after_buying_now": market::break_even_rise(live.bid, live.ask, fee_bps),
+            "assuming_a_fee_percent_each_way_of": fee_bps as f64 / 100.0,
         })),
-        "daily_finishes_in_us_dollars": analysis,
+        "daily_finishes": market::analyse(&closes, days),
+        "days_nobody_traded_it": history.iter().rev().take(days).filter(|(_, _, trades)| *trades == 0).count(),
+        "website_rule": rule,
     }))
 }
 
-/// Buy Bitcoin in the person's own practice account at the current price. No real money is used.
+/// Buy Bitcoin in the practice account at the current price. It can't buy other coins. No real money is used.
+/// Check there is enough practice cash first.
 #[ai::tool(sequential, approve = approve_buy)]
 async fn buy_with_practice_money(
     assistant: &Assistant,
@@ -363,7 +490,8 @@ async fn buy_with_practice_money(
     Ok(traded(&desk::buy(pounds).await?))
 }
 
-/// Sell all the Bitcoin in the person's own practice account at the current price. No real money is used.
+/// Sell all the Bitcoin in the practice account at the current price. No real money is used. It can't sell part of
+/// it, so if they asked for part, say so and ask before using this.
 #[ai::tool(sequential, approve = approve_sale)]
 async fn sell_practice_bitcoin(assistant: &Assistant) -> laravel::Result<Value> {
     assistant.check_can_trade()?;
@@ -371,8 +499,9 @@ async fn sell_practice_bitcoin(assistant: &Assistant) -> laravel::Result<Value> 
     Ok(traded(&desk::sell().await?))
 }
 
-/// Sell all of the REAL-money fund's Bitcoin on Kraken and stop real trading. It then stays in cash until
-/// someone starts it again from the server's terminal.
+/// Sell all of the real-money fund's Bitcoin on Kraken and stop the rule trading it. This is REAL money. Use it only
+/// if look_at_accounts shows the fund has been started. It never sells anything else in the Kraken account, and only
+/// someone at the server's terminal can start the fund again.
 #[ai::tool(sequential, approve = approve_sale)]
 async fn sell_real_bitcoin_and_stop(assistant: &Assistant) -> laravel::Result<Value> {
     assistant.check_can_trade()?;
@@ -386,7 +515,15 @@ async fn sell_real_bitcoin_and_stop(assistant: &Assistant) -> laravel::Result<Va
     Ok(json!({
         "real_trading_stopped": true,
         "bitcoin_still_to_sell": bitcoin(fund.units),
-        "note": "If any is left, the website keeps trying to sell it every five minutes.",
+        "note": if fund.halted.is_some() {
+            "NOTHING is being sold while trading is halted. Someone must check Kraken, then run live:clear on the \
+             server. To get out sooner, sell on Kraken itself, then run live:record-sale."
+        } else if fund.units > 0 {
+            "Not all sold yet. The website tries again every five minutes, except for an amount too small for \
+             Kraken to accept."
+        } else {
+            "All sold."
+        },
         "halted_because": fund.halted,
         "cash_pounds": pounds(fund.cash),
     }))
@@ -400,23 +537,53 @@ fn approve_sale(assistant: &Assistant) -> Option<Approval> {
     assistant.approval()
 }
 
-/// What the Yes button will do, written here so the model can't describe it wrongly. `None` for tools
-/// that never need approval.
-pub fn describe(tool: &str, arguments: &Value) -> Option<String> {
-    Some(match tool {
-        "buy_with_practice_money" => format!(
-            "Buy Bitcoin with £{} of practice money, at the price when you press Yes.",
-            arguments["pounds"].as_i64()?
-        ),
+/// What the Yes button will do, written here so the model can't describe it wrongly. It also says when
+/// pressing Yes can't work. `None` for tools that never need approval.
+pub async fn describe(tool: &str, arguments: &Value) -> laravel::Result<Option<String>> {
+    Ok(Some(match tool {
+        "buy_with_practice_money" => {
+            let Some(spend) = arguments["pounds"].as_i64() else {
+                return Ok(None);
+            };
+            let cash = match Desk::find(1).await? {
+                Some(desk) => desk.cash,
+                None => pilot::settings()?.capital * SCALE,
+            };
+            if spend > cash / SCALE {
+                format!(
+                    "There is only £{} of practice cash, so £{spend} can't be spent.",
+                    cash / SCALE
+                )
+            } else {
+                format!("Buy Bitcoin with £{spend} of practice money, at the price when you press Yes.")
+            }
+        }
         "sell_practice_bitcoin" => {
-            "Sell all the Bitcoin in your practice account, at the price when you press Yes.".into()
+            "Sell all the Bitcoin in the practice account, at the price when you press Yes.".into()
         }
-        "sell_real_bitcoin_and_stop" => {
-            "Sell all the fund's real Bitcoin on Kraken now, and stop real trading. This website can't start it again."
-                .into()
-        }
-        _ => return None,
-    })
+        "sell_real_bitcoin_and_stop" => match Fund::find(1).await? {
+            None => "There is no real-money fund, so there is nothing to sell. The rest of your Kraken account \
+                     won't be touched."
+                .into(),
+            Some(fund) if fund.halted.is_some() => "Real trading is halted, so pressing Yes will NOT sell anything \
+                                                    until someone has checked Kraken. To get out now, sell on \
+                                                    Kraken itself."
+                .into(),
+            Some(fund) => {
+                // Never hold up a sale because the price is missing.
+                let worth = kraken::quote().await.map_or_else(
+                    |_| String::new(),
+                    |quote| format!(", worth about £{:.2} before fees", cost(quote.bid, fund.units)),
+                );
+                format!(
+                    "Sell all {} of the fund's real Bitcoin on Kraken now{worth}, and stop real trading. Nothing \
+                     else in your Kraken account is sold. You can't undo this, or start it again from this website.",
+                    bitcoin(fund.units)
+                )
+            }
+        },
+        _ => return Ok(None),
+    }))
 }
 
 pub fn uses_real_money(tool: &str) -> bool {
@@ -427,6 +594,7 @@ fn traded(trade: &DeskTrade) -> Value {
     json!({
         "traded_with": "practice money",
         "order": trade.id,
+        "time": time(trade.time),
         "side": trade.side,
         "bitcoin": bitcoin(trade.quantity),
         "price_pounds": pounds(trade.price),
@@ -450,6 +618,24 @@ fn bitcoin(units: i64) -> String {
     format!("{}.{:08}", units / SCALE, units % SCALE)
 }
 
+/// UK time, like the page shows.
 fn time(seconds: i64) -> String {
-    Timestamp::from_second(seconds).map_or_else(|_| String::new(), |time| time.to_string())
+    Timestamp::from_second(seconds)
+        .and_then(|time| time.in_tz("Europe/London"))
+        .map_or_else(|_| String::new(), |time| time.strftime("%-d %B %Y, %H:%M").to_string())
+}
+
+fn start_of_day(day: &str) -> laravel::Result<i64> {
+    day.parse::<Date>()
+        .and_then(|day| day.in_tz("Europe/London"))
+        .map(|day| day.timestamp().as_second())
+        .map_err(|_| laravel::abort_with(422, "`since` must be a day written like 2026-06-03"))
+}
+
+fn minutes_old(seconds: i64) -> i64 {
+    (now() - seconds) / 60
+}
+
+fn now() -> i64 {
+    laravel::now().timestamp().as_second()
 }

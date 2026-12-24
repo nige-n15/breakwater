@@ -160,11 +160,11 @@ function Holding({ asset }: { asset: Asset }) {
                 <span>{asset.value === null ? 'Value not known' : pounds(asset.value)}</span>
             </p>
             <p className="note">
-                {asset.code !== 'GBP' && `You hold ${show(asset.amount)}. `}
+                {asset.code !== 'GBP' && `You hold ${show(asset.amount)}${isCash ? '' : ` ${asset.name}`}. `}
                 {!isCash && asset.paid === null && "What you paid isn't known. "}
-                {asset.inOrders > 0 && `${show(asset.inOrders)} is tied up in waiting orders. `}
+                {asset.inOrders > 0 && `Of that, ${show(asset.inOrders)} is tied up in waiting orders. `}
                 {asset.locked > 0 &&
-                    `${show(asset.locked)} is staked, earning rewards or on hold, so you may not be able to use it straight away.`}
+                    `Of that, ${show(asset.locked)} is staked, earning rewards or on hold, so you may not be able to use it straight away.`}
             </p>
             {change !== null && asset.paid !== null && (
                 <p className={`change ${change >= 0.005 ? 'up' : change <= -0.005 ? 'down' : ''}`}>

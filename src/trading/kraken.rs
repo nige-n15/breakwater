@@ -28,6 +28,50 @@ pub async fn saved_closes() -> laravel::Result<Option<Vec<(i64, i64)>>> {
     }
 }
 
+/// Completed days of any market, oldest first, as (day start, close, number of trades).
+pub async fn history(pair: &str) -> laravel::Result<Vec<(i64, i64, i64)>> {
+    let today = today();
+
+    cache::remember(&format!("kraken:{pair}:history:{today}"), 1.day(), async || {
+        let (rows, _) = ask("OHLC", vec![("pair", pair), ("interval", "1440")]).await?;
+        let rows = rows[pair]
+            .as_array()
+            .ok_or_else(|| Error::msg("Kraken sent no daily prices"))?;
+
+        Ok(rows
+            .iter()
+            .filter_map(|row| Some((row[0].as_i64()?, super::broker::held(&row[4]).ok()?, row[7].as_i64()?)))
+            .filter(|(day, close, _)| *day < today && *close >= 100)
+            .collect())
+    })
+    .await
+}
+
+/// The live price of any market.
+pub struct Live {
+    pub bid: i64,
+    pub ask: i64,
+    /// Bought and sold in the last 24 hours, in the market's currency.
+    pub traded: f64,
+}
+
+pub async fn live(pair: &str) -> laravel::Result<Live> {
+    let (tickers, _) = ask("Ticker", vec![("pair", pair)]).await?;
+    let ticker = &tickers[pair];
+    let number = |field: &str| ticker[field][1].as_str().and_then(|text| text.parse::<f64>().ok());
+    let price = |side: &str| super::broker::held(&ticker[side][0]);
+    let (bid, ask) = (price("b")?, price("a")?);
+    if bid < 100 || ask < bid {
+        return Err(Error::msg("Kraken sent a price that can't be used"));
+    }
+
+    Ok(Live {
+        bid,
+        ask,
+        traded: number("v").unwrap_or_default() * number("p").unwrap_or_default(),
+    })
+}
+
 /// The live BTC/GBP price and Kraken's order minimums.
 pub async fn quote() -> laravel::Result<Quote> {
     let (min_units, min_cost) = cache::remember("kraken:XBTGBP:minimums", 5.minutes(), fetch_minimums).await?;

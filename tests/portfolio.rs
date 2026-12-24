@@ -2,10 +2,12 @@
 
 use std::sync::{Arc, Mutex};
 
+use app::ai::Assistant;
 use app::ai::assistant::look_at_orders;
 use app::models::User;
 use app::trading::SCALE;
 use app::trading::portfolio::{self, Account, Asset, Snapshot};
+use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, FakeResponse, Request};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -62,10 +64,15 @@ impl Exchange {
                 let start = request.data()["cursor"].as_str().map_or(0, |cursor| {
                     cursor.strip_prefix("next+/=").unwrap().parse::<usize>().unwrap()
                 });
+                let time = |i: usize| 1_781_000_000.5 - i as f64;
+                let end = request.data()["end"]
+                    .as_str()
+                    .map_or(f64::MAX, |end| end.parse().unwrap());
                 let page: serde_json::Map<_, _> = kraken
                     .trades
                     .iter()
                     .enumerate()
+                    .filter(|(i, _)| time(*i) <= end)
                     .skip(start)
                     .take(100)
                     .map(|(i, (id, pair, side, vol, cost, fee))| {
@@ -73,13 +80,15 @@ impl Exchange {
                             id.clone(),
                             json!({
                                 "pair": pair, "type": side, "vol": vol, "cost": cost, "fee": fee,
-                                "price": "30000.0", "time": 1_781_000_000.5 - i as f64,
+                                "price": "30000.0", "time": time(i),
                             }),
                         )
                     })
                     .collect();
+                let last = kraken.trades.last().map(|trade| trade.0.clone());
+                let more = !page.is_empty() && !page.contains_key(&last.unwrap());
                 let mut result = json!({ "trades": page, "count": 0 });
-                if start + 100 < kraken.trades.len() {
+                if more {
                     result["cursor"] = json!({ "next": format!("next+/={}", start + 100) });
                 }
                 result
@@ -93,12 +102,13 @@ impl Exchange {
                 "ZGBPZUSD": { "altname": "GBPUSD", "base": "ZGBP", "quote": "ZUSD" },
                 "DOTGBP": { "altname": "DOTGBP", "base": "DOT", "quote": "ZGBP" },
                 "NEWUSD": { "altname": "NEWUSD", "base": "NEW", "quote": "ZUSD" },
+                "XXBTZUSD": { "altname": "XBTUSD", "base": "XXBT", "quote": "ZUSD" },
             }),
             "Ticker" => {
                 let prices = json!({
                     "XXBTZGBP": { "a": ["40010.0"], "b": ["40000.0"] },
                     "ZGBPZUSD": { "a": ["1.25"], "b": ["1.24"] },
-                    "DOTGBP": { "a": ["3.1"], "b": ["3.0"] },
+                    "DOTGBP": { "a": ["3.1"], "b": ["3.0"], "v": ["1", "2"], "p": ["3", "3"] },
                     "NEWUSD": { "a": ["2.6"], "b": ["2.5"] },
                 });
                 let asked = url.split("pair=").nth(1).unwrap().replace("%2C", ",");
@@ -111,6 +121,14 @@ impl Exchange {
                     "one unknown market spoils them all"
                 );
                 json!(result)
+            }
+            "OHLC" => {
+                let today = laravel::now().timestamp().as_second().div_euclid(86_400) * 86_400;
+                let rows: Vec<_> = (0..=100)
+                    .rev()
+                    .map(|ago| json!([today - ago * 86_400, "2", "2", "2", "2.0", "2", "5", 9]))
+                    .collect();
+                json!({ "DOTGBP": rows, "last": today })
             }
             other => panic!("looking must never call {other}"),
         };
@@ -215,6 +233,8 @@ async fn says_what_was_paid_only_when_the_trades_explain_it(app: Application) ->
     assert_eq!(asset(&account, "XBT").paid, Some(150 * SCALE + SCALE / 2));
     assert_eq!(asset(&account, "DOT").paid, None);
     assert_eq!((&*account.trades[0].id, account.all_trades), ("T2", true));
+    // Half cost £150.50 and brought in £159 after the fee.
+    assert_eq!(account.taken, Some(8 * SCALE + SCALE / 2));
 
     // A deposit makes the cost unknown.
     exchange.with(|kraken| kraken.balances["XXBT"]["balance"] = json!("0.0090000000"));
@@ -258,7 +278,13 @@ async fn keeps_older_trades_without_asking_for_them_again(app: Application) -> l
     app.travel(1.minutes());
     exchange.with(|kraken| kraken.trades = many(0, 900));
     let account = look().await?.account.unwrap();
-    assert!(!account.all_trades, "there is a gap before the older ones");
+    assert!(!account.all_trades, "only the newest are known so far");
+    for _ in 0..6 {
+        app.travel(1.minutes());
+        portfolio::tick().await?;
+    }
+    let account = look().await?.account.unwrap();
+    assert_eq!((account.trades.len(), account.all_trades), (900, true));
     Ok(())
 }
 
@@ -347,24 +373,107 @@ async fn shows_the_assistant_open_orders_and_trades(app: Application) -> laravel
                 "leverage": "2:1", "order": "sell 0.001 XBTGBP @ trailing stop +5%" } },
         });
     });
-    let seen = look_at_orders("kraken".into(), None, 10).await?;
+    let seen = look_at_orders("kraken".into(), None, None, None).await?;
     let (trailing, limit) = (&seen["open_orders"][0], &seen["open_orders"][1]);
     assert_eq!(
-        (&limit["coin"], &limit["price"]),
-        (&json!("Bitcoin"), &json!("45000.00000000"))
+        (&limit["coin"], &limit["limit_price_or_trigger_price"]),
+        (&json!("Bitcoin"), &json!(45_000.0))
     );
     assert_eq!(
         (&limit["amount_traded_so_far"], &limit["uses_borrowed_money"]),
         (&json!("0.00050000"), &json!(false))
     );
     assert_eq!(
-        (&trailing["price"], &trailing["uses_borrowed_money"]),
+        (
+            &trailing["limit_price_or_trigger_price"],
+            &trailing["uses_borrowed_money"]
+        ),
         (&Value::Null, &json!(true))
     );
     assert_eq!(
         (&seen["trades"][0]["cost"], &seen["trades"][0]["priced_in"]),
-        (&json!("150.00000000"), &json!("GBP"))
+        (&json!(150.0), &json!("GBP"))
     );
-    assert_eq!(seen["older_trades_exist"], false);
+    assert_eq!(seen["older_trades_not_loaded_yet"], false);
+    // It would sell at 40,000 now, and waits for 45,000.
+    assert_eq!(
+        (&limit["price_now"], &limit["percent_from_price_now"]),
+        (&json!(40_000.0), &json!(12.5))
+    );
+    assert_eq!(
+        seen["totals_of_all_matching_trades"],
+        json!([{ "currency": "GBP", "bought": 150.0, "sold": 0.0, "fees": 1.0 }])
+    );
+    let other = look_at_orders("kraken".into(), Some("dot".into()), None, None).await?;
+    assert_eq!(
+        (&other["open_orders"], &other["matching_trades"]),
+        (&json!([]), &json!(0))
+    );
+    let same = look_at_orders("kraken".into(), Some("BTC".into()), None, None).await?;
+    assert_eq!(same["matching_trades"], 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn follows_costs_through_losses_swaps_and_fresh_starts(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    // Newest first. An old dollar purchase was sold off completely, then £301 bought what is held now.
+    let dollars = |id: &str, side, vol, cost| (id.to_owned(), "XXBTZUSD", side, vol, cost, "0.0");
+    exchange.with(|kraken| {
+        kraken.trades = vec![
+            trade("T3", "buy", "0.005", "300.0"),
+            trade("T2", "sell", "0.002", "50.0"),
+            dollars("T1", "buy", "0.002", "90.0"),
+        ];
+    });
+    let account = look().await?.account.unwrap();
+    assert_eq!(asset(&account, "XBT").paid, Some(301 * SCALE));
+    assert_eq!(account.taken, None, "what the dollars were worth isn't known");
+    Ok(())
+}
+
+#[laravel::test]
+async fn analyses_any_coin_in_its_own_currency(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let viewer = User::factory().create().await?;
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let fake = Assistant::fake()
+        .script([
+            Reply::call("analyse_market", json!({ "coin": "dot" })),
+            Reply::call("analyse_market", json!({ "coin": "NOPE" })),
+            Reply::call("look_at_accounts", json!({})),
+            Reply::text("Done."),
+        ])
+        .prevent_stray_prompts();
+    let chat = app
+        .post("/questions")
+        .acting_as(&viewer)
+        .json(json!({ "question": "How is DOT?" }))
+        .await
+        .assert_ok()
+        .json();
+    fake.assert_tool_called("analyse_market");
+    let rows = laravel::db::table("agent_conversation_messages")
+        .select(["payload"])
+        .filter(laravel::db::col("conversation_id").eq(chat["conversation"].as_str().unwrap()))
+        .get::<(String,)>()
+        .await?;
+    seen.lock().unwrap().extend(rows.into_iter().map(|row| row.0));
+    let all = seen.lock().unwrap().join("\n").replace('\\', "");
+    for words in [
+        "\"coin\":\"Polkadot\"",
+        "\"every_price_is_in\":\"GBP\"",
+        "\"to_buy\":3.1",
+        "\"percent_change_since_last_finish_at_midnight_utc\":50.0",
+        "\"website_rule\":null",
+        "no pound or dollar market for NOPE",
+        "\"this_person_can_trade\":",
+        // A fifth of £200 of Bitcoin, £30 of DOT and £8 of NEW.
+        "\"pounds_lost_if_every_coin_fell_20_percent\":47.6",
+        "\"pounds_lost_if_all_of_it_were_in_coins_and_they_fell_20_percent\":67.7",
+        "\"free_to_sell_now\":\"0.00400000\"",
+    ] {
+        assert!(all.contains(words), "{words} in {all}");
+    }
     Ok(())
 }

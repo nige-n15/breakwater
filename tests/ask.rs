@@ -249,6 +249,12 @@ async fn it_cannot_spend_more_practice_money_than_there_is(app: Application) -> 
     let owner = person(false).await?;
     let _claude = claude([vec![buy(201)], vec![Reply::text("There isn't enough.")]]);
     let chat = ask(&app, &owner, "Buy £201", None).await;
+    assert!(
+        chat["waiting"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("only £200 of practice cash")
+    );
     app.post(approvals(&chat))
         .acting_as(&owner)
         .json(answers(&chat, true))
@@ -262,25 +268,30 @@ async fn it_cannot_spend_more_practice_money_than_there_is(app: Application) -> 
 }
 
 #[laravel::test]
-async fn looks_up_one_order_by_its_number(app: Application) -> laravel::Result<()> {
+async fn looks_up_trades_from_a_day_onwards_in_uk_time(app: Application) -> laravel::Result<()> {
     let _market = market(&app);
     desk::buy(40).await?;
+    app.travel(1.days());
     desk::buy(50).await?;
-    let look = async |order| look_at_orders("own_practice".into(), order, 10).await;
+    let look =
+        async |since: Option<&str>| look_at_orders("practice".into(), None, since.map(str::to_owned), None).await;
 
     assert_eq!(look(None).await?["orders"].as_array().unwrap().len(), 2);
-    let found = look(Some(1)).await?;
+    let found = look(Some("2026-06-11")).await?;
     assert_eq!(found["orders"].as_array().unwrap().len(), 1);
-    let order = &found["orders"][0];
-    assert_eq!((&order["order"], &order["side"]), (&json!(1), &json!("Buy")));
-    assert_eq!(order["time"], "2026-06-10T00:05:00Z");
+    assert_eq!(found["time_now"], "11 June 2026, 01:05");
+    assert!(look(Some("last week")).await.is_err());
+
+    let first = &look(None).await?["orders"][1];
+    assert_eq!((&first["order"], &first["side"]), (&json!(1), &json!("Buy")));
+    assert_eq!(first["time"], "10 June 2026, 01:05");
     // 40,010 plus 0.05%, rounded up to the next 0.1.
-    assert_eq!(order["price_pounds"], 40_030.1);
+    assert_eq!(first["price_pounds"], 40_030.1);
     assert_eq!(
-        (&order["amount_pounds"], &order["fee_pounds"]),
+        (&first["amount_pounds"], &first["fee_pounds"]),
         (&json!(39.68), &json!(0.32))
     );
-    assert_eq!(order["cash_after_pounds"], 160.0);
+    assert_eq!(first["cash_after_pounds"], 160.0);
     Ok(())
 }
 

@@ -23,7 +23,7 @@ jobs:
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
             DB_CONNECTION: sqlite
             # With files, a test can be handed a database the last test has not let go of yet.
-            DATABASE_URL: "sqlite::memory:"
+            DATABASE_URL: 'sqlite::memory:'
         steps:
             - uses: actions/checkout@v7
 

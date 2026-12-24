@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{buying, home, live, session, settings};
+use crate::http::handlers::{approvals, buying, home, live, questions, session, settings};
 use crate::http::middleware::block_read_only_changes;
 
 pub fn routes(route: &mut Router) {
@@ -17,9 +17,15 @@ pub fn routes(route: &mut Router) {
             route.put("/buying", buying::update);
             route.put("/settings", settings::update);
             route.post("/live/stop", live::stop);
+            route.post("/questions/{conversation}/approvals", approvals::store);
         });
-    // Outside the group so read-only people can sign out.
-    route.post("/logout", session::destroy).middleware(Authenticate);
+    // Outside the group so read-only people can ask and sign out. The assistant's own tools
+    // refuse to trade for them.
+    route.middleware(Authenticate).group(|route| {
+        route.get("/questions", questions::index);
+        route.post("/questions", questions::store);
+        route.post("/logout", session::destroy);
+    });
 
     route.fallback(async || laravel::abort(404));
 }

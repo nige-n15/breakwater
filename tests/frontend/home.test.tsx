@@ -4,7 +4,11 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import ChangeSettings, { changes, current, payload } from '../../resources/js/components/ChangeSettings';
 import Home, { type Props } from '../../resources/js/pages/Home';
 
-vi.mock('@inertiajs/react', () => ({ router: {}, usePoll: vi.fn() }));
+vi.mock('@inertiajs/react', () => ({
+    router: {},
+    usePoll: vi.fn(),
+    useHttp: () => ({ processing: false }),
+}));
 
 const day = 1781049600;
 const market = Array.from({ length: 120 }, (_, i) => ({ day: day + i * 86400, close: 50000 + i * 10, average: 50000 }));
@@ -45,6 +49,7 @@ const rules = {
 };
 const props: Props = {
     rules,
+    desk: null,
     live: null,
     name: 'Wayne Smith',
     canChange: false,
@@ -84,6 +89,16 @@ describe('home', () => {
             expect(page).toContain(words);
         }
         expect(page).not.toMatch(/Smith|NaN|undefined/);
+    });
+
+    it('keeps trades someone asked for apart from the pots', () => {
+        const trades = [{ id: 1, size: 100, time: day, side: 'Buy', amount: 39.68, fee: 0.32 }];
+        const page = text({ desk: { start: 200, value: 199.6, cash: 160, bitcoin: 39.6, since: day, trades } });
+        expect(page).toContain('Your practice account');
+        expect(page).toContain('Bought £39.68 of Bitcoin. The fee was £0.32.');
+        expect(page).toContain('Practice pots');
+        expect(text()).not.toContain('Your practice account');
+        expect(text()).toContain('Ask a question');
     });
 
     it('explains waiting in cash', () => {

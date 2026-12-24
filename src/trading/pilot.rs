@@ -2,15 +2,15 @@ use laravel::model::{create, update};
 use laravel::{Error, db};
 
 use super::account::{Account, Outcome, Quote, Rules, Side, rising};
-use super::{SCALE, kraken};
+use super::{SCALE, desk, kraken};
 use crate::config::Pilot;
-use crate::models::{Control, Mark, Pot, Settings, Trade};
+use crate::models::{Control, Desk, Mark, Pot, Settings, Trade};
 
 /// Values every pot and applies the daily rule once per UTC day.
 ///
 /// BTC/USD decides because it is the busier market. Fills are simulated at BTC/GBP prices.
 pub async fn tick() -> laravel::Result<()> {
-    if !Control::find_or_fail(1).await?.buying && !Pot::query().exists().await? {
+    if !Control::find_or_fail(1).await?.buying && !Pot::query().exists().await? && !Desk::query().exists().await? {
         return Ok(());
     }
 
@@ -44,6 +44,7 @@ pub async fn tick() -> laravel::Result<()> {
         for pot in pots {
             step(pot, quote, rising, &control, now).await?;
         }
+        desk::mark(quote.bid, now).await?;
 
         Ok(())
     })

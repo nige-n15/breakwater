@@ -15,6 +15,14 @@ pub struct Live {
     pub secret: Option<String>,
 }
 
+/// The assistant behind the Ask button. No `Debug`, so the key cannot be printed by accident.
+#[derive(Clone, Section)]
+pub struct Ask {
+    /// Read here only to tell whether the assistant is set up. The framework sends it.
+    #[env("ANTHROPIC_API_KEY")]
+    pub key: Option<String>,
+}
+
 /// Practice pots.
 #[derive(Clone, Section)]
 pub struct Pilot {

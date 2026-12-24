@@ -4,7 +4,7 @@ use laravel::{Application, inertia, model};
 
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
-use crate::{routes, trading};
+use crate::{ai, routes, trading};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -35,6 +35,11 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(trading::CHECK_MINUTES.minutes(), trading::live::tick)
                 .name("live")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.day(), ai::chat::prune)
+                .name("old chats")
                 .immediately()
                 .when(|host| host.is_server());
         })

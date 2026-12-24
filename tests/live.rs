@@ -2,9 +2,11 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
+use app::ai::Assistant;
 use app::models::{Fund, Order, Settings, User};
 use app::trading::broker::{self, Placed, Ticket};
 use app::trading::{SCALE, live};
+use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, FakeResponse, Request};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -806,6 +808,41 @@ async fn the_website_can_stop_real_trading_but_not_start_it(app: Application) ->
 }
 
 /// Hundreds of checks with random prices, days and failures. The books must always match Kraken's.
+/// The chat may sell the fund and stop it, after Yes. It has no way to buy or start.
+#[laravel::test]
+async fn the_chat_can_sell_real_bitcoin_only_after_yes(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let mut owner = User::factory().create().await?;
+    update!(owner { read_only: false }).await?;
+    let _claude = Assistant::fake()
+        .script([Reply::call("sell_real_bitcoin_and_stop", json!({}))])
+        .script([Reply::text("Sold, and stopped.")])
+        .prevent_stray_prompts();
+    let chat = app
+        .post("/questions")
+        .acting_as(&owner)
+        .json(json!({ "question": "Sell my real Bitcoin" }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(chat["waiting"][0]["real"], true);
+    assert_eq!(exchange.sides(), ["buy"]);
+
+    let trade = chat["waiting"][0]["id"].as_str().unwrap();
+    app.post(format!(
+        "/questions/{}/approvals",
+        chat["conversation"].as_str().unwrap()
+    ))
+    .acting_as(&owner)
+    .json(json!({ "answers": { trade: true } }))
+    .await
+    .assert_ok();
+    let fund = fund().await?;
+    assert_eq!((fund.units, fund.stopped, fund.buying), (0, true, false));
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_books_match(&exchange).await
+}
+
 #[laravel::test]
 async fn stays_correct_through_random_failures(app: Application) -> laravel::Result<()> {
     let exchange = started(&app).await?;

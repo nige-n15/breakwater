@@ -20,6 +20,7 @@ Build each step when the one before it is in use. Each is small enough for one p
 5. **More markets.** Read tick size and precision from Kraken for each pair instead of assuming BTC/GBP's.
 6. **Alerts.** Email when a bot trades, reaches its drop limit or stops updating.
 7. **Real money.** Built early, for one fund using the 50-day rule at 25%. See `src/trading/live.rs`. More real bots come after the steps above.
+8. **Ask.** Built. The assistant explains, analyses, and trades a separate practice account after a person presses Yes. It can sell real Bitcoin and stop. Buying with real money waits for two-factor sign-in.
 
 Move to PostgreSQL if there is ever more than one replica, or if many bots start to wait for the database.
 

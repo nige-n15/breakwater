@@ -9,6 +9,15 @@ Two pots start with £200 each. Once a day, each asks one question: did Bitcoin 
 
 BTC/USD prices decide because that market is busiest. Trades are simulated at live BTC/GBP prices with Kraken's fee and a little slippage. A pot that falls too far from its peak stops buying until someone unlocks it.
 
+## Ask
+
+Everyone who signs in has an **Ask a question** button. It answers questions about the money, the trades and Bitcoin's price, using Claude. People with full access can also ask it to:
+
+- buy or sell in their own practice account, which the daily rule never touches
+- sell all the real Bitcoin and stop real trading
+
+Nothing is traded until they press **Yes**. It can't buy with real money.
+
 ## Run it locally
 
 You need Rust 1.99+, Node 24 and the [Laravel CLI](https://laravel.com/rust/docs/installation).
@@ -27,6 +36,7 @@ laravel dev
 | `src/trading/account.rs` | The rule, order sizes, fees and limits |
 | `src/trading/kraken.rs` | Reads public prices from Kraken |
 | `src/trading/pilot.rs` | Runs every five minutes, decides once a day |
+| `src/ai/assistant.rs` | What the assistant is told and what it can do |
 | `src/http/handlers/home.rs`, `resources/js/pages/Home.tsx` | The page people see |
 | `src/console/mod.rs` | Commands, including adding people |
 

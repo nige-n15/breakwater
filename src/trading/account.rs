@@ -108,24 +108,30 @@ impl Account {
     }
 
     fn buy(&mut self, quote: Quote, rules: Rules) -> Option<Fill> {
-        let price = ceil(i128::from(quote.ask) * (BPS + SLIPPAGE), BPS * TICK) * TICK;
         let budget = i128::from(self.cash) * i128::from(rules.size) / 100;
+
+        self.spend(quote, rules, budget)
+    }
+
+    /// Buys with `budget`, fee included, on top of anything already held.
+    pub(super) fn spend(&mut self, quote: Quote, rules: Rules, budget: i128) -> Option<Fill> {
+        let price = ceil(i128::from(quote.ask) * (BPS + SLIPPAGE), BPS * TICK) * TICK;
         let quantity = budget * BPS * i128::from(SCALE) / ((BPS + i128::from(rules.fee_bps)) * price);
         let (cost, fee) = charge(price, quantity, quote, rules)?;
 
         self.cash -= cost + fee;
-        self.units = quantity as i64;
+        self.units += quantity as i64;
         self.fees += fee;
 
         Some(Fill {
             side: Side::Buy,
             price: price as i64,
-            quantity: self.units,
+            quantity: quantity as i64,
             fee,
         })
     }
 
-    fn sell(&mut self, quote: Quote, rules: Rules) -> Option<Fill> {
+    pub(super) fn sell(&mut self, quote: Quote, rules: Rules) -> Option<Fill> {
         let price = i128::from(quote.bid) * (BPS - SLIPPAGE) / (BPS * TICK) * TICK;
         let quantity = self.units;
         let (proceeds, fee) = charge(price, i128::from(quantity), quote, rules)?;

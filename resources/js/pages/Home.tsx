@@ -1,6 +1,7 @@
 import { router, usePoll } from '@inertiajs/react';
 import { useState, type ReactNode } from 'react';
 
+import Ask from '../components/Ask';
 import ChangeSettings from '../components/ChangeSettings';
 
 interface Day {
@@ -46,6 +47,15 @@ interface Live {
     trades: Trade[];
 }
 
+interface Desk {
+    start: number;
+    value: number;
+    cash: number;
+    bitcoin: number;
+    since: number;
+    trades: Trade[];
+}
+
 export interface Rules {
     averageDays: number;
     checkMinutes: number;
@@ -64,6 +74,7 @@ export interface Rules {
 export interface Props {
     rules: Rules;
     live: Live | null;
+    desk: Desk | null;
     name: string;
     canChange: boolean;
     buying: boolean;
@@ -204,9 +215,10 @@ export default function Home(props: Props) {
             <main>
                 {signal && <Sea market={market} signal={signal} averageDays={props.rules.averageDays} />}
                 {live && <LiveFund live={live} canChange={canChange} />}
+                {props.desk && <OwnTrades desk={props.desk} />}
                 {pots.length > 0 && (
                     <>
-                        {live && <h2 className="wrap practice-title">Practice pots</h2>}
+                        {(live || props.desk) && <h2 className="wrap practice-title">Practice pots</h2>}
                         <div className="wrap pots">
                             {pots.map((pot) => (
                                 <PotCard key={pot.size} pot={pot} />
@@ -236,6 +248,7 @@ export default function Home(props: Props) {
                     </button>
                 )}
             </footer>
+            <Ask canChange={canChange} />
         </div>
     );
 }
@@ -402,6 +415,24 @@ function LiveFund({ live, canChange }: { live: Live; canChange: boolean }) {
             <div className="story">
                 <h2>Real trades</h2>
                 <Story trades={live.trades} />
+            </div>
+        </section>
+    );
+}
+
+function OwnTrades({ desk }: { desk: Desk }) {
+    return (
+        <section className="wrap live">
+            <div>
+                <h2>Your practice account</h2>
+                <p className="note">Only trades you ask for. The rule never touches it.</p>
+                <p className="value">{pounds(desk.value)}</p>
+                <Change now={desk.value} start={desk.start} since={desk.since} />
+                <Split bitcoin={desk.bitcoin} cash={desk.cash} value={desk.value} />
+            </div>
+            <div className="story">
+                <h2>Trades you asked for</h2>
+                <Story trades={desk.trades} />
             </div>
         </section>
     );

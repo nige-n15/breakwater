@@ -14,6 +14,7 @@ One container runs everything: the site, the database file and the five-minute t
    | `PILOT_CAPITAL` | Pounds in each new practice pot. Default `200` |
    | `PILOT_POTS` | `size:drop limit` in percent. Default `25:35,55:50` |
    | `PILOT_FEE_BPS` | Kraken's fee in hundredths of a percent. Default `80` |
+   | `ANTHROPIC_API_KEY` | Turns on the **Ask** button. Add it as a secret |
 
    Changing the pot settings never alters pots that already exist.
 5. Deploy. Database changes are applied on every start. The first build compiles the framework, so it is the slow one.
@@ -32,6 +33,13 @@ One container runs everything: the site, the database file and the five-minute t
 | `breakwater pilot:unlock 55` | Let the 55% pot buy again after its drop limit |
 | `breakwater fund:restart` | Let the fund buy again after its floor. The floor then counts from the lower value |
 | `breakwater user:add someone@example.com` | Also resets that person's password and signs them out |
+
+## The Ask button
+
+1. In the [Claude Console](https://platform.claude.com), make an API key just for this website and set a monthly spending limit. This is billed separately from a claude.ai plan.
+2. Add it in Coolify as `ANTHROPIC_API_KEY` and redeploy. Never send it to anyone or put it in Git.
+
+Questions, and the figures needed to answer them, are sent to Anthropic. The model it uses needs Anthropic's standard 30-day data retention. Chats are deleted from this server after 90 days without use.
 
 ## Real money
 

@@ -1,7 +1,9 @@
 pub mod account;
 pub mod broker;
+pub mod desk;
 pub mod kraken;
 pub mod live;
+pub mod market;
 pub mod pilot;
 
 /// Money and Bitcoin are whole numbers scaled by 10^8, never floats.

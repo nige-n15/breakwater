@@ -1,6 +1,6 @@
 # Spec: see and change your Kraken trades
 
-Status: **step 1 is built.** Steps 2 to 4 are not.
+Status: **steps 1 and 2 and [automatic trading](#automatic-trading) are built.** Steps 3 and 4 are not.
 
 Breakwater becomes a simple way to look after one Kraken account, with an assistant that can explain it and prepare trades. The 50-day rule becomes an optional extra.
 
@@ -15,7 +15,7 @@ Each person uses their own copy of Breakwater with their own Kraken account. Mon
 
 ## Rules that never bend
 
-- Nothing real is sent to Kraken until a person presses **Yes** on a card written by the server, not by the assistant.
+- Nothing real is sent to Kraken until a person presses **Yes** on a card written by the server, not by the assistant. Automatic trading is the exception: a person agrees to its limits instead.
 - Placing or changing a real trade needs two-factor sign-in. The fund's existing stop button does not.
 - No borrowing, no withdrawals, no deposits. The key must not be able to do any of them.
 - Every order and change is saved before it is sent, and never sent twice. If the result is unclear, look it up.
@@ -74,6 +74,32 @@ Built, in `src/two_factor.rs`. The page calls it "Two-step sign-in", under Setti
 
 - A real trade needs a code from the last 12 hours, because "Keep me signed in" can last much longer. No route or tool may reach a real trade without it.
 - The assistant's instructions gain one line: never ask for a password, a code or a key, and tell the person not to type one into the chat. Saved chats stop working when the instructions change, and step 3 has to change them anyway.
+
+## Automatic trading
+
+Built, in `src/trading/trader.rs`. Every five minutes it looks at the coins a person chose and may open or close a trade with real money, without asking. The page is Settings, then Trading.
+
+**The settings decide.** `plan.rs` turns the settings, the prices and the account into one decision for each coin. The page's "Next check-in" uses the same function, so it can't say one thing and do another. Claude looks at each buy before it is sent and may hold it back for four hours. It can't start a trade, change its size or stop a sale.
+
+| To buy | To sell |
+| --- | --- |
+| Every signal that is on must agree: above its average, a normal day, not too much greed, a dip | Any one is enough: the stop-loss, below its average, a fall from its best price, a big enough gain |
+| Every limit must have room: each buy, each day, each coin, all coins, the total loss, `LIVE_MAX_GBP` | No limit ever stops a sale |
+
+**What keeps it safe**
+
+- It is off until someone switches it on with a two-factor code. That first asks Kraken to check an order without placing it.
+- A setting that takes more risk needs a code and starts 24 hours later. Safer settings start at once, and stopping never needs a code.
+- It sells only what it bought. If coins leave the account, it counts its own as gone first.
+- One open trade for each coin, and one buy at each check. It sells before it buys.
+- After losing the chosen amount it stops buying until someone starts it again.
+- If an order's result isn't known, it looks it up. If Kraken still has no answer, it halts until a person has checked.
+- After each trade, the front page asks for it to be checked on Kraken.
+
+**What it can't do**
+
+- Promise a gain. The signals have not been tested on past prices.
+- Protect the coins while this server is down. No stop-loss order rests at Kraken yet. That comes with step 3.
 
 ## Step 3: change trades
 

@@ -11,7 +11,7 @@ use laravel::{Error, cache};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::assistant::{kraken_account, kraken_orders, time};
+use super::assistant::{kraken_account, kraken_orders, looked_after, time};
 use super::ideas::{self, Proposal};
 use crate::config::Ask;
 use crate::models::{Briefing, Sentiment, Watch};
@@ -56,6 +56,8 @@ buying, use a limit order at or below the price now and a small part of the free
 - Never suggest moving a stop-loss to a lower price, or anything with borrowed money.
 - Don't change your mind from one comment to the next without a clear reason. Repeat an idea from your last comment \
 only if it still matters, with the same price.
+- Automatic trading looks after some coins by itself, with its own stop-loss. Never suggest an order for those, \
+because it would tie them up.
 - Coins tied up in waiting orders can't be used in a new order. Look at the amount that is free.
 - `amount` is in the coin, and `price` is in the currency of that market. Write both as plain decimals.
 - `why` is one short sentence giving the reason. `risk` is one short sentence on what could go wrong or what they \
@@ -208,6 +210,7 @@ async fn report(watch: &Watch, sentiment: Option<&Sentiment>) -> laravel::Result
         "currency_they_trade_in": watch.currency,
         "coins": figures,
         "their_account": kraken_account(&account),
+        "looked_after_by_automatic_trading": looked_after().await?,
         "their_orders": kraken_orders(None, now() - 30 * 86_400, 10).await?,
         "fear_and_greed_index_from_0_to_100": sentiment,
         "your_last_comment": last.map(|last| json!({
@@ -241,7 +244,7 @@ async fn report(watch: &Watch, sentiment: Option<&Sentiment>) -> laravel::Result
 }
 
 /// What one coin has been doing. Either kind of history can be missing.
-async fn coin(quote: &Quote, key: &str, watched: bool) -> Value {
+pub(super) async fn coin(quote: &Quote, key: &str, watched: bool) -> Value {
     let hours: Vec<f64> = markets::candles(key, 60)
         .await
         .inspect_err(|error| tracing::warn!(%error, "No hourly prices"))
@@ -281,7 +284,7 @@ async fn coin(quote: &Quote, key: &str, watched: bool) -> Value {
 }
 
 /// Changes once a day. The page credits alternative.me beside it, as its terms ask.
-async fn sentiment() -> laravel::Result<Sentiment> {
+pub(crate) async fn sentiment() -> laravel::Result<Sentiment> {
     cache::remember("fear-and-greed", 1.hour(), async || {
         let body: Value = client::get("https://api.alternative.me/fng/")
             .timeout(5.seconds())

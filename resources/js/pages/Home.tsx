@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { palette, type Colours } from '../colours';
 import Account, { accountProblems, type KrakenAccount } from '../components/Account';
 import Ask, { type Draft } from '../components/Ask';
+import AutomaticProblems, { type AutomaticTrading } from '../components/Automatic';
 import Brand from '../components/Brand';
 import type { Briefing } from '../components/Briefing';
 import ChangeSettings from '../components/ChangeSettings';
@@ -88,6 +89,7 @@ export interface Props {
     account: KrakenAccount | null;
     live: Live | null;
     desk: Practice | null;
+    automatic: AutomaticTrading;
     watch: Watch;
     briefings: Briefing[];
     name: string;
@@ -231,7 +233,7 @@ export default function Home(props: Props) {
                         <Icon shape="news" />
                         What&apos;s new
                     </Link>
-                    <Link className="plain" href="/settings/appearance">
+                    <Link className="plain" href="/settings/trading">
                         <Icon shape="settings" />
                         Settings
                     </Link>
@@ -246,12 +248,19 @@ export default function Home(props: Props) {
                         {hello}, {name.split(' ')[0]}.
                     </p>
                     <h1>{headline(props)}</h1>
+                    <AutomaticProblems automatic={props.automatic} canChange={canChange} />
                     {[...accountProblems(account), ...liveProblems(live), ...problems(props)].map((problem) => (
                         <Problem key={problem} alert={false}>
                             {problem}
                         </Problem>
                     ))}
                     <p className="why">{reason(props)}</p>
+                    <p className="automatic">
+                        <Link href="/settings/trading">
+                            <Icon shape="auto" />
+                            Automatic trading is {props.automatic.halted ? 'halted' : props.automatic.on ? 'on' : 'off'}
+                        </Link>
+                    </p>
                     {!account && start}
                 </div>
                 {mine && <Switch view={view} onSwitch={setView} />}
@@ -303,7 +312,7 @@ export default function Home(props: Props) {
                 )}
                 {account && !started ? (
                     <details className="wrap rule">
-                        <Summary icon="auto">Automatic trading rule (not running)</Summary>
+                        <Summary icon="auto">The {props.rules.averageDays}-day rule (not running)</Summary>
                         <p>Optional. You can try it with practice money.</p>
                         {start}
                         <Decides {...props} />

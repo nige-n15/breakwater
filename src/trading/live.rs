@@ -7,7 +7,7 @@ use laravel::{Error, db, str};
 
 use super::account::{Quote, ceil, rising, scaled};
 use super::broker::{self, Balance, Done, Found, Placed, Ticket};
-use super::{DAY, SCALE, kraken, pilot};
+use super::{DAY, SCALE, kraken, pilot, trader};
 use crate::models::{Fund, Order, Settings};
 
 /// Seconds to keep looking for an order before a person has to check.
@@ -52,6 +52,9 @@ pub async fn rehearse() -> laravel::Result<()> {
 
 /// Lets the fund buy. The first call opens it with `LIVE_MAX_GBP` pounds.
 pub async fn start() -> laravel::Result<()> {
+    if trader::is_busy().await? {
+        return Err(Error::msg("Automatic trading is in use. Stop it on the website first"));
+    }
     let before = Fund::find(1).await?;
     if let Some(fund) = &before {
         if fund.halted.is_some() {
@@ -229,10 +232,8 @@ async fn check() -> laravel::Result<()> {
     if let Some(order) = order {
         let ticket = Ticket {
             client_id: order.client_id.clone(),
-            side: order.side.clone(),
-            volume: order.volume,
-            limit_price: order.limit_price,
             sent_at: order.sent_at,
+            ..ticket(&order.side, order.volume, order.limit_price)
         };
         if let Placed::Refused(why) = broker::place(&ticket).await? {
             let mut order = order;
@@ -413,9 +414,13 @@ fn sell(units: i64, quote: Quote, settings: &Settings) -> Ticket {
 fn ticket(side: &str, volume: i64, limit_price: i64) -> Ticket {
     Ticket {
         client_id: str::uuid().to_string(),
+        pair: "XBTGBP".into(),
         side: side.into(),
         volume,
         limit_price,
+        rate: SCALE,
+        // It only buys when it holds nothing.
+        at_work: 0,
         sent_at: now(),
     }
 }
@@ -425,6 +430,14 @@ fn sellable(units: i64, quote: Quote, settings: &Settings) -> bool {
     let worst = i128::from(quote.bid) * (10_000 - i128::from(settings.sell_slip)) / 10_000;
 
     units >= quote.min_units && scaled(i128::from(units) * worst) >= quote.min_cost
+}
+
+/// Whether the fund could still trade. Only one of it and automatic trading may.
+pub async fn is_busy() -> laravel::Result<bool> {
+    // Kraken won't sell a few pence of Bitcoin, so that much doesn't count.
+    let trading = |fund: Fund| fund.buying || fund.value - fund.cash >= SCALE;
+
+    Ok(Fund::find(1).await?.is_some_and(trading) || in_flight().await?.is_some())
 }
 
 async fn started() -> laravel::Result<Fund> {

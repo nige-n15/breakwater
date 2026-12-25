@@ -1537,3 +1537,293 @@ summary .icon:last-child {
         grid-column: 1 / -1;
     }
 }
+/* Automatic trading: what it would do next, beside the settings that decide it. */
+.trading {
+    display: grid;
+    gap: 2rem 3rem;
+    margin-top: 2rem;
+}
+.next-check {
+    --tone: var(--main);
+    align-self: start;
+    padding: 1.25rem 1.4rem 1.5rem;
+    border-radius: 14px;
+    background: #eef4f7;
+}
+.next-check .cards {
+    margin-top: 1rem;
+}
+.next-check .old {
+    opacity: 0.45;
+}
+.next-check .hitch {
+    margin-top: 1rem;
+    border-color: #a8300b;
+    background: white;
+}
+.next-check .card {
+    background: white;
+}
+.next-check .card:is(.buy, .sell) {
+    border-width: 4px;
+}
+.does {
+    font-size: 1.35rem;
+    font-weight: 700;
+}
+.next-check summary,
+.how summary,
+.status summary {
+    min-height: 48px;
+    padding-block: 0.6rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+.checks {
+    display: grid;
+    gap: 0.75rem;
+    padding-block: 0.5rem;
+}
+.checks li {
+    display: flex;
+}
+.trading .group {
+    padding-block: 0.5rem 2.25rem;
+}
+.trading .group + .group {
+    padding-top: 2rem;
+    border-top: 1px solid #c3d2db;
+}
+.levels {
+    min-width: 0;
+}
+.level {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.15rem 1rem;
+    max-width: 44rem;
+    margin-top: 1.25rem;
+}
+.level > :is(label, .toggle) {
+    font-weight: 700;
+}
+.level > :is(.note, .wrong) {
+    grid-column: 1 / -1;
+}
+.level .toggle ~ .note {
+    padding-left: 4.4rem;
+}
+.amount {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-weight: 700;
+    white-space: pre;
+}
+.level :is(input[type='number'], select) {
+    min-height: 52px;
+    padding: 0.5rem 0.75rem;
+    border: 2px solid var(--quiet);
+    border-radius: 8px;
+    background: white;
+}
+.level input[type='number'] {
+    width: 6.5rem;
+}
+.level [aria-invalid] {
+    border-color: #a8300b;
+}
+.unused .amount {
+    opacity: 0.45;
+}
+.wrong {
+    color: #a8300b;
+    font-weight: 700;
+}
+.toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    min-height: 48px;
+    cursor: pointer;
+}
+/* A checkbox drawn as a sliding switch. */
+.toggle input {
+    appearance: none;
+    flex: none;
+    width: 3.5rem;
+    height: 2rem;
+    padding: 0.2rem;
+    border: 2px solid var(--quiet);
+    border-radius: 1rem;
+    background: white;
+    cursor: pointer;
+}
+.toggle input::before {
+    content: '';
+    display: block;
+    width: 1.35rem;
+    height: 1.35rem;
+    border-radius: 50%;
+    background: var(--quiet);
+}
+.toggle input:checked {
+    border-color: var(--main);
+    background: var(--main);
+}
+.toggle input:checked::before {
+    margin-left: auto;
+    background: var(--on-main);
+}
+.choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    max-width: 44rem;
+    margin-top: 1.25rem;
+}
+.choices legend {
+    margin-bottom: 0.5rem;
+    font-weight: 700;
+}
+.choices label {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 56px;
+    padding: 0.4rem 1rem 0.4rem 0.8rem;
+    border: 2px solid #c3d2db;
+    border-radius: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.choices label:has(:checked) {
+    border-color: var(--tone);
+    background: color-mix(in srgb, var(--tone) 8%, white);
+}
+.choices input {
+    width: 1.4rem;
+    height: 1.4rem;
+    accent-color: var(--main);
+}
+.choices > p {
+    width: 100%;
+}
+.waiting {
+    margin-bottom: 1.5rem;
+    padding: 1.25rem 1.4rem 0.75rem;
+    border: 3px solid var(--accent);
+    border-radius: 14px;
+}
+.save-bar {
+    display: grid;
+    justify-items: start;
+    gap: 1rem;
+    padding-block: 1.5rem 2rem;
+    border-top: 1px solid #c3d2db;
+}
+.save-bar .changes {
+    margin: 0;
+}
+.save-bar .keep {
+    margin-left: 0;
+}
+.status {
+    max-width: 44rem;
+}
+.is-off {
+    font-size: 1.3rem;
+    font-weight: 700;
+}
+.stops {
+    width: 100%;
+}
+.stops details {
+    margin-top: 0.5rem;
+}
+.stops details .button {
+    margin-block: 0.75rem;
+}
+.how {
+    max-width: 44rem;
+    margin-block: 2rem;
+}
+.how ul {
+    display: grid;
+    gap: 0.6rem;
+    padding-left: 1.4rem;
+    list-style: disc;
+}
+.automatic-orders .cards {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
+    margin-top: 1rem;
+}
+.check-kraken {
+    max-width: 60ch;
+    color: var(--ink);
+}
+.check-kraken ul {
+    margin-block: 0.5rem;
+}
+.check-kraken .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.5rem;
+    margin-top: 0.75rem;
+}
+.check-kraken a.button {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+}
+@media (min-width: 64rem) {
+    .trading {
+        grid-template-columns: minmax(0, 1fr) minmax(22rem, 30rem);
+    }
+    /* Stays in sight while the settings are changed. */
+    .next-check {
+        position: sticky;
+        top: 1rem;
+        grid-column: 2;
+        grid-row: 1;
+        max-height: calc(100vh - 2rem);
+        overflow-y: auto;
+    }
+}
+.save-bar label {
+    font-weight: 700;
+}
+.save-bar .code {
+    display: block;
+    width: 14rem;
+    margin-top: 0.4rem;
+    padding: 0.8rem 1rem;
+    border: 2px solid var(--quiet);
+    border-radius: 8px;
+    background: white;
+}
+/* Saving stays within reach of whichever setting was changed. */
+@media (min-width: 64rem) and (min-height: 45rem) {
+    .save-bar.changed {
+        position: sticky;
+        bottom: 0;
+        padding-block: 1rem;
+        border-top: 3px solid var(--main);
+        background: white;
+    }
+    .save-bar.changed .changes {
+        width: 100%;
+        max-height: 8rem;
+        overflow-y: auto;
+    }
+}
+.automatic {
+    margin-top: 0.5rem;
+}
+.automatic a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+}

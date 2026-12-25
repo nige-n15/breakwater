@@ -26,9 +26,15 @@ const DEADLINE: i64 = 30;
 #[derive(Clone, Debug)]
 pub struct Ticket {
     pub client_id: String,
+    /// Kraken's name for the market.
+    pub pair: String,
     pub side: String,
     pub volume: i64,
     pub limit_price: i64,
+    /// Pounds for one of the market's currency.
+    pub rate: i64,
+    /// Pounds already in trades that are open. They count towards the limit too.
+    pub at_work: i64,
     pub sent_at: i64,
 }
 
@@ -102,15 +108,17 @@ fn breaks_limit(ticket: &Ticket) -> laravel::Result<bool> {
     }
     let cost = scaled(i128::from(ticket.volume) * i128::from(ticket.limit_price));
     let fee = ceil(i128::from(cost) * i128::from(pilot::settings()?.fee_bps), 10_000) as i64;
+    let pounds = scaled(i128::from(cost + fee) * i128::from(ticket.rate));
 
-    Ok(cost + fee > limit()?)
+    Ok(pounds + ticket.at_work > limit()?)
 }
 
 fn form(ticket: &Ticket) -> laravel::Result<String> {
     let deadline = Timestamp::from_second(ticket.sent_at + DEADLINE)?.strftime("%Y-%m-%dT%H%%3A%M%%3A%SZ");
 
     Ok(format!(
-        "ordertype=limit&timeinforce=IOC&oflags=fciq&pair=XBTGBP&type={}&volume={}&price={}&cl_ord_id={}&deadline={deadline}",
+        "ordertype=limit&timeinforce=IOC&oflags=fciq&pair={}&type={}&volume={}&price={}&cl_ord_id={}&deadline={deadline}",
+        ticket.pair,
         ticket.side,
         decimal(ticket.volume),
         decimal(ticket.limit_price),
@@ -333,8 +341,11 @@ pub(super) fn held(value: &Value) -> laravel::Result<i64> {
     super::kraken::amount(&text)
 }
 
+/// Kraken refuses a price with more decimal places than its market has, so none are added.
 fn decimal(amount: i64) -> String {
-    format!("{}.{:08}", amount / SCALE, amount % SCALE)
+    let text = format!("{}.{:08}", amount / SCALE, amount % SCALE);
+
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 #[cfg(test)]
@@ -381,5 +392,7 @@ mod tests {
         assert_eq!(held(&json!(25435.21)).unwrap(), 2_543_521_000_000);
         assert!(held(&json!("-1.0")).is_err() && held(&Value::Null).is_err());
         assert_eq!(decimal(419_002), "0.00419002");
+        assert_eq!(decimal(3_821_090_000_000), "38210.9");
+        assert_eq!(decimal(38_000 * SCALE), "38000");
     }
 }

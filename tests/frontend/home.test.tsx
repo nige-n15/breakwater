@@ -64,6 +64,7 @@ const props: Props = {
     account: null,
     desk: null,
     live: null,
+    automatic: { on: false, lostOut: false, halted: null, problem: null, unchecked: [] },
     name: 'Wayne Smith',
     canChange: false,
     buying: true,
@@ -174,7 +175,7 @@ describe('home', () => {
             '0.005 BTC at £35,800.00',
             '£1.40 fee',
             'Automatic: stop-loss',
-            'Automatic trading rule (not running)',
+            'The 50-day rule (not running)',
             'Start the practice run',
         ]) {
             expect(page).toContain(words);

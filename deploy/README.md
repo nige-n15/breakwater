@@ -50,6 +50,21 @@ The same key pays for the comments beside the chart. Each one costs a few cents,
 
 Questions, and the figures needed to answer them, are sent to Anthropic. The model it uses needs Anthropic's standard 30-day data retention. Chats are deleted from this server after 90 days without use.
 
+## Automatic trading
+
+This trades real money by itself, inside limits you choose. It has not been tested on past prices, so start very small and only with money you can lose.
+
+1. Follow steps 1, 2 and 4 of [Real money](#real-money). For the first weeks, set `LIVE_MAX_GBP` lower, such as `50`: it is the most that can be in its open trades at once.
+2. Sign in and set up two-step sign-in, under Settings.
+3. Open Settings, then Trading. Set your limits, and look at "Next check-in" to see what it would do.
+4. Press **Switch it on** and type a code.
+
+- Only one of this and the 50-day rule can use real money at a time.
+- It pays with the free cash in the currency you choose. It never sells coins you bought yourself.
+- Checks run every five minutes, and there is no stop-loss order at Kraken. If this server is down, nothing is sold.
+- If it halts, look at your orders on Kraken, then press **I've checked** and switch it on again.
+- With "The assistant can hold back a buy" on, each possible buy is sent to Anthropic first. If it can't be reached, nothing is bought.
+
 ## Real money
 
 Real trading uses one fund, separate from the practice pots. It buys and sells BTC/GBP with the 50-day rule, puts at most 25% of the fund into Bitcoin at each buy, and sells everything if the fund loses 22%. You can change these under **Change settings** on the page. Practice mode is optional. Read `docs/research/fifty-day-rule.md` first: the rule passed its test, but it lost money in a third of the one-year runs.

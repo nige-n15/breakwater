@@ -6,6 +6,7 @@ import Icon, { type Shape } from './Icon';
 import SubPage from './SubPage';
 
 const pages: { href: string; name: string; icon: Shape }[] = [
+    { href: '/settings/trading', name: 'Trading', icon: 'auto' },
     { href: '/settings/appearance', name: 'Appearance', icon: 'palette' },
     { href: '/settings/two-factor', name: 'Two-step sign-in', icon: 'phone' },
 ];

@@ -1,35 +1,15 @@
 //! Two-step sign-in: setting it up, signing in with it, and getting back in without the phone.
 
+mod support;
+
 use app::models::User;
-use hmac::{Hmac, KeyInit, Mac};
 use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use sha1::Sha1;
+use support::phone;
 
 const PASSWORD: &str = "correct horse battery";
-
-/// What the person's authenticator app would show, worked out separately from the app's own code.
-fn phone(key: &str) -> String {
-    let bits: String = key
-        .chars()
-        .map(|letter| "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".find(letter).unwrap())
-        .map(|five| format!("{five:05b}"))
-        .collect();
-    let bytes: Vec<u8> = (0..bits.len() / 8)
-        .map(|at| u8::from_str_radix(&bits[at * 8..at * 8 + 8], 2).unwrap())
-        .collect();
-    let step = laravel::now().timestamp().as_second() / 30;
-    let mut mac = Hmac::<Sha1>::new_from_slice(&bytes).unwrap();
-    mac.update(&step.to_be_bytes());
-    let digest = mac.finalize().into_bytes();
-    let at = usize::from(digest[19] & 15);
-    let number = digest[at..at + 4]
-        .iter()
-        .fold(0_u64, |all, &byte| all << 8 | u64::from(byte));
-    format!("{:06}", (number & 0x7fff_ffff) % 1_000_000)
-}
 
 async fn wayne() -> laravel::Result<User> {
     create!(User {

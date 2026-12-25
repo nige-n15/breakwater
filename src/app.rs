@@ -38,6 +38,11 @@ pub fn configure() -> ApplicationBuilder {
                 .immediately()
                 .when(|host| host.is_server());
             ticks
+                .every(trading::CHECK_MINUTES.minutes(), trading::trader::tick)
+                .name("automatic trading")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
                 .every(1.minutes(), trading::portfolio::tick)
                 .name("kraken account")
                 .immediately()

@@ -3,8 +3,8 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    appearance, approvals, briefings, buying, home, live, markets, posts, questions, recovery_codes, releases, session,
-    settings, sign_in_code, two_factor, watchlist,
+    appearance, approvals, automatic_trading, briefings, buying, home, live, markets, outlook, posts, questions,
+    recovery_codes, releases, session, settings, sign_in_code, trading, two_factor, watchlist,
 };
 use crate::http::middleware::block_read_only_changes;
 
@@ -30,6 +30,13 @@ pub fn routes(route: &mut Router) {
             route.get("/posts", posts::index);
             route.get("/whats-new", releases::index);
             route.post("/live/stop", live::stop);
+            route.get("/settings/trading", trading::edit);
+            route.put("/settings/trading", trading::update);
+            route.get("/settings/trading/outlook", outlook::show);
+            route.post("/settings/trading/outlook", outlook::store);
+            route.post("/automatic-trading", automatic_trading::store);
+            route.put("/automatic-trading", automatic_trading::update);
+            route.delete("/automatic-trading", automatic_trading::destroy);
             route.post("/questions/{conversation}/approvals", approvals::store);
         });
     // Outside the group so read-only people can ask, look after their own colours and sign-in, and sign out.

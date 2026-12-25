@@ -3,9 +3,11 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::ai::watcher;
-use crate::models::{Briefing, Control, Desk, DeskTrade, Fund, Order, Pot, Settings, Trade, User, Watch};
+use crate::models::{
+    Briefing, Control, Desk, DeskTrade, Fund, Order, Pot, Settings, Trade, Trader, TraderOrder, User, Watch,
+};
 use crate::trading::account::SLIPPAGE;
-use crate::trading::markets::CURRENCIES;
+use crate::trading::markets::{self, CURRENCIES};
 use crate::trading::portfolio::{self, Asset, Fill, OpenOrder, Origin};
 use crate::trading::{CHECK_MINUTES, broker, kraken, pilot, posts};
 
@@ -87,6 +89,27 @@ struct LiveView {
     problem: Option<String>,
     halted: bool,
     trades: Vec<TradeView>,
+}
+
+/// Automatic trading with real money, and anything about it that needs a person.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AutomaticView {
+    on: bool,
+    lost_out: bool,
+    halted: Option<String>,
+    problem: Option<String>,
+    /// Orders nobody has said they checked on Kraken, newest first.
+    unchecked: Vec<Unchecked>,
+}
+
+#[derive(Serialize)]
+struct Unchecked {
+    id: i64,
+    time: i64,
+    side: String,
+    name: String,
+    amount: String,
 }
 
 /// Practice trades someone asked the assistant for.
@@ -199,6 +222,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
             watch => watch_view().await?,
             briefings => Briefing::query().order_by(Briefing::id.desc()).limit(6).get().await?,
             live => live_view(now, &settings).await?,
+            automatic => automatic_view().await?,
             desk => desk_view().await?,
             rules => rules(&settings)?,
             canChange => !user.read_only,
@@ -268,6 +292,33 @@ async fn live_view(now: i64, settings: &Settings) -> laravel::Result<Option<Live
         problem: fund.halted.or(fund.problem),
         trades: trades.collect(),
     }))
+}
+
+async fn automatic_view() -> laravel::Result<AutomaticView> {
+    let trader = Trader::current().await?;
+    let unchecked = TraderOrder::query()
+        .filter(TraderOrder::seen.eq(false) & TraderOrder::filled.gt(0))
+        .order_by(TraderOrder::id.desc())
+        .limit(5)
+        .get()
+        .await?;
+
+    Ok(AutomaticView {
+        on: trader.buying,
+        lost_out: trader.lost_out,
+        halted: trader.halted,
+        problem: trader.problem,
+        unchecked: unchecked
+            .into_iter()
+            .map(|order| Unchecked {
+                id: order.id,
+                time: order.sent_at,
+                side: order.side,
+                name: portfolio::friendly(&order.coin),
+                amount: markets::money(order.pounds, "GBP", 2),
+            })
+            .collect(),
+    })
 }
 
 async fn watch_view() -> laravel::Result<WatchView> {

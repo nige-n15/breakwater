@@ -1,0 +1,1257 @@
+//! Automatic trading with real money: its settings, its decisions and its orders, against a pretend Kraken.
+
+mod support;
+
+use std::sync::{Arc, Mutex};
+
+use app::ai::SecondLook;
+use app::ai::second_look::Opinion;
+use app::models::{Fund, Position, Rules, Trader, TraderOrder, User};
+use app::trading::plan::{self, Action, Coin, Decision, Held, Money};
+use app::trading::{DAY, SCALE, live, trader};
+use app::two_factor;
+use laravel::ai::Agent;
+use laravel::http::client::{self, FakeResponse, HttpFake, Request};
+use laravel::model::{create, update};
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use serde_json::Value;
+use support::phone;
+
+const POUNDS: i64 = 300 * SCALE;
+/// Bitcoin the owner already had. Automatic trading must never touch it.
+const OWN: i64 = SCALE / 500;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fault {
+    None,
+    /// The order trades, but the answer never comes back.
+    LostReply,
+    /// The order never reaches Kraken.
+    NeverArrives,
+    /// Only this percent trades.
+    Partial(i64),
+    Refused,
+}
+
+#[derive(Clone, Debug)]
+struct Sent {
+    id: String,
+    pair: String,
+    side: String,
+    volume: i64,
+    filled: i64,
+    cost: i64,
+    fee: i64,
+}
+
+struct Kraken {
+    pounds: i64,
+    dollars: i64,
+    bitcoin: i64,
+    ether: i64,
+    /// Coins tied up in the owner's own order.
+    tied: i64,
+    /// Whole pounds for a Bitcoin and an Ether.
+    price: i64,
+    ether_price: i64,
+    greed: i64,
+    fault: Fault,
+    orders: Vec<Sent>,
+    rehearsed: usize,
+    nonce: u64,
+}
+
+#[derive(Clone)]
+struct Exchange(Arc<Mutex<Kraken>>, Option<Arc<HttpFake>>);
+
+fn decimal(amount: i64) -> String {
+    format!("{}.{:08}", amount / SCALE, amount % SCALE)
+}
+
+fn scaled(text: &str) -> i64 {
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    format!("{whole}{fraction:0<8}").parse().unwrap()
+}
+
+fn times(amount: i64, price: i64) -> i64 {
+    (i128::from(amount) * i128::from(price) / i128::from(SCALE)) as i64
+}
+
+/// Dollars to the pound.
+const DOLLARS: f64 = 1.25;
+
+impl Exchange {
+    fn with<T>(&self, change: impl FnOnce(&mut Kraken) -> T) -> T {
+        change(&mut self.0.lock().unwrap())
+    }
+
+    fn price(&self, pounds: i64) {
+        self.with(|kraken| kraken.price = pounds);
+    }
+
+    fn fault(&self, fault: Fault) {
+        self.with(|kraken| kraken.fault = fault);
+    }
+
+    fn sides(&self) -> Vec<String> {
+        self.with(|kraken| kraken.orders.iter().map(|order| order.side.clone()).collect())
+    }
+
+    fn reply(&self, request: &Request) -> FakeResponse {
+        let url = request.url().replace("%2C", ",");
+        let endpoint = url.rsplit('/').next().unwrap().split('?').next().unwrap().to_owned();
+        let mut kraken = self.0.lock().unwrap();
+        let now = laravel::now().timestamp();
+        let data = request.data();
+        let text = |key: &str| data[key].as_str().unwrap_or_default().to_owned();
+        if url.contains("/private/") {
+            let nonce: u64 = text("nonce").parse().unwrap();
+            assert!(nonce > kraken.nonce, "nonces must arrive in order");
+            kraken.nonce = nonce;
+        }
+        let asked = url.split("pair=").nth(1).unwrap_or("").split('&').next().unwrap();
+        let result =
+            match endpoint.as_str() {
+                "Assets" => json!({
+                    "XXBT": { "altname": "XBT" }, "XETH": { "altname": "ETH" }, "ZGBP": { "altname": "GBP" },
+                    "ZUSD": { "altname": "USD" },
+                }),
+                "AssetPairs" => {
+                    let pair = |alt: &str, base: &str, quote: &str| {
+                        json!({ "altname": alt, "base": base, "quote": quote, "pair_decimals": 1, "lot_decimals": 8,
+                        "status": "online", "ordermin": "0.00005", "costmin": "0.5" })
+                    };
+                    json!({
+                        "XXBTZGBP": pair("XBTGBP", "XXBT", "ZGBP"), "XETHZGBP": pair("ETHGBP", "XETH", "ZGBP"),
+                        "XXBTZUSD": pair("XBTUSD", "XXBT", "ZUSD"), "ZGBPZUSD": pair("GBPUSD", "ZGBP", "ZUSD"),
+                    })
+                }
+                "Ticker" => asked
+                    .split(',')
+                    .map(|pair| {
+                        let bid = match pair {
+                            "XXBTZGBP" => kraken.price as f64,
+                            "XXBTZUSD" => kraken.price as f64 * DOLLARS,
+                            "XETHZGBP" => kraken.ether_price as f64,
+                            "ZGBPZUSD" => DOLLARS,
+                            other => panic!("no such market: {other}"),
+                        };
+                        let price = format!("{bid:.2}");
+                        let ticker = json!({ "a": [price], "b": [price], "c": [price, "1"], "o": price,
+                        "h": [price, price], "l": [price, price], "v": ["1", "1"], "p": [price, price] });
+                        (pair.to_owned(), ticker)
+                    })
+                    .collect::<serde_json::Map<_, _>>()
+                    .into(),
+                "OHLC" => {
+                    let step = if url.contains("interval=60") { 3_600 } else { DAY };
+                    let first = now.as_second().div_euclid(step) * step - 200 * step;
+                    let base = match asked {
+                        "XETHZGBP" => 2_000.0,
+                        "XXBTZUSD" => 40_000.0 * DOLLARS,
+                        _ => 40_000.0,
+                    };
+                    // It moves 1% on an ordinary day, and last finished at its high.
+                    let rows: Vec<_> = (0..=200)
+                        .map(|i| {
+                            let close = if i % 2 == 0 { base * 0.99 } else { base };
+                            let close = format!("{close:.1}");
+                            json!([first + i * step, close, close, close, close, close, "1", 5])
+                        })
+                        .collect();
+                    json!({ asked: rows, "last": 1 })
+                }
+                "GetApiKeyInfo" => json!({
+                    "permissions": ["query-funds", "query-open-trades", "query-closed-trades", "modify-trades"],
+                    "ip_allowlist": ["203.0.113.7"], "valid_until": "0", "query_to": "0",
+                }),
+                "BalanceEx" => json!({
+                    "ZGBP": { "balance": decimal(kraken.pounds), "hold_trade": "0.0000" },
+                    "ZUSD": { "balance": decimal(kraken.dollars), "hold_trade": "0.0000" },
+                    "XXBT": { "balance": decimal(kraken.bitcoin), "hold_trade": decimal(kraken.tied) },
+                    "XETH": { "balance": decimal(kraken.ether), "hold_trade": "0.0000" },
+                }),
+                "OpenOrders" => json!({ "open": {} }),
+                "TradesHistory" => json!({ "trades": {}, "count": 0 }),
+                "ClosedOrders" => {
+                    let found: serde_json::Map<_, _> = kraken
+                    .orders
+                    .iter()
+                    .filter(|order| order.id == text("cl_ord_id"))
+                    .map(|order| {
+                        let status = if order.filled == order.volume { "closed" } else { "canceled" };
+                        let detail = json!({
+                            "cl_ord_id": order.id, "status": status, "vol": decimal(order.volume),
+                            "vol_exec": decimal(order.filled), "cost": decimal(order.cost), "fee": decimal(order.fee),
+                        });
+                        (format!("TX-{}", order.id), detail)
+                    })
+                    .collect();
+                    json!({ "closed": found, "count": 0 })
+                }
+                "AddOrder" => return add(&mut kraken, &data),
+                other => panic!("unexpected call to {other}"),
+            };
+
+        client::response()
+            .header("date", &now.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string())
+            .json(json!({ "error": [], "result": result }))
+    }
+}
+
+fn add(kraken: &mut Kraken, data: &Value) -> FakeResponse {
+    let text = |key: &str| data[key].as_str().unwrap_or_default().to_owned();
+    assert_eq!((&*text("ordertype"), &*text("timeinforce")), ("limit", "IOC"));
+    let (whole, fraction) = text("price")
+        .split_once('.')
+        .map_or((text("price"), String::new()), |(a, b)| (a.into(), b.into()));
+    assert!(
+        !whole.is_empty() && fraction.len() <= 1,
+        "too many decimals: {whole}.{fraction}"
+    );
+    let accepted = client::response().json(json!({ "error": [], "result": { "txid": ["TX"] } }));
+    if data["validate"] == "true" {
+        kraken.rehearsed += 1;
+        return accepted;
+    }
+
+    let percent = match kraken.fault {
+        Fault::Refused => return client::response().json(json!({ "error": ["EOrder:Insufficient funds"] })),
+        Fault::NeverArrives => return client::response().status(502).body("Bad gateway"),
+        Fault::Partial(percent) => percent,
+        _ => 100,
+    };
+    let (volume, limit, pair) = (scaled(&text("volume")), scaled(&text("price")), text("pair"));
+    let buying = text("type") == "buy";
+    let price = match pair.as_str() {
+        "XXBTZGBP" => kraken.price * SCALE,
+        "XETHZGBP" => kraken.ether_price * SCALE,
+        "XXBTZUSD" => (kraken.price as f64 * DOLLARS) as i64 * SCALE,
+        other => panic!("no such market: {other}"),
+    };
+    assert!(if buying { price <= limit } else { price >= limit });
+    let filled = volume * percent / 100;
+    let cost = times(filled, price);
+    let fee = cost / 125;
+    let moved = if buying { filled } else { -filled };
+    if pair == "XETHZGBP" {
+        kraken.ether += moved;
+    } else {
+        kraken.bitcoin += moved;
+    }
+    let paid = if buying { -cost - fee } else { cost - fee };
+    if pair.ends_with("ZUSD") {
+        kraken.dollars += paid;
+    } else {
+        kraken.pounds += paid;
+    }
+    assert!(kraken.pounds >= 0 && kraken.dollars >= 0 && kraken.bitcoin >= 0 && kraken.ether >= 0);
+    let id = text("cl_ord_id");
+    assert!(
+        kraken.orders.iter().all(|order| order.id != id),
+        "the same order was sent twice"
+    );
+    kraken.orders.push(Sent {
+        id,
+        pair,
+        side: text("type"),
+        volume,
+        filled,
+        cost,
+        fee,
+    });
+    if kraken.fault == Fault::LostReply {
+        return client::response().status(504).body("Gateway timeout");
+    }
+    accepted
+}
+
+/// Midday on 10 June 2026. Bitcoin is 1.5% above its average after rising 1% today, so the settings say buy.
+fn exchange(app: &Application) -> Exchange {
+    app.travel_to("2026-06-10T12:00:00Z".parse::<Timestamp>().unwrap());
+    let mut exchange = Exchange(
+        Arc::new(Mutex::new(Kraken {
+            pounds: POUNDS,
+            dollars: 0,
+            bitcoin: OWN,
+            ether: 0,
+            tied: 0,
+            price: 40_400,
+            ether_price: 2_020,
+            greed: 40,
+            fault: Fault::None,
+            orders: vec![],
+            rehearsed: 0,
+            nonce: 0,
+        })),
+        None,
+    );
+    let (kraken, index) = (exchange.clone(), exchange.clone());
+    let http = client::fake()
+        .with("api.kraken.com/*", move |request: &Request| kraken.reply(request))
+        .with("api.alternative.me/*", move |_: &Request| {
+            let greed = index.with(|kraken| kraken.greed).to_string();
+            client::response().json(json!({ "data": [{ "value": greed, "value_classification": "Mood" }] }))
+        })
+        .prevent_stray_requests();
+    exchange.1 = Some(Arc::new(http));
+    exchange
+}
+
+/// The settings the page starts with, but without asking Claude.
+fn rules() -> Rules {
+    Rules {
+        second_look: false,
+        ..Rules::cautious("GBP".into())
+    }
+}
+
+/// Saves settings directly and switches it on.
+async fn started(app: &Application, rules: Rules) -> laravel::Result<Exchange> {
+    let exchange = exchange(app);
+    let mut trader = Trader::current().await?;
+    update!(trader { rules: Some(rules) }).await?;
+    trader::check_ready().await?;
+    trader::start().await?;
+    Ok(exchange)
+}
+
+async fn holding(app: &Application) -> laravel::Result<Exchange> {
+    let exchange = started(app, rules()).await?;
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy"]);
+    Ok(exchange)
+}
+
+async fn trader_now() -> laravel::Result<Trader> {
+    Trader::current().await
+}
+
+async fn check_later(app: &Application) -> laravel::Result<()> {
+    app.travel(5.minutes());
+    trader::tick().await
+}
+
+/// What it says it holds must equal what really happened at Kraken.
+async fn assert_books_match(exchange: &Exchange) -> laravel::Result<()> {
+    let positions = Position::query().get().await?;
+    let units = |coin: &str| {
+        positions
+            .iter()
+            .filter(|one| one.coin == coin)
+            .map(|one| one.units)
+            .sum::<i64>()
+    };
+    let (bitcoin, ether) = exchange.with(|kraken| (kraken.bitcoin, kraken.ether));
+    assert_eq!((units("XBT"), units("ETH")), (bitcoin - OWN, ether));
+    Ok(())
+}
+
+async fn owner() -> laravel::Result<User> {
+    let mut user = User::factory().create().await?;
+    update!(user {
+        read_only: false,
+        two_factor_key: two_factor::new_key()?,
+        two_factor_since: Some(laravel::now().timestamp())
+    })
+    .await?;
+    Ok(user)
+}
+
+fn code(user: &User) -> String {
+    phone(user.two_factor_key.as_ref().unwrap())
+}
+
+// What it decides.
+
+fn money() -> Money {
+    Money {
+        total: 400 * SCALE,
+        in_coins: 80 * SCALE,
+        free: 300 * SCALE,
+        cap: Some(200 * SCALE),
+        greed: Some(40),
+        ..Money::default()
+    }
+}
+
+fn coin() -> Coin {
+    Coin {
+        code: "XBT".into(),
+        name: "Bitcoin".into(),
+        currency: "GBP".into(),
+        pair: "XXBTZGBP".into(),
+        open: true,
+        decimals: 1,
+        lot_decimals: 8,
+        min_units: 5_000,
+        min_cost: SCALE / 2,
+        bid: 40_400 * SCALE,
+        ask: 40_410 * SCALE,
+        rate: SCALE,
+        closes: (0..200)
+            .map(|i| if i % 2 == 0 { 39_600 * SCALE } else { 40_000 * SCALE })
+            .collect(),
+        worth: 80 * SCALE,
+        free: OWN,
+        held: None,
+        held_back: None,
+    }
+}
+
+fn decide(rules: &Rules, money: &Money, coin: &Coin) -> Decision {
+    let mut decisions = plan::decide(rules, money, std::slice::from_ref(coin)).unwrap();
+    decisions.remove(0)
+}
+
+#[laravel::test]
+async fn buys_only_when_every_signal_and_limit_agrees(_app: Application) -> laravel::Result<()> {
+    let yes = decide(&rules(), &money(), &coin());
+    assert_eq!((yes.action, yes.spend), (Action::Buy, 10 * SCALE));
+    assert_eq!(yes.amount.as_deref(), Some("£10.00"));
+    assert_eq!(
+        yes.reason,
+        "1.5% above its 50-day average. Up 1.0% today, which is normal for it. The Fear & Greed Index is 40. Your \
+         limit is 75."
+    );
+    assert!(yes.checks.iter().all(|check| check.ok));
+
+    let pound = SCALE;
+    type Change = fn(&mut Rules, &mut Money, &mut Coin);
+    let cases: [(&str, Change); 18] = [
+        (
+            "1.5% above its 50-day average. You asked for 2% above.",
+            |rules, _, _| rules.above_average = Some(2),
+        ),
+        ("Today's rise is too big: 3.0%, against a usual 1.0%.", |_, _, coin| {
+            coin.bid = 41_200 * SCALE;
+            coin.ask = coin.bid;
+        }),
+        (
+            "Today's fall is too big: 3.0%, against a usual 1.0%.",
+            |rules, _, coin| {
+                rules.above_average = None;
+                coin.bid = 38_800 * SCALE;
+                coin.ask = coin.bid;
+            },
+        ),
+        ("0.0% below its 30-day high. You asked for 5%.", |rules, _, _| {
+            rules.dip = Some(5)
+        }),
+        ("The Fear & Greed Index is 80. Your limit is 75.", |_, money, _| {
+            money.greed = Some(80)
+        }),
+        ("The Fear & Greed Index can't be read.", |_, money, _| {
+            money.greed = None
+        }),
+        ("There isn't enough history for its 50-day average.", |_, _, coin| {
+            coin.closes.truncate(49)
+        }),
+        (
+            "Its last trade was 23 hours ago. Your wait is 24 hours.",
+            |_, money, _| money.last_trade = Some(24 * 3_600 - 1),
+        ),
+        ("Kraken didn't fill the last try. It waits an hour.", |_, money, _| {
+            money.last_miss = Some(3_599)
+        }),
+        ("Lost £20.00 so far. Your limit is £20.", |_, money, _| {
+            money.lost = 20 * SCALE
+        }),
+        (
+            "It bought £20.00 in the last 24 hours. Your limit is £20.",
+            |_, money, _| money.bought_today = 20 * SCALE,
+        ),
+        ("65% of your account is in coins. Your limit is 60%.", |_, money, _| {
+            money.in_coins = 260 * SCALE
+        }),
+        ("31% of your account is in Bitcoin. Your limit is 30%.", |_, _, coin| {
+            coin.worth = 124 * SCALE
+        }),
+        ("Only £1.00 of your cash in pounds is free to spend.", |_, money, _| {
+            money.free = SCALE
+        }),
+        ("The server's limit of £200 is in use.", |_, money, _| {
+            money.at_work = 200 * SCALE
+        }),
+        (
+            "LIVE_MAX_GBP isn't set on the server, so it can't buy.",
+            |_, money, _| money.cap = None,
+        ),
+        ("Kraken isn't taking new orders for it.", |_, _, coin| {
+            coin.open = false;
+            coin.bid = 0;
+            coin.closes.clear();
+        }),
+        (
+            "Buying costs 1.5% more than selling, which is too much.",
+            |_, _, coin| coin.ask = 41_006 * SCALE,
+        ),
+    ];
+    for (reason, change) in cases {
+        let (mut rules, mut money, mut coin) = (rules(), money(), coin());
+        change(&mut rules, &mut money, &mut coin);
+        let no = decide(&rules, &money, &coin);
+        assert_eq!((no.action, no.amount), (Action::Wait, None), "{reason}");
+        assert_eq!(no.reason, reason);
+    }
+
+    // It spends less when less is allowed.
+    for (room, change) in [
+        (6, (|_, money, _| money.bought_today = 14 * SCALE) as Change),
+        (7, |_, money, _| money.in_coins = 233 * SCALE),
+        (8, |_, _, coin| coin.worth = 112 * SCALE),
+        (9, |_, money, _| money.free = 9 * SCALE),
+        (5, |_, money, _| money.at_work = 195 * SCALE),
+    ] {
+        let (mut rules, mut money, mut coin) = (rules(), money(), coin());
+        change(&mut rules, &mut money, &mut coin);
+        assert_eq!(decide(&rules, &money, &coin).spend, room * pound);
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn sells_for_the_first_reason_that_applies(_app: Application) -> laravel::Result<()> {
+    let held = |price: i64, peak: i64| {
+        Some(Held {
+            units: SCALE / 4_000,
+            price: price * SCALE,
+            peak: peak * SCALE,
+        })
+    };
+    let all = Rules {
+        trail: Some(10),
+        take_profit: Some(20),
+        ..rules()
+    };
+    let with = |bid: i64, held| {
+        let coin = Coin {
+            bid: bid * SCALE,
+            ask: bid * SCALE,
+            held,
+            ..coin()
+        };
+        decide(&all, &money(), &coin)
+    };
+    for (bid, held, reason) in [
+        (
+            36_800,
+            held(40_000, 40_000),
+            "Down 8.0% since it was bought. Your stop-loss is 8%.",
+        ),
+        (
+            40_500,
+            held(38_000, 45_000),
+            "Down 10.0% from its best price since then. Your limit is 10%.",
+        ),
+        (
+            39_300,
+            held(40_000, 40_000),
+            "1.2% below its 50-day average. Your limit is 1% below.",
+        ),
+        (
+            48_000,
+            held(40_000, 48_000),
+            "Up 20.0% since it was bought. You asked for 20%.",
+        ),
+    ] {
+        let sale = with(bid, held);
+        assert_eq!((sale.action, &*sale.reason), (Action::Sell, reason));
+    }
+    let keep = with(40_400, held(40_000, 40_400));
+    assert_eq!((keep.action, keep.amount.as_deref()), (Action::Hold, Some("£10.10")));
+    assert_eq!(
+        keep.reason,
+        "It sells if the price falls to £39,402.00, 2.5% below now, or rises to £48,000.00."
+    );
+
+    // A stop-loss needs no history.
+    let coin = Coin {
+        closes: vec![],
+        bid: 36_000 * SCALE,
+        held: held(40_000, 40_000),
+        ..coin()
+    };
+    assert_eq!(decide(&all, &money(), &coin).action, Action::Sell);
+    Ok(())
+}
+
+#[laravel::test]
+async fn never_buys_what_it_would_sell_again_at_once(_app: Application) -> laravel::Result<()> {
+    let dip = Rules {
+        above_average: None,
+        dip: Some(1),
+        calm: None,
+        ..rules()
+    };
+    let coin = Coin {
+        bid: 39_000 * SCALE,
+        ask: 39_000 * SCALE,
+        ..coin()
+    };
+    let no = decide(&dip, &money(), &coin);
+    assert_eq!(no.action, Action::Wait);
+    assert_eq!(
+        no.reason,
+        "It would sell again at once. 2.0% below its 50-day average. Your limit is 1% below."
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn takes_one_coin_at_a_time_and_sells_first(_app: Application) -> laravel::Result<()> {
+    let ether = Coin {
+        code: "ETH".into(),
+        name: "Ethereum".into(),
+        worth: 0,
+        ..coin()
+    };
+    let both = plan::decide(&rules(), &money(), &[coin(), ether.clone()])?;
+    assert_eq!((both[0].action, both[1].action), (Action::Buy, Action::Wait));
+    assert_eq!(both[1].reason, "It buys one coin at a time, and another comes first.");
+
+    let falling = Coin {
+        held: Some(Held {
+            units: SCALE / 4_000,
+            price: 50_000 * SCALE,
+            peak: 50_000 * SCALE,
+        }),
+        ..coin()
+    };
+    let sale = plan::decide(&rules(), &money(), &[ether, falling])?;
+    assert_eq!((sale[0].action, sale[1].action), (Action::Wait, Action::Sell));
+    assert_eq!(sale[0].reason, "It sells first.");
+    Ok(())
+}
+
+// What it does.
+
+#[laravel::test]
+async fn does_nothing_until_a_person_switches_it_on_with_a_code(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    trader::tick().await?;
+    assert!(exchange.sides().is_empty());
+
+    let start = async |user: &User, code: &str| {
+        app.post("/automatic-trading")
+            .acting_as(user)
+            .form([("code", code)])
+            .await
+    };
+    let mut viewer = owner().await?;
+    update!(viewer { read_only: true }).await?;
+    start(&viewer, &code(&viewer)).await.assert_forbidden();
+    let mut plain = User::factory().create().await?;
+    update!(plain { read_only: false }).await?;
+    start(&plain, "123456").await.assert_invalid(&["code"]);
+    let owner = owner().await?;
+    start(&owner, "").await.assert_invalid(&["code"]);
+    start(&owner, "000000").await.assert_invalid(&["code"]);
+    assert!(!trader_now().await?.buying);
+
+    let mut settings = trader_now().await?;
+    update!(settings { rules: Some(rules()) }).await?;
+    start(&owner, &code(&owner)).await.assert_redirect().assert_valid(&[]);
+    assert!(trader_now().await?.buying);
+    assert!(
+        exchange.with(|kraken| kraken.rehearsed) > 0,
+        "Kraken checked the order first"
+    );
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn buys_within_the_limits_and_sells_only_what_it_bought(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let spent = POUNDS - exchange.with(|kraken| kraken.pounds);
+    assert!(spent <= 10 * SCALE && spent > 9 * SCALE, "spent {spent}");
+    assert_books_match(&exchange).await?;
+    let order = TraderOrder::query().first().await?.unwrap();
+    assert_eq!((order.pounds, order.seen, &*order.state), (spent, false, "done"));
+    assert!(order.why.starts_with("1.5% above its 50-day average."));
+
+    for _ in 0..3 {
+        check_later(&app).await?;
+    }
+    assert_eq!(exchange.sides(), ["buy"], "one open trade for each coin");
+
+    exchange.price(37_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(exchange.with(|kraken| kraken.bitcoin), OWN);
+    assert!(!Position::query().exists().await?);
+    let lost = POUNDS - exchange.with(|kraken| kraken.pounds);
+    assert_eq!(trader_now().await?.made, -lost);
+    // Right again, but it waits a day before it buys.
+    exchange.price(40_400);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides().len(), 2);
+    app.travel(1.day());
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy", "sell", "buy"]);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn the_preview_says_what_the_next_check_then_does(app: Application) -> laravel::Result<()> {
+    let exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    let look = async || -> Value {
+        let page = app.get("/settings/trading/outlook").acting_as(&user).await;
+        page.assert_ok().json()
+    };
+    let before = look().await;
+    assert_eq!(before["decisions"][0]["action"], "buy");
+    assert_eq!(before["decisions"][0]["amount"], "£10.00");
+    assert!(exchange.sides().is_empty(), "looking never trades");
+
+    // Settings that aren't saved yet, sent the way the page sends them.
+    let mut careful = rules();
+    careful.above_average = Some(5);
+    let unsaved = app
+        .post("/settings/trading/outlook")
+        .acting_as(&user)
+        .json(json!({ "rules": careful }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(unsaved["decisions"][0]["action"], "wait");
+    assert_eq!(
+        (&unsaved["delayed"], &unsaved["needsCode"]),
+        (&json!(false), &json!(false))
+    );
+    let mut bold = rules();
+    bold.biggest_buy = 20;
+    let unsaved = app
+        .post("/settings/trading/outlook")
+        .acting_as(&user)
+        .json(json!({ "rules": bold }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(unsaved["decisions"][0]["amount"], "£20.00");
+    assert_eq!(
+        (&unsaved["delayed"], &unsaved["needsCode"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(trader_now().await?.rules_now().await?, rules());
+
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy"]);
+    app.travel(1.minutes());
+    assert_eq!(look().await["decisions"][0]["action"], "hold");
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_assistant_can_hold_a_buy_back_but_never_a_sale(app: Application) -> laravel::Result<()> {
+    let asks = Rules {
+        second_look: true,
+        ..rules()
+    };
+    let exchange = started(&app, asks).await?;
+    let opinion = |go_ahead, note: &str| Opinion {
+        go_ahead,
+        note: note.into(),
+    };
+    let fake = SecondLook::fake()
+        .reply(opinion(false, "It has swung sharply this morning."))
+        .reply(opinion(true, "A quiet few hours."))
+        .prevent_stray_prompts();
+    trader::tick().await?;
+    check_later(&app).await?;
+    assert!(exchange.sides().is_empty());
+    fake.assert_prompted_times(1);
+    let held = trader::outlook(&trader_now().await?.rules_now().await?).await?;
+    assert_eq!(held[0].reason, "Held back: It has swung sharply this morning.");
+
+    app.travel(4.hours());
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy"]);
+    fake.assert_prompted_times(2);
+    let order = TraderOrder::query().first().await?.unwrap();
+    assert_eq!(order.note.as_deref(), Some("A quiet few hours."));
+
+    exchange.price(36_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    fake.assert_prompted_times(2);
+    Ok(())
+}
+
+#[laravel::test]
+async fn nothing_is_bought_when_the_assistant_cannot_be_asked(app: Application) -> laravel::Result<()> {
+    let asks = Rules {
+        second_look: true,
+        ..rules()
+    };
+    let exchange = started(&app, asks).await?;
+    let _fake = SecondLook::fake().prevent_stray_prompts();
+    trader::tick().await?;
+    assert!(exchange.sides().is_empty());
+    assert!(trader_now().await?.problem.unwrap().contains("assistant"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_order_whose_answer_is_lost_is_looked_up_and_never_sent_again(app: Application) -> laravel::Result<()> {
+    let exchange = started(&app, rules()).await?;
+    exchange.fault(Fault::LostReply);
+    trader::tick().await?;
+    exchange.fault(Fault::None);
+    check_later(&app).await?;
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy"]);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn an_order_kraken_never_shows_stops_everything_until_a_person_checks(app: Application) -> laravel::Result<()> {
+    let exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    exchange.fault(Fault::NeverArrives);
+    trader::tick().await?;
+    exchange.fault(Fault::None);
+    for _ in 0..4 {
+        check_later(&app).await?;
+    }
+    assert!(trader_now().await?.halted.is_some());
+    assert!(exchange.sides().is_empty());
+    assert!(trader::check_ready().await.is_err(), "starting must not skip the check");
+
+    app.put("/automatic-trading").acting_as(&user).await.assert_redirect();
+    let trader = trader_now().await?;
+    assert_eq!((trader.halted, trader.buying), (None, false));
+    check_later(&app).await?;
+    assert!(exchange.sides().is_empty(), "checking alone does not buy");
+    trader::start().await?;
+    app.travel(1.hours());
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy"]);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn a_sale_that_never_arrived_or_part_filled_is_finished(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    exchange.price(36_000);
+    exchange.fault(Fault::NeverArrives);
+    app.travel(5.minutes());
+    trader::tick().await?;
+    exchange.fault(Fault::Partial(40));
+    check_later(&app).await?;
+    assert_books_match(&exchange).await?;
+    assert!(Position::query().exists().await?);
+    exchange.fault(Fault::None);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell", "sell"]);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn a_refusal_is_shown_and_not_repeated_for_an_hour(app: Application) -> laravel::Result<()> {
+    let exchange = started(&app, rules()).await?;
+    exchange.fault(Fault::Refused);
+    assert!(trader::tick().await.is_err());
+    assert!(trader_now().await?.problem.unwrap().contains("Insufficient funds"));
+    exchange.fault(Fault::None);
+    check_later(&app).await?;
+    assert!(exchange.sides().is_empty());
+    app.travel(1.hours());
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn coins_the_owner_sold_count_as_its_own_so_theirs_are_never_sold(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let bought = exchange.with(|kraken| kraken.bitcoin) - OWN;
+    exchange.with(|kraken| kraken.bitcoin -= bought);
+    exchange.price(36_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy"], "the Bitcoin left is the owner's");
+    assert!(!Position::query().exists().await?);
+    Ok(())
+}
+
+#[laravel::test]
+async fn says_when_an_order_on_kraken_is_in_the_way_of_a_sale(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    exchange.with(|kraken| kraken.tied = kraken.bitcoin);
+    exchange.price(36_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy"]);
+    assert!(trader_now().await?.problem.unwrap().contains("Cancel any order"));
+    exchange.with(|kraken| kraken.tied = 0);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(trader_now().await?.problem, None);
+    Ok(())
+}
+
+#[laravel::test]
+async fn stopping_is_easy_and_the_person_chooses_who_looks_after_the_coins(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let user = owner().await?;
+    let stop = async |hand_over: &str| {
+        app.delete("/automatic-trading")
+            .acting_as(&user)
+            .form([("hand_over", hand_over)])
+            .await
+            .assert_redirect();
+    };
+    stop("0").await;
+    app.travel(2.days());
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy"], "no more buying");
+    exchange.price(36_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"], "but it still sells");
+
+    exchange.price(40_400);
+    trader::start().await?;
+    app.travel(2.days());
+    trader::tick().await?;
+    assert_eq!(exchange.sides().len(), 3);
+    stop("1").await;
+    exchange.price(30_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides().len(), 3, "the coins are the person's now");
+    assert!(!trader::is_busy().await?);
+    Ok(())
+}
+
+#[laravel::test]
+async fn reaching_the_loss_limit_stops_buying_until_someone_starts_it_again(app: Application) -> laravel::Result<()> {
+    let exchange = started(
+        &app,
+        Rules {
+            max_loss: 1,
+            stop_loss: 50,
+            below_average: None,
+            ..rules()
+        },
+    )
+    .await?;
+    trader::tick().await?;
+    // £10 of Bitcoin falling 15% loses more than £1.
+    exchange.price(34_000);
+    check_later(&app).await?;
+    let trader = trader_now().await?;
+    assert_eq!((trader.buying, trader.lost_out), (false, true));
+    assert!(
+        Position::query().exists().await?,
+        "the loss limit stops buying, not holding"
+    );
+    let user = owner().await?;
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("automatic.lostOut", true)
+        .equals("automatic.on", false);
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_one_of_it_and_the_fund_may_trade(app: Application) -> laravel::Result<()> {
+    let _exchange = holding(&app).await?;
+    let refused = live::start().await.unwrap_err();
+    assert!(refused.to_string().contains("Automatic trading is in use"));
+    trader::stop(true).await?;
+    create!(Fund {
+        id: 1,
+        buying: true,
+        stopped: false,
+        asked_to_stop: false,
+        halted: None::<String>,
+        problem: None::<String>,
+        capital: 200 * SCALE,
+        floor_from: 200 * SCALE,
+        cash: 200 * SCALE,
+        units: 0,
+        fees: 0,
+        value: 200 * SCALE,
+        held: 0,
+        started_at: 0,
+        marked_at: 0,
+    })
+    .await?;
+    let refused = trader::check_ready().await.unwrap_err();
+    assert!(refused.to_string().contains("50-day rule"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn trades_in_dollars_with_every_limit_still_in_pounds(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    exchange.with(|kraken| kraken.dollars = 100 * SCALE);
+    let mut trader = trader_now().await?;
+    let dollars = Rules {
+        currency: "USD".into(),
+        ..rules()
+    };
+    update!(trader { rules: Some(dollars) }).await?;
+    trader::start().await?;
+    trader::tick().await?;
+    let order = exchange.with(|kraken| kraken.orders[0].clone());
+    let spent = order.cost + order.fee;
+    // £10 is $12.50.
+    assert!(spent <= 25 * SCALE / 2 && spent > 12 * SCALE, "spent {spent}");
+    assert_eq!(order.pair, "XXBTZUSD");
+    let saved = TraderOrder::query().first().await?.unwrap();
+    assert!((9 * SCALE..=10 * SCALE).contains(&saved.pounds));
+    exchange.price(36_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn two_checks_at_once_send_one_order(app: Application) -> laravel::Result<()> {
+    let exchange = started(&app, rules()).await?;
+    let (one, two) = laravel::task::join!(trader::tick(), trader::tick());
+    let _ = (one, two);
+    assert_eq!(exchange.sides(), ["buy"]);
+    assert_books_match(&exchange).await
+}
+
+// Changing the settings.
+
+async fn save(app: &Application, user: &User, rules: &Rules, code: Option<&str>) -> laravel::testing::TestResponse {
+    app.put("/settings/trading")
+        .acting_as(user)
+        .json(json!({ "rules": rules, "code": code }))
+        .await
+}
+
+#[laravel::test]
+async fn safer_changes_start_at_once_and_riskier_ones_the_next_day(app: Application) -> laravel::Result<()> {
+    let _exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    let mut mixed = rules();
+    mixed.biggest_buy = 15;
+    mixed.stop_loss = 5;
+    mixed.greed = None;
+    save(&app, &user, &mixed, None).await.assert_invalid(&["code"]);
+    assert_eq!(trader_now().await?.rules_now().await?, rules());
+
+    save(&app, &user, &mixed, Some(&code(&user))).await.assert_valid(&[]);
+    let now = trader_now().await?.rules_now().await?;
+    assert_eq!((now.biggest_buy, now.stop_loss, now.greed), (10, 5, Some(75)));
+    app.travel(23.hours());
+    assert_eq!(trader_now().await?.rules_now().await?.biggest_buy, 10);
+    // Making it safer still doesn't need another code or start the day again.
+    mixed.biggest_buy = 12;
+    save(&app, &user, &mixed, None).await.assert_valid(&[]);
+    app.travel(1.hours());
+    assert_eq!(trader_now().await?.rules_now().await?, mixed);
+
+    // Going back to what is in force drops anything waiting.
+    let mut riskier = mixed.clone();
+    riskier.max_loss = 100;
+    save(&app, &user, &riskier, Some(&code(&user))).await.assert_valid(&[]);
+    assert!(trader_now().await?.waiting().is_some());
+    save(&app, &user, &mixed, None).await.assert_valid(&[]);
+    assert!(trader_now().await?.waiting().is_none());
+    app.travel(2.days());
+    assert_eq!(trader_now().await?.rules_now().await?, mixed);
+    Ok(())
+}
+
+#[laravel::test]
+async fn every_setting_knows_which_way_is_safer(_app: Application) -> laravel::Result<()> {
+    type Change = fn(&mut Rules);
+    let base = Rules {
+        coins: vec!["XBT".into(), "ETH".into()],
+        dip: Some(5),
+        trail: Some(10),
+        take_profit: Some(20),
+        second_look: true,
+        ..rules()
+    };
+    let pairs: [(&str, Change, Change); 15] = [
+        ("coins", |one| one.coins.truncate(1), |one| one.coins.push("SOL".into())),
+        ("in coins", |one| one.most_in_coins -= 1, |one| one.most_in_coins += 1),
+        ("in one", |one| one.most_in_one -= 1, |one| one.most_in_one += 1),
+        ("biggest", |one| one.biggest_buy -= 1, |one| one.biggest_buy += 1),
+        ("a day", |one| one.most_a_day -= 1, |one| one.most_a_day += 1),
+        ("stop-loss", |one| one.stop_loss -= 1, |one| one.stop_loss += 1),
+        ("loss", |one| one.max_loss -= 1, |one| one.max_loss += 1),
+        (
+            "above",
+            |one| one.above_average = Some(2),
+            |one| one.above_average = None,
+        ),
+        ("calm", |one| one.calm = Some(10), |one| one.calm = None),
+        ("dip", |one| one.dip = Some(6), |one| one.dip = None),
+        ("greed", |one| one.greed = Some(50), |one| one.greed = None),
+        ("wait", |one| one.wait_hours += 1, |one| one.wait_hours -= 1),
+        (
+            "below",
+            |one| one.below_average = Some(0),
+            |one| one.below_average = None,
+        ),
+        ("trail", |one| one.trail = Some(5), |one| one.trail = None),
+        ("profit", |one| one.take_profit = Some(10), |one| one.take_profit = None),
+    ];
+    for (name, safer, riskier) in pairs {
+        let (mut safe, mut risky) = (base.clone(), base.clone());
+        safer(&mut safe);
+        riskier(&mut risky);
+        assert!(!base.is_riskier_as(&safe), "{name}");
+        assert!(base.is_riskier_as(&risky), "{name}");
+        assert_eq!(base.with_safer_parts_of(&risky), base, "{name}");
+        assert_eq!(risky.with_safer_parts_of(&base), base, "{name}");
+    }
+    let without_the_assistant = Rules {
+        second_look: false,
+        ..base.clone()
+    };
+    assert!(base.is_riskier_as(&without_the_assistant));
+    Ok(())
+}
+
+#[laravel::test]
+async fn before_it_is_first_switched_on_changes_need_no_code(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    let mut bold = rules();
+    bold.biggest_buy = 20;
+    bold.coins = vec!["ETH".into(), "XBT".into()];
+    save(&app, &user, &bold, None).await.assert_valid(&[]);
+    assert_eq!(trader_now().await?.rules_now().await?, bold);
+    app.get("/settings/trading")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Trading")
+        .equals("rules.biggest_buy", 20)
+        .equals("coins.0.name", "Ethereum")
+        .equals("cap", 200)
+        .equals("started", false)
+        .equals("canChange", true);
+    Ok(())
+}
+
+#[laravel::test]
+async fn refuses_settings_that_make_no_sense(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    type Change = fn(&mut Rules);
+    let cases: [(&str, Change); 9] = [
+        ("rules.above_average", |one| {
+            (one.above_average, one.calm, one.greed) = (None, None, None)
+        }),
+        ("rules.biggest_buy", |one| one.biggest_buy = 21),
+        ("rules.most_in_one", |one| one.most_in_one = 61),
+        ("rules.stop_loss", |one| one.stop_loss = 0),
+        ("rules.max_loss", |one| one.max_loss = 0),
+        ("rules.wait_hours", |one| one.wait_hours = 0),
+        ("rules.coins", |one| one.coins = vec![]),
+        ("rules.coins", |one| one.coins = vec!["NOPE".into()]),
+        ("rules.currency", |one| one.currency = "JPY".into()),
+    ];
+    for (field, change) in cases {
+        let mut bad = rules();
+        change(&mut bad);
+        save(&app, &user, &bad, None).await.assert_invalid(&[field]);
+    }
+    assert!(trader_now().await?.rules.is_none());
+
+    let mut viewer = owner().await?;
+    update!(viewer { read_only: true }).await?;
+    save(&app, &viewer, &rules(), None).await.assert_forbidden();
+    app.get("/settings/trading").acting_as(&viewer).await.assert_ok();
+    app.put("/automatic-trading")
+        .acting_as(&viewer)
+        .await
+        .assert_forbidden();
+    app.delete("/automatic-trading")
+        .acting_as(&viewer)
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test]
+async fn home_asks_for_each_automatic_order_to_be_checked_on_kraken(app: Application) -> laravel::Result<()> {
+    let _exchange = holding(&app).await?;
+    let user = owner().await?;
+    let home = async || app.get("/").acting_as(&user).await.assert_ok().assert_inertia();
+    home()
+        .await
+        .equals("automatic.on", true)
+        .has_count("automatic.unchecked", 1)
+        .equals("automatic.unchecked.0.name", "Bitcoin")
+        .equals("automatic.unchecked.0.side", "buy");
+    app.put("/automatic-trading").acting_as(&user).await.assert_redirect();
+    home()
+        .await
+        .has_count("automatic.unchecked", 0)
+        .equals("automatic.on", true);
+    Ok(())
+}
+
+#[laravel::test]
+async fn stays_correct_through_random_failures(app: Application) -> laravel::Result<()> {
+    let both = Rules {
+        coins: vec!["XBT".into(), "ETH".into()],
+        wait_hours: 1,
+        max_loss: 1_000,
+        trail: Some(3),
+        ..rules()
+    };
+    let exchange = started(&app, both).await?;
+    // The same numbers every time, so a failure can be repeated.
+    let mut seed = 7_u64;
+    let mut random = |most: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % most
+    };
+    for step in 0..400 {
+        exchange.fault(match random(8) {
+            0 => Fault::LostReply,
+            1 => Fault::NeverArrives,
+            2 => Fault::Refused,
+            3 => Fault::Partial(random(100) as i64),
+            _ => Fault::None,
+        });
+        exchange.with(|kraken| {
+            kraken.price = 40_400 - 200 * random(12) as i64;
+            kraken.ether_price = 2_020 - 10 * random(12) as i64;
+        });
+        app.travel((300 + random(3_600) as i64).seconds());
+        let _ = trader::tick().await;
+        if trader_now().await?.halted.is_some() {
+            exchange.fault(Fault::None);
+            trader::clear().await?;
+            trader::start().await?;
+        }
+
+        // Anything it has let go of, being too small to sell, is the owner's. It never sells more than it bought.
+        let (bitcoin, ether) = exchange.with(|kraken| (kraken.bitcoin, kraken.ether));
+        assert!(bitcoin >= OWN && ether >= 0, "step {step}");
+        let day = laravel::now().timestamp().as_second() - DAY;
+        let orders = TraderOrder::query().filter(TraderOrder::sent_at.gt(day)).get().await?;
+        let bought: i64 = orders
+            .iter()
+            .filter(|one| one.side == "buy")
+            .map(|one| one.pounds)
+            .sum();
+        assert!(bought <= 20 * SCALE, "step {step}: bought {bought} in a day");
+        let at_work: i64 = Position::query().get().await?.iter().map(|one| one.paid).sum();
+        assert!(at_work <= 200 * SCALE);
+    }
+    let sides = exchange.sides();
+    assert!(sides.iter().filter(|side| *side == "sell").count() > 5, "{sides:?}");
+    Ok(())
+}

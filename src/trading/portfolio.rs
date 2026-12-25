@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::account::scaled;
 use super::markets::{CURRENCIES, Rates};
 use super::{SCALE, broker, kraken};
-use crate::models::{Order, Watch};
+use crate::models::{Order, TraderOrder, Watch};
 
 /// Kraken's lowest tier recovers 20 points a minute, and one refresh costs about 4.
 const FRESH: i64 = 30;
@@ -104,7 +104,7 @@ pub struct Fill {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Origin {
-    /// Breakwater's rule decided.
+    /// Breakwater decided, by the fund's rule or by automatic trading.
     Rule,
     /// A person asked Breakwater for it.
     Asked,
@@ -170,6 +170,8 @@ pub struct Pair {
     pub quote: String,
     /// Decimal places in its prices.
     pub decimals: u32,
+    /// Decimal places in its amounts.
+    pub lot_decimals: u32,
     /// The smallest order, in the coin and in the currency. Zero when Kraken doesn't say.
     pub min_amount: i64,
     pub min_cost: i64,
@@ -301,7 +303,7 @@ async fn fetch(key: &str, before: Option<&Account>) -> laravel::Result<Account> 
 
 pub async fn names() -> laravel::Result<Names> {
     // The number changes whenever `Pair` does, because saved copies outlive a deploy.
-    cache::remember("kraken:names:2", 1.day(), fetch_names).await
+    cache::remember("kraken:names:3", 1.day(), fetch_names).await
 }
 
 async fn fetch_names() -> laravel::Result<Names> {
@@ -321,6 +323,7 @@ async fn fetch_names() -> laravel::Result<Names> {
             base: alt(&pair["base"]),
             quote: alt(&pair["quote"]),
             decimals: pair["pair_decimals"].as_u64().unwrap_or(2).min(12) as u32,
+            lot_decimals: pair["lot_decimals"].as_u64().unwrap_or(8).min(8) as u32,
             min_amount: broker::held(&pair["ordermin"]).unwrap_or(0),
             min_cost: broker::held(&pair["costmin"]).unwrap_or(0),
             open: matches!(pair["status"].as_str(), None | Some("online")),
@@ -531,11 +534,12 @@ async fn explain(trades: &mut [Fill], before: Option<&Account>) -> laravel::Resu
     }
     let asked: HashSet<String> = ids.iter().map(|&id| id.to_owned()).collect();
     let orders = broker::read("QueryOrders", &format!("txid={}", ids.join("%2C"))).await?;
-    let ours: HashMap<String, bool> = Order::query()
-        .get()
-        .await?
+    let fund = Order::query().get().await?;
+    let trader = TraderOrder::query().get().await?;
+    let ours: HashMap<String, bool> = fund
         .into_iter()
         .map(|order| (order.client_id, order.asked))
+        .chain(trader.into_iter().map(|order| (order.client_id, false)))
         .collect();
     let unexplained = |trade: &&mut Fill| trade.origin.is_none() && asked.contains(&trade.order_id);
     for trade in trades.iter_mut().filter(unexplained) {
@@ -726,7 +730,7 @@ impl Costs {
     }
 }
 
-pub(super) fn friendly(code: &str) -> String {
+pub fn friendly(code: &str) -> String {
     match code {
         "GBP" => "Pounds",
         "USD" => "US dollars",

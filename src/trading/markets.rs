@@ -201,6 +201,29 @@ async fn trades(key: &str) -> laravel::Result<Vec<Tick>> {
     .await
 }
 
+/// An amount in words fit to show.
+pub fn money(amount: i64, currency: &str, decimals: u32) -> String {
+    // Never fewer than pennies, and never more than the eight places kept.
+    let decimals = decimals.clamp(2, 8) as usize;
+    let text = format!("{:.decimals$}", amount as f64 / super::SCALE as f64);
+    let (whole, fraction) = text.split_once('.').unwrap_or((&text, "00"));
+    let mut grouped = String::new();
+    for (i, digit) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    let symbol = match currency {
+        "GBP" => "£",
+        "USD" => "US$",
+        "EUR" => "€",
+        _ => "",
+    };
+
+    format!("{symbol}{grouped}.{fraction}")
+}
+
 fn number(value: &Value) -> Option<f64> {
     value.as_str()?.parse().ok().filter(|number: &f64| number.is_finite())
 }

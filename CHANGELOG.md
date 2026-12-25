@@ -2,6 +2,13 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.10.0 - 2026-12-25 - Ask about the news
+
+### Added
+
+- The assistant can now search the news, on the web and on X. It lists where each answer came from.
+- X needs connecting first. Until then, it searches only the web.
+
 ## 0.9.0 - 2026-12-25 - A second opinion
 
 ### Added

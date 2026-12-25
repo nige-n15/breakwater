@@ -103,12 +103,21 @@ The page asks for quotes, candles and trades every 20 seconds, only while it is 
 A card shows the newest posts about the watched coins: three at first, the rest folded away.
 
 - **Only from chosen news sites** (`X_ACCOUNTS`), not from everyone. An open search for a coin is mostly scams and hype, which is what Breakwater is meant to protect people from.
-- **Never given to Claude.** Posts are untrusted text, so they are only shown.
+- **Never given to the assistant or the regular comments.** Posts are untrusted text. Only the separate reader that searches the news sees them.
 - **X's display rules:** the text exactly as written with its links working, the author's name and picture, the time, X's logo and a link to the post. Paid promotions are left out.
 - **Nothing is stored** beyond a 30-minute cache, so a post deleted on X goes from here too.
 - **Cost.** X charges $0.005 for a post and $0.01 for an author, once each a day. The server asks for ten posts at most every 30 minutes, and only while someone has the page open. Three hours a day is at most about $11 a month, and open all day and night at most about $75. Set a spending limit in X's console.
 
 To connect it, put a key from [console.x.com](https://console.x.com) in `X_BEARER_TOKEN`.
+
+## News in the chat
+
+The assistant behind the Ask button can search the news (`search_news`). The regular comments still can't.
+
+- **A separate reader does the searching.** It is given only the question and the news sites' posts from X, so web pages and posts never meet the account or a tool that trades. The assistant sees its short summary, and every trade still needs a person's Yes.
+- **Sources come from the search itself** and are listed under the answer. For a post on X that is only its author and link, so its text isn't kept.
+- **X is optional.** Without a key, or if X fails, only the web is searched. A question about one coin fetches up to ten posts about it, kept for 30 minutes like the card's.
+- **Cost.** Anthropic charges $0.01 a search, with at most three each time, plus the usual cost of reading the results. It searches only when someone asks a question that needs it.
 
 ## Kraken's terms
 

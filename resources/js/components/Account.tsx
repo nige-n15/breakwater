@@ -148,12 +148,13 @@ export default function Account({ account: { assets, orders, trades } }: { accou
     const foreign = trades.some((trade) => trade.quote !== 'GBP');
 
     return (
-        <div className="wide ledger">
-            <section>
+        <div className="ledger">
+            <section className="panel">
                 <h2>
                     <Icon shape="real" />
                     What you own
                 </h2>
+                <Shares assets={main} />
                 {assets.length ? (
                     <ul className="cards">
                         {(main.length ? main : assets).map((asset) => (
@@ -164,7 +165,7 @@ export default function Account({ account: { assets, orders, trades } }: { accou
                     <p>This account is empty.</p>
                 )}
                 {leftovers.length > 0 && (
-                    <details className="more">
+                    <details>
                         <Summary icon="coins">
                             {leftovers.length} small leftover{leftovers.length > 1 && 's'}, worth{' '}
                             {pounds(leftovers.reduce((sum, { value }) => sum + (value ?? 0), 0))}
@@ -181,7 +182,7 @@ export default function Account({ account: { assets, orders, trades } }: { accou
                 )}
             </section>
 
-            <section>
+            <section className="panel">
                 <h2>
                     <Icon shape="waiting" />
                     Waiting orders
@@ -197,14 +198,14 @@ export default function Account({ account: { assets, orders, trades } }: { accou
                 )}
             </section>
 
-            <section>
+            <section className="panel">
                 <h2>
                     <Icon shape="receipt" />
                     Latest trades
                 </h2>
                 {trades.length ? <Trades trades={trades.slice(0, NEWEST)} /> : <p>None yet.</p>}
                 {trades.length > NEWEST && (
-                    <details className="more">
+                    <details>
                         <Summary icon="history">Older trades</Summary>
                         <Trades trades={trades.slice(NEWEST)} />
                     </details>
@@ -231,6 +232,19 @@ export function Coin({ code }: { code: string }) {
     );
 }
 
+/** How the total is made up, in the coins' colours. The figures are right below. */
+function Shares({ assets }: { assets: Asset[] }) {
+    const priced = assets.filter(({ value }) => value);
+
+    return (
+        <div className="shares" aria-hidden="true">
+            {priced.map(({ code, value }) => (
+                <i key={code} style={{ ...coinTone(code), flexGrow: value ?? 0 }} />
+            ))}
+        </div>
+    );
+}
+
 function Holding({ asset, foreign }: { asset: Asset; foreign: boolean }) {
     const { code, name, value, paid, inOrders, locked } = asset;
     const isCash = cash.includes(code);
@@ -238,13 +252,10 @@ function Holding({ asset, foreign }: { asset: Asset; foreign: boolean }) {
     const free = Math.max(0, asset.amount - inOrders - locked);
 
     return (
-        <li className="card own" style={coinTone(code)}>
-            <p className="what">
-                <Coin code={code} />
-                {name}
-            </p>
-            <p className="figure">{value === null ? 'No price' : pounds(value)}</p>
-            {value !== null && paid !== null && <Gain made={value - paid} paid={paid} />}
+        <li className="card" style={coinTone(code)}>
+            <Coin code={code} />
+            <b>{name}</b>
+            <b className="figure">{value === null ? 'No price' : pounds(value)}</b>
             {code !== 'GBP' && (
                 <p className="sides">
                     <span>{show(asset.amount)}</span>
@@ -255,26 +266,31 @@ function Holding({ asset, foreign }: { asset: Asset; foreign: boolean }) {
                     )}
                 </p>
             )}
-            {value === null && <p>Not in your total</p>}
-            {inOrders > 0 && (
+            {value === null && <p className="end">Not in your total</p>}
+            {value !== null && paid !== null && <Gain made={value - paid} paid={paid} />}
+            {(inOrders > 0 || locked > 0) && (
                 <div className="tied">
-                    <div className="bar" aria-hidden="true">
-                        <i style={{ width: `${Math.min(100, (100 * inOrders) / asset.amount)}%` }} />
-                    </div>
-                    {free > 0 ? (
+                    {inOrders > 0 && (
+                        <>
+                            <div className="bar" aria-hidden="true">
+                                <i style={{ width: `${Math.min(100, (100 * inOrders) / asset.amount)}%` }} />
+                            </div>
+                            {free > 0 ? (
+                                <p className="sides">
+                                    <span>{show(inOrders)} in orders</span> <span>{show(free)} free</span>
+                                </p>
+                            ) : (
+                                <p>{locked > 0 ? `${show(inOrders)} in orders` : 'All in orders'}</p>
+                            )}
+                        </>
+                    )}
+                    {locked > 0 && (
                         <p>
-                            <span>{show(inOrders)} in orders</span> <span>{show(free)} free</span>
+                            <Icon shape="locked" />
+                            {show(locked)} staked or on hold
                         </p>
-                    ) : (
-                        <p>{locked > 0 ? `${show(inOrders)} in orders` : 'All in orders'}</p>
                     )}
                 </div>
-            )}
-            {locked > 0 && (
-                <p>
-                    <Icon shape="locked" />
-                    {show(locked)} staked or on hold
-                </p>
             )}
         </li>
     );
@@ -282,12 +298,12 @@ function Holding({ asset, foreign }: { asset: Asset; foreign: boolean }) {
 
 function Gain({ made, paid }: { made: number; paid: number }) {
     if (Math.abs(made) < 0.005) {
-        return <p className="gain">Level</p>;
+        return <p className="end">Level</p>;
     }
     const percent = paid > 0 ? ` (${((Math.abs(made) / paid) * 100).toFixed(1)}%)` : '';
 
     return (
-        <p className={`gain ${made > 0 ? 'up' : 'down'}`}>
+        <p className={`end ${made > 0 ? 'rose' : 'fell'}`}>
             <Icon shape={made > 0 ? 'rising' : 'falling'} />
             {`${made > 0 ? 'Up' : 'Down'} ${pounds(Math.abs(made))}${percent}`}
         </p>
@@ -301,25 +317,23 @@ function Waiting({ order }: { order: OpenOrder }) {
 
     return (
         <li className="card" style={coinTone(order.code)}>
-            <p className="what">
-                <span className="badge" aria-hidden="true">
-                    <Icon shape={icon} />
-                </span>
-                {title}
+            <span className="badge" aria-hidden="true">
+                <Icon shape={icon} />
+            </span>
+            <p className="terms">
+                <span>{title}</span>
+                <b className="figure">{price ?? coins}</b> {or}
             </p>
+            {away !== null && <p className="end">{away.toFixed(1)}% away</p>}
             <p className="sides">
-                <span>
-                    <b className="figure">{price ?? coins}</b> {or}
-                </span>
-                {away !== null && <span>{away.toFixed(1)}% away</span>}
+                {(order.filled > 0 || price) && (
+                    <span>{order.filled > 0 ? `${amount(order.filled)} of ${coins} done` : coins}</span>
+                )}
+                {more && <span>{more}</span>}
             </p>
-            {more && <p>{more}</p>}
-            <p className="sides">
-                <span>{order.filled > 0 ? `${amount(order.filled)} of ${coins} done` : price && coins}</span>
-                <time>{date(order.placed)}</time>
-            </p>
+            <time className="end">{date(order.placed)}</time>
             {order.borrowed && (
-                <p>
+                <p className="borrowed">
                     <Icon shape="warning" />
                     Uses borrowed money, so it can lose more than you put in.
                 </p>
@@ -332,23 +346,19 @@ function Trades({ trades }: { trades: Fill[] }) {
     return (
         <ol className="cards">
             {trades.map(({ id, side, code, name, quote, time, ...trade }) => (
-                <li key={id} className="card trade-card" style={coinTone(code)}>
+                <li key={id} className="card" style={coinTone(code)}>
                     <span className={side === 'buy' ? 'badge' : 'badge gone-out'} aria-hidden="true">
                         <Icon shape={side === 'buy' ? 'buy' : 'sell'} />
                     </span>
+                    <b>
+                        {side === 'buy' ? 'Bought' : 'Sold'} {name}
+                    </b>
+                    <b className="figure">{sum(trade.cost, quote)}</b>
                     <p className="sides">
-                        <b>
-                            {side === 'buy' ? 'Bought' : 'Sold'} {name}
-                        </b>
-                        <b>{sum(trade.cost, quote)}</b>
-                    </p>
-                    <p>
                         {amount(trade.amount)} {ticker(code)} at {money(trade.price, quote)}
                     </p>
-                    <p className="sides">
-                        <time>{date(time)}</time>
-                        <span>{sum(trade.fee, quote)} fee</span>
-                    </p>
+                    <p className="end">{sum(trade.fee, quote)} fee</p>
+                    <time>{date(time)}</time>
                     {trade.origin && (
                         <p className={isAutomatic(trade) ? 'origin automatic' : 'origin'}>
                             <Icon shape={origins[trade.origin].icon} />

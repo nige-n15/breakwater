@@ -9,7 +9,6 @@ import Brand from '../components/Brand';
 import type { Briefing } from '../components/Briefing';
 import ChangeSettings from '../components/ChangeSettings';
 import Desk, { type Watch } from '../components/Desk';
-import Edition from '../components/Edition';
 import Icon, { type Shape } from '../components/Icon';
 import Problem from '../components/Problem';
 import Summary from '../components/Summary';
@@ -221,14 +220,14 @@ export default function Home(props: Props) {
 
     return (
         <div className="page" style={palette(props.colours)}>
-            <div className="deep">
-                <header className="wide top">
+            <div className="workspace">
+                <header className="top">
                     <Brand />
-                    <Edition />
-                    <span className={real ? 'practice real' : 'practice'}>
+                    <span className={real ? 'money real' : 'money'}>
                         <Icon shape={real ? 'real' : 'practice'} />
                         {real ? 'Real money' : 'Practice money'}
                     </span>
+                    {mine && <Switch view={view} onSwitch={setView} />}
                     <Link className="plain roomy" href="/whats-new">
                         <Icon shape="news" />
                         What&apos;s new
@@ -242,76 +241,75 @@ export default function Home(props: Props) {
                         Sign out
                     </button>
                 </header>
-                <div className="wide intro">
-                    <p className="hello">
-                        <Icon shape={sky} />
-                        {hello}, {name.split(' ')[0]}.
-                    </p>
-                    <h1>{headline(props)}</h1>
-                    <AutomaticProblems automatic={props.automatic} canChange={canChange} />
-                    {[...accountProblems(account), ...liveProblems(live), ...problems(props)].map((problem) => (
-                        <Problem key={problem} alert={false}>
-                            {problem}
-                        </Problem>
-                    ))}
-                    <p className="why">{reason(props)}</p>
-                    <p className="automatic">
-                        <Link href="/settings/trading">
+                <AutomaticProblems automatic={props.automatic} canChange={canChange} />
+                {[...accountProblems(account), ...liveProblems(live), ...problems(props)].map((problem) => (
+                    <Problem key={problem} alert={false}>
+                        {problem}
+                    </Problem>
+                ))}
+                <div className="sheet">
+                    <div className="intro">
+                        <p className="hello">
+                            <Icon shape={sky} />
+                            {hello}, {name.split(' ')[0]}.
+                        </p>
+                        <h1>{headline(props)}</h1>
+                        <p className="why">{reason(props)}</p>
+                        {!account && start}
+                        <Link className={props.automatic.on ? 'plain automatic' : 'plain'} href="/settings/trading">
                             <Icon shape="auto" />
                             Automatic trading is {props.automatic.halted ? 'halted' : props.automatic.on ? 'on' : 'off'}
                         </Link>
-                    </p>
-                    {!account && start}
-                </div>
-                {mine && <Switch view={view} onSwitch={setView} />}
-                {/* Hidden rather than removed, so the chart stays where the person left it. */}
-                <div className="view" hidden={mine !== null && view !== 'market'}>
-                    <Desk
-                        watch={props.watch}
-                        briefings={props.briefings}
-                        account={account}
-                        canChange={canChange}
-                        onAsk={(text) => setDraft({ text })}
-                    />
-                </div>
-                {mine && (
-                    <div className="view" hidden={view !== 'account'}>
-                        <Account account={mine} />
                     </div>
-                )}
+                    {/* Hidden rather than removed, so the chart stays where the person left it. */}
+                    <div className="view" hidden={mine !== null && view !== 'market'}>
+                        <Desk
+                            watch={props.watch}
+                            briefings={props.briefings}
+                            account={account}
+                            canChange={canChange}
+                            onAsk={(text) => setDraft({ text })}
+                        />
+                    </div>
+                    {mine && (
+                        <div className="view" hidden={view !== 'account'}>
+                            <Account account={mine} />
+                        </div>
+                    )}
+                </div>
             </div>
 
-            <main>
+            <main className="sheet">
                 {signal && <Sea market={market} signal={signal} averageDays={props.rules.averageDays} />}
                 {live && <LiveFund live={live} canChange={canChange} inAccount={account !== null} />}
                 {props.desk && <OwnTrades desk={props.desk} />}
                 {pots.length > 0 && (
-                    <>
-                        {(real || props.desk) && (
-                            <h2 className="wrap practice-title">
-                                <Icon shape="pot" />
-                                Practice pots
-                            </h2>
-                        )}
-                        <div className="wrap pots">
-                            {pots.map((pot) => (
-                                <PotCard key={pot.size} pot={pot} />
-                            ))}
-                        </div>
-                        <p className="wrap">
-                            The pots sell everything if together they fall to <b>{pounds(floor)}</b>.
-                        </p>
-                        <div className="wrap story">
+                    <section className="pots practice">
+                        <header className="panel">
+                            {(real || props.desk) && (
+                                <h2>
+                                    <Icon shape="pot" />
+                                    Practice pots
+                                </h2>
+                            )}
+                            <p>
+                                The pots sell everything if together they fall to <b>{pounds(floor)}</b>.
+                            </p>
+                        </header>
+                        {pots.map((pot) => (
+                            <PotCard key={pot.size} pot={pot} />
+                        ))}
+                        <div className="panel">
                             <h2>
                                 <Icon shape="history" />
                                 What has happened
                             </h2>
                             <Story trades={trades} practice />
                         </div>
-                    </>
+                    </section>
                 )}
                 {account && !started ? (
-                    <details className="wrap rule">
+                    <details className="panel rule">
                         <Summary icon="auto">The {props.rules.averageDays}-day rule (not running)</Summary>
                         <p>Optional. You can try it with practice money.</p>
                         {start}
@@ -322,7 +320,7 @@ export default function Home(props: Props) {
                 )}
             </main>
 
-            <footer className="wide">
+            <footer>
                 <p>
                     <Link href="/whats-new">
                         <Icon shape="news" />
@@ -362,15 +360,13 @@ const views: { view: View; name: string; icon: Shape }[] = [
 
 function Switch({ view, onSwitch }: { view: View; onSwitch: (view: View) => void }) {
     return (
-        <div className="wide">
-            <div className="switch views" role="group" aria-label="What to show">
-                {views.map((one) => (
-                    <button key={one.view} aria-pressed={one.view === view} onClick={() => onSwitch(one.view)}>
-                        <Icon shape={one.icon} />
-                        {one.name}
-                    </button>
-                ))}
-            </div>
+        <div className="tabs" role="group" aria-label="What to show">
+            {views.map((one) => (
+                <button key={one.view} aria-pressed={one.view === view} onClick={() => onSwitch(one.view)}>
+                    <Icon shape={one.icon} />
+                    {one.name}
+                </button>
+            ))}
         </div>
     );
 }
@@ -390,8 +386,8 @@ function Sea({ market, signal, averageDays }: { market: Day[]; signal: Day; aver
         market.map((day, i) => `${((i * 960) / (market.length - 1)).toFixed(1)},${y(day[key]).toFixed(1)}`).join(' L');
 
     return (
-        <figure className="sea">
-            <div className="chart">
+        <figure className="panel sea">
+            <div className="waves">
                 <svg
                     viewBox="0 0 1000 300"
                     preserveAspectRatio="none"
@@ -400,21 +396,20 @@ function Sea({ market, signal, averageDays }: { market: Day[]; signal: Day; aver
                 >
                     <path d={`M${line('average')} H1000 V300 H0 Z`} className="water" />
                     <path d={`M${line('average')} H1000`} className="surface" />
-                    <path d={`M${line('close')}`} className="halo" />
                     <path d={`M${line('close')}`} className="price" />
                 </svg>
                 <span className="buoy" style={{ top: `${(y(signal.close) / 300) * 100}%` }} />
             </div>
-            <figcaption className="wrap">
+            <figcaption>
                 <span>
-                    <i className="key price-key" />
+                    <i className="dot price-dot" />
                     Bitcoin&apos;s price <b>{dollars(signal.close)}</b>
                 </span>
                 <span>
-                    <i className="key water-key" />
+                    <i className="dot water-dot" />
                     {averageDays}-day average <b>{dollars(signal.average)}</b>
                 </span>
-                <span className="span">Last {market.length} days, in US dollars</span>
+                <span className="note">Last {market.length} days, in US dollars</span>
             </figcaption>
         </figure>
     );
@@ -430,22 +425,24 @@ function Decides({ rules, signal, live, pots, floor, canChange }: Props) {
     }
 
     return (
-        <section className="wrap decides">
-            <h2>
-                <Icon shape="decide" />
-                How it decides
-            </h2>
+        <section className="panel decides">
+            <header>
+                <h2>
+                    <Icon shape="decide" />
+                    How it decides
+                </h2>
+                {canChange && (
+                    <button className="quiet" onClick={() => setChanging(true)}>
+                        <Icon shape="change" />
+                        Change settings
+                    </button>
+                )}
+            </header>
             {(averageDays !== 50 || real.size !== 25 || maxLoss !== 22) && (
                 <p className="note">
                     These settings haven&apos;t been tested on past prices. The tested ones were a 50-day average, 25%
                     for each buy and a 22% loss limit.
                 </p>
-            )}
-            {canChange && (
-                <button className="button change-settings" onClick={() => setChanging(true)}>
-                    <Icon shape="change" />
-                    Change settings
-                </button>
             )}
             <dl>
                 <Setting icon="buy" name="Buys when">
@@ -467,33 +464,35 @@ function Decides({ rules, signal, live, pots, floor, canChange }: Props) {
                 </Setting>
             </dl>
 
-            <h3>
-                <Icon shape="real" />
-                Real money limits
-            </h3>
-            <dl>
-                <Setting icon="limit" name="Most real money allowed">
-                    {real.limit === null ? "Not set, so it can't buy" : pounds(real.limit)}
-                </Setting>
-                <Setting icon="share" name="Size of each buy">
-                    Up to {real.size}% of the fund
-                </Setting>
-                <Setting icon="shield" name="Sells everything if the fund loses">
-                    {maxLoss}%{live && `, at ${pounds(live.floor)}`}
-                </Setting>
-                <Setting icon="up" name="Furthest above the price it will buy">
-                    {real.buySlipPercent}%
-                </Setting>
-                <Setting icon="down" name="Furthest below the price it will sell">
-                    {real.sellSlipPercent}%
-                </Setting>
-                <Setting icon="repeat" name="Most tries at buying">
-                    {real.buysPerDay} a day
-                </Setting>
-            </dl>
+            <div>
+                <h3>
+                    <Icon shape="real" />
+                    Real money limits
+                </h3>
+                <dl>
+                    <Setting icon="limit" name="Most real money allowed">
+                        {real.limit === null ? "Not set, so it can't buy" : pounds(real.limit)}
+                    </Setting>
+                    <Setting icon="share" name="Size of each buy">
+                        Up to {real.size}% of the fund
+                    </Setting>
+                    <Setting icon="shield" name="Sells everything if the fund loses">
+                        {maxLoss}%{live && `, at ${pounds(live.floor)}`}
+                    </Setting>
+                    <Setting icon="up" name="Furthest above the price it will buy">
+                        {real.buySlipPercent}%
+                    </Setting>
+                    <Setting icon="down" name="Furthest below the price it will sell">
+                        {real.sellSlipPercent}%
+                    </Setting>
+                    <Setting icon="repeat" name="Most tries at buying">
+                        {real.buysPerDay} a day
+                    </Setting>
+                </dl>
+            </div>
 
             {pots.length > 0 && (
-                <>
+                <div>
                     <h3>
                         <Icon shape="practice" />
                         Practice limits
@@ -514,7 +513,7 @@ function Decides({ rules, signal, live, pots, floor, canChange }: Props) {
                             {practiceSlipPercent}%
                         </Setting>
                     </dl>
-                </>
+                </div>
             )}
         </section>
     );
@@ -536,8 +535,8 @@ function LiveFund({ live, canChange, inAccount }: { live: Live; canChange: boole
     const [asking, setAsking] = useState(false);
 
     return (
-        <section className="wrap live">
-            <div>
+        <section className="pair">
+            <div className="panel">
                 <h2>
                     <Icon shape={inAccount ? 'auto' : 'real'} />
                     {inAccount ? 'Run by the rule' : 'Real money'}
@@ -546,7 +545,7 @@ function LiveFund({ live, canChange, inAccount }: { live: Live; canChange: boole
                 <p className="value">{pounds(live.value)}</p>
                 <Change now={live.value} start={live.start} since={live.since} />
                 <Split bitcoin={live.bitcoin} cash={live.cash} value={live.value} />
-                <p className="floor">
+                <p>
                     It sells everything if it falls to <b>{pounds(live.floor)}</b>.
                 </p>
                 {canChange && !live.stopped && !asking && (
@@ -560,21 +559,23 @@ function LiveFund({ live, canChange, inAccount }: { live: Live; canChange: boole
                         <p>
                             <b>Sell all the real Bitcoin now and stop trading?</b>
                         </p>
-                        <button
-                            className="button stop"
-                            onClick={() => router.post('/live/stop', {}, { onFinish: () => setAsking(false) })}
-                        >
-                            <Icon shape="yes" />
-                            Yes, sell it now
-                        </button>
-                        <button className="plain keep" onClick={() => setAsking(false)}>
-                            <Icon shape="no" />
-                            No, keep going
-                        </button>
+                        <div className="actions">
+                            <button
+                                className="button stop"
+                                onClick={() => router.post('/live/stop', {}, { onFinish: () => setAsking(false) })}
+                            >
+                                <Icon shape="yes" />
+                                Yes, sell it now
+                            </button>
+                            <button className="plain" onClick={() => setAsking(false)}>
+                                <Icon shape="no" />
+                                No, keep going
+                            </button>
+                        </div>
                     </div>
                 )}
             </div>
-            <div className="story">
+            <div className="panel">
                 <h2>
                     <Icon shape="receipt" />
                     Real trades
@@ -587,8 +588,8 @@ function LiveFund({ live, canChange, inAccount }: { live: Live; canChange: boole
 
 function OwnTrades({ desk }: { desk: Practice }) {
     return (
-        <section className="wrap live">
-            <div>
+        <section className="pair practice">
+            <div className="panel">
                 <h2>
                     <Icon shape="practice" />
                     Your practice account
@@ -598,7 +599,7 @@ function OwnTrades({ desk }: { desk: Practice }) {
                 <Change now={desk.value} start={desk.start} since={desk.since} />
                 <Split bitcoin={desk.bitcoin} cash={desk.cash} value={desk.value} />
             </div>
-            <div className="story">
+            <div className="panel">
                 <h2>
                     <Icon shape="talk" />
                     Trades you asked for
@@ -613,7 +614,7 @@ function Change({ now, start, since }: { now: number; start: number; since: numb
     const change = Math.round((now - start) * 100) / 100;
 
     return (
-        <p className={`change ${change > 0 ? 'up' : change < 0 ? 'down' : ''}`}>
+        <p className={change > 0 ? 'rose' : change < 0 ? 'fell' : undefined}>
             {change !== 0 && <Icon shape={change > 0 ? 'rising' : 'falling'} />}
             {change === 0
                 ? 'Level with where it started'
@@ -641,14 +642,14 @@ function Split({
             <dl>
                 <div>
                     <dt>
-                        <i className="key price-key" />
+                        <i className="dot price-dot" />
                         In Bitcoin
                     </dt>
                     <dd>{pounds(bitcoin)}</dd>
                 </div>
                 <div>
                     <dt>
-                        <i className="key cash-key" />
+                        <i className="dot cash-dot" />
                         In cash
                     </dt>
                     <dd>{pounds(cash)}</dd>
@@ -661,7 +662,7 @@ function Split({
 
 function PotCard({ pot }: { pot: Pot }) {
     return (
-        <article>
+        <article className="panel">
             <h2>
                 <Icon shape="pot" />
                 {pot.size}% pot
@@ -687,7 +688,7 @@ function Story({ trades, practice = false }: { trades: Trade[]; practice?: boole
         return <p>No trades yet. Sitting in cash is part of the plan, and some waits are long.</p>;
     }
     return (
-        <ol>
+        <ol className="story">
             {trades.map((trade) => (
                 <li key={trade.id}>
                     <time>

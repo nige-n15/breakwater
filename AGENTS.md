@@ -10,8 +10,10 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - `src/http/`, `src/routes/web.rs` — Pages and actions. Every signed-in route goes through `block_read_only_changes`, except asking the assistant, choosing your own colours, your own two-step sign-in and signing out.
 - `src/two_factor.rs` — Sign-in codes and recovery codes. `session.rs` checks the password, then `sign_in_code.rs` asks for the code before anyone is signed in. Never sign someone in any other way.
 - `src/console/mod.rs` — Commands. Accounts are only ever created here.
-- `resources/js/pages/` — React pages, written for a 68-year-old reader: large text, plain English, problems first.
+- `resources/js/pages/` — React pages, written for a 68-year-old reader: plain English, problems first, few words. Main text is 16px and nothing is under 13px.
 - `resources/js/components/Icon.tsx` — Every icon, from Phosphor's duotone set, named by what it means here. Add new ones here and don't mix in another set. Never leave an icon to explain itself: put words beside it.
+- `resources/css/app.css` — One layout with two looks. Light and dark differ only in the lists at the top and the few rules that name a theme, so nothing moves between them. Check both when you change a page.
+- `resources/js/theme.ts` — Whether this device shows light or dark. It is kept in the browser, not on the account.
 - `resources/js/colours.ts` — The starting colours, and what keeps text readable on any others. Each person's choices are on their `users` row and edited at `/settings/appearance`. Green, red and the warnings are fixed.
 - `tests/`, `tests/frontend/` — Behaviour tests.
 - `CHANGELOG.md` — What has changed, shown to people at `/whats-new`.

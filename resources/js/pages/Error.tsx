@@ -16,16 +16,18 @@ export default function ErrorPage({ error }: Props) {
 
     return (
         <main className="page door" style={palette()}>
-            <h1>
-                <Icon shape={icon} />
-                {text}
-            </h1>
-            <p>
-                <a href="/">
-                    <Icon shape="back" />
-                    Back to your pots
-                </a>
-            </p>
+            <div className="panel">
+                <h1>
+                    <Icon shape={icon} />
+                    {text}
+                </h1>
+                <p>
+                    <a className="plain" href="/">
+                        <Icon shape="back" />
+                        Back to your pots
+                    </a>
+                </p>
+            </div>
         </main>
     );
 }

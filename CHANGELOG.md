@@ -2,6 +2,18 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.13.0 - 2026-12-25 - Light and dark
+
+### Added
+
+- A light look and a dark one. It matches your device, or you can choose under Settings, Appearance.
+- A new icon in the browser tab and on your phone.
+
+### Changed
+
+- Every page has finer lines, softer colours and rounder corners, and fits more on the screen.
+- Market trades are now under the list of markets, and the posts are under the chart.
+
 ## 0.12.0 - 2026-12-25 - Help with the settings
 
 ### Added

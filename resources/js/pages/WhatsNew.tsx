@@ -15,14 +15,16 @@ export default function WhatsNew({ colours, releases }: { colours: Colours | nul
     return (
         <SubPage colours={colours} icon="news" title="What's new">
             {releases.map(({ version, day, name, notes }) => (
-                <article key={version} className="release">
-                    <h2>
-                        <Icon shape="tag" />
-                        {name}
-                    </h2>
-                    <p>
-                        <time dateTime={day}>{date(Date.parse(day) / 1000)}</time>, version {version}
-                    </p>
+                <article key={version} className="panel release">
+                    <header>
+                        <h2>
+                            <Icon shape="tag" />
+                            {name}
+                        </h2>
+                        <p className="note">
+                            <time dateTime={day}>{date(Date.parse(day) / 1000)}</time>, version {version}
+                        </p>
+                    </header>
                     <div dangerouslySetInnerHTML={{ __html: notes }} />
                 </article>
             ))}

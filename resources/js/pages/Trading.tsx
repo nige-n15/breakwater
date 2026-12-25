@@ -75,13 +75,12 @@ export default function Trading(props: Props) {
 
     return (
         <SettingsPage colours={colours} current="/settings/trading">
-            <Status {...props} />
-            <p className="help-choosing">
-                <button className="button" onClick={() => setQuestion({ text: helpChoosing })}>
+            <Status {...props}>
+                <button className="quiet help-choosing" onClick={() => setQuestion({ text: helpChoosing })}>
                     <Icon shape="talk" />
                     Help me choose
                 </button>
-            </p>
+            </Status>
             {/* Starts again from what was saved or suggested. */}
             <Change key={`${saved} ${suggestion?.id}`} {...props} asked={asked} saved={saved} />
             {orders.length > 0 && <Orders orders={orders} />}
@@ -91,7 +90,7 @@ export default function Trading(props: Props) {
     );
 }
 
-function Status(props: Props) {
+function Status({ children, ...props }: Props & { children: ReactNode }) {
     const { canChange, buying, lostOut, halted, problem, holding, cap, made } = props;
     const [icon, words]: [Shape, string] = halted
         ? ['stop', 'Automatic trading has halted']
@@ -102,7 +101,7 @@ function Status(props: Props) {
             : ['off', 'Automatic trading is off'];
 
     return (
-        <section className="steps status" aria-label="Automatic trading">
+        <section className="bare status" aria-label="Automatic trading">
             {halted && (
                 <CheckKraken canChange={canChange}>
                     <p>{halted}. Nothing more is bought or sold until you have looked at your orders on Kraken.</p>
@@ -110,7 +109,12 @@ function Status(props: Props) {
             )}
             {lostOut && <Problem alert={false}>It reached your loss limit, so it stopped buying.</Problem>}
             {!halted && problem && <Problem alert={false}>The last check didn&apos;t finish. {problem}</Problem>}
-            <p className={buying && !halted ? 'is-on' : 'is-off'}>
+            {cap === null && (
+                <Problem alert={false}>
+                    It can&apos;t buy until LIVE_MAX_GBP, the most it may ever use, is set in Coolify.
+                </Problem>
+            )}
+            <p className={halted ? 'state halted' : buying ? 'state automatic' : 'state'}>
                 <Icon shape={icon} />
                 {words}
             </p>
@@ -119,13 +123,9 @@ function Status(props: Props) {
                     {made > 0 ? 'Made' : 'Lost'} <b>{pounds(Math.abs(made))}</b> on finished trades, after fees.
                 </p>
             )}
-            {cap === null && (
-                <Problem alert={false}>
-                    It can&apos;t buy until LIVE_MAX_GBP, the most it may ever use, is set in Coolify.
-                </Problem>
-            )}
             {canChange && !halted && !buying && <Start {...props} />}
             {canChange && (buying || holding) && <Stop {...props} />}
+            {children}
         </section>
     );
 }
@@ -138,7 +138,7 @@ function Start({ hasTwoFactor, cap }: Props) {
     }
 
     return (
-        <details>
+        <details className="drop">
             <Summary icon="play">Switch it on</Summary>
             <form
                 onSubmit={(event) => {
@@ -166,7 +166,7 @@ function NeedsPhone({ children }: { children: ReactNode }) {
     return (
         <p>
             {children}{' '}
-            <Link href="/settings/two-factor">
+            <Link className="plain" href="/settings/two-factor">
                 <Icon shape="phone" />
                 Set it up
             </Link>
@@ -179,7 +179,7 @@ function Stop({ buying, holding }: Props) {
     const stop = (hand_over: boolean) => router.delete('/automatic-trading', { ...options, data: { hand_over } });
 
     return (
-        <div className="stops">
+        <>
             {problem && <Problem>Not stopped. {problem}</Problem>}
             {buying && (
                 <button className="button stop" disabled={busy} onClick={() => stop(!holding)}>
@@ -188,16 +188,18 @@ function Stop({ buying, holding }: Props) {
                 </button>
             )}
             {holding && (
-                <details>
+                <details className="drop">
                     <Summary icon="off">Stop completely</Summary>
-                    <p>It sells nothing. The coins it bought stay on Kraken, and you decide when to sell them.</p>
-                    <button className="button stop" disabled={busy} onClick={() => stop(true)}>
-                        <Icon shape="off" />
-                        Stop, and leave the coins to me
-                    </button>
+                    <div>
+                        <p>It sells nothing. The coins it bought stay on Kraken, and you decide when to sell them.</p>
+                        <button className="button stop" disabled={busy} onClick={() => stop(true)}>
+                            <Icon shape="off" />
+                            Stop, and leave the coins to me
+                        </button>
+                    </div>
                 </details>
             )}
-        </div>
+        </>
     );
 }
 
@@ -234,12 +236,14 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     return (
         <>
             {suggestion && (
-                <Suggestion
-                    changes={differences(asked, suggestion.rules, coins)}
-                    reasons={suggestion.reasons}
-                    filled={typed !== null && differences(typed, suggestion.rules, coins).length === 0}
-                    onFill={() => setDraft(draftOf(suggestion.rules))}
-                />
+                <div className="bare notice">
+                    <Suggestion
+                        changes={differences(asked, suggestion.rules, coins)}
+                        reasons={suggestion.reasons}
+                        filled={typed !== null && differences(typed, suggestion.rules, coins).length === 0}
+                        onFill={() => setDraft(draftOf(suggestion.rules))}
+                    />
+                </div>
             )}
             <div className="trading">
                 <NextCheck
@@ -261,19 +265,26 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                     }}
                 >
                     {waiting && (
-                        <section className="waiting" aria-labelledby="waiting">
-                            <h2 id="waiting">
-                                <Icon shape="waiting" />
-                                Starts {when(waiting.at, { weekday: 'long', hour: '2-digit', minute: '2-digit' })}
-                            </h2>
-                            <Changes changes={differences(rules, waiting.rules, coins)} />
-                            {canChange && (
-                                <button type="button" className="plain" disabled={saving} onClick={() => save(rules)}>
-                                    <Icon shape="undo" />
-                                    Cancel these
-                                </button>
-                            )}
-                        </section>
+                        <div className="bare notice">
+                            <section className="waiting" aria-labelledby="waiting">
+                                <h2 id="waiting">
+                                    <Icon shape="waiting" />
+                                    Starts {when(waiting.at, { weekday: 'long', hour: '2-digit', minute: '2-digit' })}
+                                </h2>
+                                <Changes changes={differences(rules, waiting.rules, coins)} />
+                                {canChange && (
+                                    <button
+                                        type="button"
+                                        className="plain"
+                                        disabled={saving}
+                                        onClick={() => save(rules)}
+                                    >
+                                        <Icon shape="undo" />
+                                        Cancel these
+                                    </button>
+                                )}
+                            </section>
+                        </div>
                     )}
                     <fieldset className="levels" disabled={!canChange || saving}>
                         <Group icon="limit" title="Your limits" note="It never buys past any of these.">
@@ -305,7 +316,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                         </Group>
                     </fieldset>
                     {canChange && (
-                        <div className={changed ? 'save-bar changed' : 'save-bar'}>
+                        <div className={changed ? 'panel save-bar changed' : 'panel save-bar'}>
                             {Object.entries(errors).map(([name, why]) => (
                                 <Problem key={name}>Not saved. {why}</Problem>
                             ))}
@@ -333,7 +344,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                             {(changed || !typed) && (
                                 <button
                                     type="button"
-                                    className="plain keep"
+                                    className="plain"
                                     disabled={saving}
                                     onClick={() => {
                                         setDraft(draftOf(asked));
@@ -383,42 +394,46 @@ function Suggestion({
     const { busy, problem, options } = useAction();
 
     return (
-        <section className="waiting suggestion" aria-labelledby="suggested">
+        <section className="waiting" aria-labelledby="suggested">
             <h2 id="suggested">
                 <Icon shape="robot" />
                 The assistant suggests
             </h2>
             <Changes changes={changes} reasons={reasons} />
             {problem && <Problem>{problem}</Problem>}
-            {filled ? (
-                <p>Filled in below. Nothing changes until you save.</p>
-            ) : (
-                <button type="button" className="button" onClick={onFill}>
-                    <Icon shape="choose" />
-                    Fill them in
+            <div className="actions">
+                {filled ? (
+                    <p>Filled in below. Nothing changes until you save.</p>
+                ) : (
+                    <button type="button" className="button" onClick={onFill}>
+                        <Icon shape="choose" />
+                        Fill them in
+                    </button>
+                )}
+                <button
+                    type="button"
+                    className="plain"
+                    disabled={busy}
+                    onClick={() => router.delete('/settings/trading/suggestion', options)}
+                >
+                    <Icon shape="no" />
+                    No thanks
                 </button>
-            )}
-            <button
-                type="button"
-                className="plain keep"
-                disabled={busy}
-                onClick={() => router.delete('/settings/trading/suggestion', options)}
-            >
-                <Icon shape="no" />
-                No thanks
-            </button>
+            </div>
         </section>
     );
 }
 
 function Group({ icon, title, note, children }: { icon: Shape; title: string; note: string; children: ReactNode }) {
     return (
-        <section className="group" aria-label={title}>
-            <h2>
-                <Icon shape={icon} />
-                {title}
-            </h2>
-            <p className="note">{note}</p>
+        <section className="panel group" aria-label={title}>
+            <header>
+                <h2>
+                    <Icon shape={icon} />
+                    {title}
+                </h2>
+                <p className="note">{note}</p>
+            </header>
             {children}
         </section>
     );
@@ -539,7 +554,7 @@ function Coins({ draft, setDraft, errors, coins }: Editing & { coins: Choice[] }
 
 function Orders({ orders }: { orders: Order[] }) {
     return (
-        <section className="automatic-orders" aria-labelledby="orders">
+        <section className="panel automatic-orders" aria-labelledby="orders">
             <h2 id="orders">
                 <Icon shape="history" />
                 What it has done
@@ -547,18 +562,18 @@ function Orders({ orders }: { orders: Order[] }) {
             <ul className="cards">
                 {orders.map(({ id, time, side, coin, name, amount, why, note }) => (
                     <li key={id} className="card" style={coinTone(coin)}>
-                        <p className="what">
-                            <Coin code={coin} />
+                        <Coin code={coin} />
+                        <b>
                             {amount
                                 ? `${side === 'buy' ? 'Bought' : 'Sold'} ${amount} of ${name}`
                                 : `${side === 'buy' ? 'Buying' : 'Selling'} ${name}. Waiting for Kraken`}
-                        </p>
-                        <p className="note">
+                        </b>
+                        <time className="end">
                             {date(time)}, {when(time, { hour: '2-digit', minute: '2-digit' })}
-                        </p>
+                        </time>
                         <p>{why}</p>
                         {note && (
-                            <p>
+                            <p className="note">
                                 <Icon shape="robot" />
                                 {note}
                             </p>
@@ -572,7 +587,7 @@ function Orders({ orders }: { orders: Order[] }) {
 
 function HowItWorks({ cap }: { cap: number | null }) {
     return (
-        <details className="how">
+        <details className="panel how">
             <Summary icon="help">What it can&apos;t do</Summary>
             <ul>
                 <li>It can&apos;t promise a gain. These settings only limit how much it can lose.</li>

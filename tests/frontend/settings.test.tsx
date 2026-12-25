@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { coinTone, contrast, lighten, original, palette, textOn } from '../../resources/js/colours';
+import { coinTone, contrast, darken, lighten, original, palette, textOn } from '../../resources/js/colours';
 import Settings from '../../resources/js/pages/Settings';
 import SignInCode from '../../resources/js/pages/SignInCode';
 import TwoFactor, { type Props } from '../../resources/js/pages/TwoFactor';
@@ -21,15 +21,21 @@ describe('colours', () => {
     it('stay readable whatever someone picks', () => {
         for (const colour of [...everything, ...Object.values(original)]) {
             expect(contrast(textOn(colour), colour), colour).toBeGreaterThanOrEqual(4.5);
-            for (const surface of ['#081a26', '#0f2a3b', '#17384b', '#1c3247']) {
+            for (const surface of ['#161c22', '#1c242b', '#2b3640']) {
                 expect(contrast(lighten(colour), surface), `${colour} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+            }
+            for (const surface of ['#ffffff', '#fbfcfd', '#edf3f6', '#e4ecf0']) {
+                expect(contrast(darken(colour), surface), `${colour} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+                expect(contrast(darken(colour, 3), surface), `${colour} on ${surface}`).toBeGreaterThanOrEqual(3);
             }
         }
     });
 
-    it('are only lightened when they need it', () => {
+    it('are only changed when they need it', () => {
         expect(lighten('#ffd34d')).toBe('#ffd34d');
         expect(lighten('#000000')).not.toBe('#000000');
+        expect(darken('#6a11cb')).toBe('#6a11cb');
+        expect(darken('#ffffff')).not.toBe('#ffffff');
     });
 
     it('start with the original ones and take on what was chosen', () => {
@@ -57,6 +63,17 @@ describe('settings page', () => {
         }
         expect(page).toContain('value="#123456"');
         expect(page).toContain('Use the original colours');
+    });
+
+    it('starts by matching the device, and offers light and dark', () => {
+        const page = renderToStaticMarkup(<Settings colours={null} />);
+        const switched = page.slice(page.indexOf('Light or dark'), page.indexOf('Colours'));
+        expect(switched.match(/aria-pressed="[a-z]+"/g)).toEqual([
+            'aria-pressed="true"',
+            'aria-pressed="false"',
+            'aria-pressed="false"',
+        ]);
+        expect(switched.indexOf('Match this device')).toBeLessThan(switched.indexOf('Dark'));
     });
 
     it('has nothing to save or undo at first', () => {

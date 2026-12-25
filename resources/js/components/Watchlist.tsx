@@ -38,10 +38,18 @@ export default function Watchlist({
 
     return (
         <section className="panel markets" aria-label="Markets">
-            <h2>
-                <Icon shape="watch" />
-                Markets
-            </h2>
+            <header>
+                <h2>
+                    <Icon shape="watch" />
+                    Markets
+                </h2>
+                {canChange && (
+                    <button className="plain" onClick={() => setChoosing(true)}>
+                        <Icon shape="choose" />
+                        Choose markets
+                    </button>
+                )}
+            </header>
             {canChange ? (
                 <div className="switch" role="group" aria-label="Currency to trade in">
                     {currencies.map((one) => (
@@ -71,12 +79,6 @@ export default function Watchlist({
                     </li>
                 ))}
             </ul>
-            {canChange && (
-                <button className="quiet" onClick={() => setChoosing(true)}>
-                    <Icon shape="choose" />
-                    Choose markets
-                </button>
-            )}
             {choosing && (
                 <Picker
                     currency={currency}
@@ -99,8 +101,10 @@ export function Row({ quote, currency }: { quote: Quote; currency: string }) {
     const label = (
         <span className="coin" style={coinTone(code)}>
             <Coin code={code} />
-            <b>{name}</b>
-            {name !== ticker(code) && <small>{ticker(code)}</small>}
+            <span className="name">
+                <b>{name}</b>
+                {name !== ticker(code) && <small>{ticker(code)}</small>}
+            </span>
         </span>
     );
     if (!available || quote.price === null) {
@@ -123,21 +127,23 @@ export function Row({ quote, currency }: { quote: Quote; currency: string }) {
                 {change !== null && <Move change={change} />}
             </span>
             {high !== null && low !== null && (
-                <span className="range">
-                    <span className="track" aria-hidden="true">
-                        <i style={{ left: `${place(quote.price, low, high)}%` }} />
+                <>
+                    <Track price={quote.price} low={low} high={high} />
+                    <span className="sr-only">
+                        Lowest today {show(low)}, highest today {show(high)}
                     </span>
-                    <span>
-                        <span className="sr-only">Lowest today </span>
-                        {show(low)}
-                    </span>
-                    <span>
-                        <span className="sr-only">Highest today </span>
-                        {show(high)}
-                    </span>
-                </span>
+                </>
             )}
         </>
+    );
+}
+
+/** The same place, drawn as a mark on a line. */
+export function Track({ price, low, high }: { price: number; low: number; high: number }) {
+    return (
+        <span className="track" aria-hidden="true">
+            <i style={{ left: `${place(price, low, high)}%` }} />
+        </span>
     );
 }
 
@@ -156,7 +162,7 @@ export function Move({ change }: { change: number }) {
         <span className={`move ${change > 0 ? 'rose' : 'fell'}`}>
             <Icon shape={change > 0 ? 'rising' : 'falling'} />
             <span className="sr-only">{change > 0 ? 'Up ' : 'Down '}</span>
-            {size}% today
+            {size}%<span className="today"> today</span>
         </span>
     );
 }

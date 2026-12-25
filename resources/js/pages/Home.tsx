@@ -215,6 +215,9 @@ export default function Home(props: Props) {
                     <span className={real ? 'practice real' : 'practice'}>
                         {real ? 'Real money' : 'Practice money'}
                     </span>
+                    <Link className="plain roomy" href="/whats-new">
+                        What&apos;s new
+                    </Link>
                     <Link className="plain" href="/settings/appearance">
                         Settings
                     </Link>
@@ -279,6 +282,9 @@ export default function Home(props: Props) {
             </main>
 
             <footer className="wide">
+                <p>
+                    <Link href="/whats-new">What&apos;s new in Breakwater</Link>
+                </p>
                 <p>
                     {!real && 'No real money is being used. '}Prices come from Kraken
                     {pots.length > 0 && ', and each practice trade includes an estimated fee'}.

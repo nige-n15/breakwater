@@ -1,0 +1,27 @@
+import type { Colours } from '../colours';
+import SubPage from '../components/SubPage';
+import { date } from '../format';
+
+export interface Release {
+    version: string;
+    day: string;
+    name: string;
+    /** HTML the server makes from CHANGELOG.md. */
+    notes: string;
+}
+
+export default function WhatsNew({ colours, releases }: { colours: Colours | null; releases: Release[] }) {
+    return (
+        <SubPage colours={colours} title="What's new">
+            {releases.map(({ version, day, name, notes }) => (
+                <article key={version} className="release">
+                    <h2>{name}</h2>
+                    <p>
+                        <time dateTime={day}>{date(Date.parse(day) / 1000)}</time>, version {version}
+                    </p>
+                    <div dangerouslySetInnerHTML={{ __html: notes }} />
+                </article>
+            ))}
+        </SubPage>
+    );
+}

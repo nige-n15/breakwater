@@ -8,6 +8,7 @@ pub mod markets;
 pub mod posts;
 pub mod questions;
 pub mod recovery_codes;
+pub mod releases;
 pub mod session;
 pub mod settings;
 pub mod sign_in_code;

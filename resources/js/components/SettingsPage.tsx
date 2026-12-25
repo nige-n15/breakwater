@@ -1,8 +1,8 @@
 import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import { palette, type Colours } from '../colours';
-import Edition from './Edition';
+import type { Colours } from '../colours';
+import SubPage from './SubPage';
 
 const pages = [
     { href: '/settings/appearance', name: 'Appearance' },
@@ -18,28 +18,19 @@ export default function SettingsPage({
     current: string;
     children: ReactNode;
 }) {
+    const tabs = (
+        <nav className="tabs" aria-label="Settings">
+            {pages.map(({ href, name }) => (
+                <Link key={href} href={href} aria-current={href === current ? 'page' : undefined}>
+                    {name}
+                </Link>
+            ))}
+        </nav>
+    );
+
     return (
-        <div className="page" style={palette(colours)}>
-            <div className="deep">
-                <header className="wide top">
-                    <b className="brand">Breakwater</b>
-                    <Edition />
-                    <Link className="plain back" href="/">
-                        Back
-                    </Link>
-                </header>
-                <div className="wide intro">
-                    <h1>Settings</h1>
-                    <nav className="tabs" aria-label="Settings">
-                        {pages.map(({ href, name }) => (
-                            <Link key={href} href={href} aria-current={href === current ? 'page' : undefined}>
-                                {name}
-                            </Link>
-                        ))}
-                    </nav>
-                </div>
-            </div>
-            <main className="wide appearance">{children}</main>
-        </div>
+        <SubPage colours={colours} title="Settings" tabs={tabs}>
+            {children}
+        </SubPage>
     );
 }

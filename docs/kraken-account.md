@@ -41,16 +41,17 @@ The rule and the practice pots move below it, and only show if they have been st
 | `BalanceEx` | Balances. Free to use = `balance + credit - credit_used - hold_trade` | Query funds |
 | `OpenOrders` | Open orders | Query open orders & trades |
 | `TradesHistory` | Trades, up to 100 a page, using `cursor` | Query closed orders & trades |
+| `QueryOrders` | What was behind each trade, up to 50 orders at a time, once each | Query closed orders & trades |
 
 A view-only key with these three permissions is enough. `check_key` stays strict for trading, so viewing gets its own check: it refuses a key that can withdraw, deposit or use Earn.
 
 **Details to get right**
 
-- **Rate limit.** Kraken's lowest tier allows a count of 15, falling by 0.33 a second. One full refresh costs 4. Keep each refresh for 30 seconds and share it between everyone, the page and the assistant.
+- **Rate limit.** Kraken's lowest tier allows a count of 15, falling by 0.33 a second. One full refresh costs 4, or 5 when there are new trades to explain. Keep each refresh for 30 seconds and share it between everyone, the page and the assistant.
 - **Nonces.** Kraken refuses a request whose nonce is lower than the last. Two calls at once can arrive out of order, so private calls must go one at a time.
 - **Any asset.** `balance()` only knows pounds and Bitcoin today. Read all of them. Kraken adds endings such as `.F`, `.B`, `.S` and `.M` for coins earning rewards: group them with the main coin and say which part can't be traded directly.
-- **Values.** Use the pound price, or the dollar price converted if there is none. If neither exists, show the amount and "value not known". Never count it as zero without saying so.
-- **Profit and loss.** Work it out only when the trade history explains the whole holding. Coins sent in from elsewhere have no known cost, so say that instead of guessing.
+- **Values.** Use the pound price, or the dollar price converted if there is none. If neither exists, show the amount and "No price". Never count it as zero without saying so.
+- **Profit and loss.** Go back through the trades to when none of the coin was held, and count from there, so an old gap doesn't matter. Coins sent in from elsewhere have no known cost, so leave it out instead of guessing. If some were sent away, the oldest are taken to have gone first.
 - **Failures.** If Kraken can't be reached, show the last good figures with their time and a clear warning.
 
 **Assistant.** `look_at_accounts` and `look_at_orders` also return the Kraken account. Holdings and trades are then sent to Anthropic when someone asks a question, so the note in the Ask panel must say so.

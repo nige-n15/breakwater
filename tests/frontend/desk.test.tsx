@@ -5,6 +5,7 @@ import type { Fill } from '../../resources/js/components/Account';
 import Briefings, { type Briefing, question } from '../../resources/js/components/Briefing';
 import { Legend, lineTitle, marks } from '../../resources/js/components/Chart';
 import type { Watch } from '../../resources/js/components/Desk';
+import { type Post, PostList } from '../../resources/js/components/Posts';
 import Watchlist, { find, place, Row } from '../../resources/js/components/Watchlist';
 import { type Candle, price, type Quote, ticker } from '../../resources/js/markets';
 
@@ -17,6 +18,7 @@ const watch: Watch = {
     coins: ['XBT', 'ETH'],
     commenting: true,
     canComment: true,
+    canShowPosts: true,
 };
 const bitcoin: Quote = {
     code: 'XBT',
@@ -96,7 +98,7 @@ describe('chart', () => {
         [1000, 1, 2, 0.5, 1.5, 10],
         [2000, 1.5, 3, 1, 2, 10],
     ];
-    const fill = (time: number, side: string) => ({ time, side }) as Fill;
+    const fill = (time: number, side: string, origin: Fill['origin'] = null) => ({ time, side, origin }) as Fill;
 
     it("puts the person's trades on the candle they happened in", () => {
         const found = marks([fill(2500, 'sell'), fill(1999, 'buy'), fill(1000, 'buy'), fill(999, 'buy')], candles);
@@ -105,6 +107,11 @@ describe('chart', () => {
             [2000, 'You sold', 'arrowDown'],
         ]);
         expect(marks([fill(1000, 'buy')], [])).toEqual([]);
+    });
+
+    it('keeps automatic trades apart from the ones a person made', () => {
+        const trades = [fill(1000, 'sell', 'stop-loss'), fill(1001, 'sell', 'outside'), fill(1002, 'sell', 'rule')];
+        expect(marks(trades, candles).map(({ text }) => text)).toEqual(['Auto sold ×2', 'You sold']);
     });
 
     it('names the lines for waiting orders', () => {
@@ -163,13 +170,7 @@ describe('market assistant', () => {
 
     it('treats nothing to do as a good answer', () => {
         const page = plain(panel([briefing]));
-        for (const words of [
-            'Falling',
-            'Bitcoin slipped back.',
-            'Nothing to do',
-            'a good answer',
-            "isn't financial advice",
-        ]) {
+        for (const words of ['Falling', 'Bitcoin slipped back.', 'Nothing to do', "isn't financial advice"]) {
             expect(page).toContain(words);
         }
         expect(page).not.toContain('Ask about this');
@@ -177,10 +178,10 @@ describe('market assistant', () => {
 
     it('gives the reason and the risk of every idea, and says who has to place it', () => {
         const page = plain(panel([{ ...briefing, ideas: [idea] }]));
-        for (const words of [idea.title, idea.detail, idea.why, idea.risk, 'What could go wrong', 'Ask about this']) {
+        for (const words of [idea.title, idea.detail, idea.why, idea.risk, 'Risk:', 'Ask about this']) {
             expect(page).toContain(words);
         }
-        expect(page).toContain("Breakwater can't place them");
+        expect(page).toContain("Breakwater can't place these");
         expect(page).not.toContain('Nothing to do');
         expect(question(idea)).toContain('From $43,000.00 to $46,000.00.');
         expect(question({ ...idea, why: 'x'.repeat(2000) })).toHaveLength(1000);
@@ -188,7 +189,7 @@ describe('market assistant', () => {
 
     it('credits the mood figure right beside it', () => {
         const page = panel([briefing]);
-        expect(plain(page)).toContain('13 out of 100, extreme fear');
+        expect(plain(page)).toContain('Fear &amp; Greed Index13, extreme fear');
         expect(page).toContain('href="https://alternative.me/crypto/fear-and-greed-index/"');
         expect(panel([{ ...briefing, sentiment: null }])).not.toContain('alternative.me');
     });
@@ -196,7 +197,7 @@ describe('market assistant', () => {
     it('hides ideas once prices have had time to move', () => {
         const old = { ...briefing, time: now - 3 * 3600, ideas: [idea] };
         const page = plain(panel([old]));
-        expect(page).toContain('This is from 3 hours ago');
+        expect(page).toContain('Written 3 hours ago');
         expect(page).toContain('A new comment is on its way.');
         expect(page).not.toMatch(/Move your stop-loss up|Nothing to do/);
         expect(plain(panel([old], { commenting: false }))).not.toContain('on its way');
@@ -213,10 +214,50 @@ describe('market assistant', () => {
     it('says why there is nothing yet, and lets only full-access people pause it', () => {
         expect(plain(panel([]))).toContain('in a minute or two');
         expect(plain(panel([], { commenting: false }))).toContain('Comments are paused');
-        expect(plain(panel([], { canComment: false }))).toContain('once Kraken and Claude are both connected');
+        expect(plain(panel([], { canComment: false }))).toContain('once Kraken and Claude are connected');
         expect(panel([])).toContain('Pause comments');
         expect(panel([], { commenting: false })).toContain('Start comments');
         expect(panel([], {}, false)).not.toContain('Pause comments');
         expect(panel([], { canComment: false })).not.toMatch(/Pause comments|Start comments/);
+    });
+});
+
+describe('posts', () => {
+    const post = (id: string): Post => ({
+        id,
+        time: 1_781_083_200,
+        name: 'Example News',
+        username: 'examplenews',
+        picture: null,
+        parts: [
+            { text: 'Fees & <b>prices</b> ', link: null },
+            { text: 'example.com/story', link: 'https://t.co/abc' },
+        ],
+    });
+    const list = (posts: Post[] | null, more = {}) =>
+        renderToStaticMarkup(<PostList posts={posts} connected failed={false} {...more} />);
+
+    it('shows each post as written, with links to X', () => {
+        const html = list([post('1')]);
+        expect(html).toContain('Fees &amp; &lt;b&gt;prices&lt;/b&gt; ');
+        expect(html).toContain('href="https://t.co/abc"');
+        expect(html).toContain('href="https://x.com/examplenews"');
+        expect(html).toContain('href="https://x.com/examplenews/status/1"');
+        expect(plain(html)).toContain('10 Jun, 10:20 · View on X');
+        expect(plain(html)).toContain('From news sites. Not advice.');
+        expect(html).not.toContain('More posts');
+    });
+
+    it('folds away all but the newest three', () => {
+        const [shown, folded] = list(['1', '2', '3', '4'].map(post)).split('More posts');
+        expect(shown).toContain('/status/3"');
+        expect(shown).not.toContain('/status/4"');
+        expect(folded).toContain('/status/4"');
+    });
+
+    it('says why there are none', () => {
+        expect(list(null, { connected: false })).toContain('once X is connected');
+        expect(plain(list(null, { failed: true }))).toContain("X can't be reached just now.");
+        expect(list([])).toContain('Nothing about your coins this week.');
     });
 });

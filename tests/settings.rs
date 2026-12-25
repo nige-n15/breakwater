@@ -117,6 +117,7 @@ async fn a_tighter_loss_limit_cannot_sell_everything_by_surprise(app: Applicatio
         id: 1,
         buying: true,
         stopped: false,
+        asked_to_stop: false,
         halted: None::<String>,
         problem: None::<String>,
         capital: 200 * SCALE,

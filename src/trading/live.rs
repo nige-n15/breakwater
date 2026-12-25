@@ -82,6 +82,7 @@ pub async fn start() -> laravel::Result<()> {
         update!(fund {
             buying: true,
             stopped: false,
+            asked_to_stop: false,
             floor_from: floor_from
         })
         .await?;
@@ -98,6 +99,7 @@ async fn open() -> laravel::Result<()> {
         id: 1,
         buying: true,
         stopped: false,
+        asked_to_stop: false,
         halted: None::<String>,
         problem: None::<String>,
         capital: capital,
@@ -127,7 +129,8 @@ pub async fn stop() -> laravel::Result<()> {
     let mut fund = started().await?;
     update!(fund {
         buying: false,
-        stopped: true
+        stopped: true,
+        asked_to_stop: true
     })
     .await?;
 
@@ -297,6 +300,7 @@ async fn decide(
 
     create!(Order {
         client_id: ticket.client_id,
+        asked: stopped && fund.asked_to_stop,
         side: ticket.side,
         state: "sent",
         volume: ticket.volume,

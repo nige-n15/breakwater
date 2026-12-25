@@ -1,4 +1,9 @@
+import type { ReactNode } from 'react';
+
+import { coinTone } from '../colours';
 import { date, pounds, when } from '../format';
+import { ticker } from '../markets';
+import Icon, { type Shape } from './Icon';
 
 interface Asset {
     code: string;
@@ -21,10 +26,15 @@ export interface OpenOrder {
     filled: number;
     price: number | null;
     limit: number | null;
+    /** What it could trade at now. */
+    now: number | null;
     borrowed: boolean;
     placed: number;
     text: string;
 }
+
+/** What was behind a trade. Kraken doesn't say whether `outside` was by hand or another app. */
+export type Origin = 'rule' | 'asked' | 'bot' | 'stop-loss' | 'take-profit' | 'liquidation' | 'outside';
 
 export interface Fill {
     id: string;
@@ -37,6 +47,8 @@ export interface Fill {
     price: number;
     cost: number;
     fee: number;
+    /** Null until Kraken has been asked. */
+    origin: Origin | null;
 }
 
 export interface KrakenAccount {
@@ -60,8 +72,14 @@ export function money(value: number, currency: string) {
         return `${amount(value)} ${currency}`.trim();
     }
     const small = value > 0 && value < 1 ? { maximumSignificantDigits: 4 } : {};
-    return value.toLocaleString('en-GB', { style: 'currency', currency, ...small });
+    return value.toLocaleString('en-GB', { style: 'currency', currency, currencyDisplay: 'narrowSymbol', ...small });
 }
+
+/** What was paid or charged, in whole pennies unless it is less than one. */
+const sum = (value: number, currency: string) =>
+    value >= 0.01 && cash.includes(currency)
+        ? value.toLocaleString('en-GB', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
+        : money(value, currency);
 
 export function accountProblems(account: KrakenAccount | null) {
     if (!account?.problem && !account?.stale) {
@@ -75,26 +93,50 @@ export function accountProblems(account: KrakenAccount | null) {
     ];
 }
 
-export function describe(order: OpenOrder) {
+/** What a waiting order is waiting for, in as few words as will do. */
+export function terms(order: OpenOrder): {
+    icon: Shape;
+    title: string;
+    price: string | null;
+    or?: string;
+    more?: string;
+} {
     const buying = order.side === 'buy';
-    const what = `${buying ? 'Buy' : 'Sell'} ${amount(order.amount)} ${order.name}`;
+    const what = `${buying ? 'Buy' : 'Sell'} ${order.name}`;
     const price = order.price === null ? null : money(order.price, order.quote);
     const limit = order.limit === null ? null : money(order.limit, order.quote);
     const [kind, limited] = order.kind.endsWith('-limit') ? [order.kind.slice(0, -6), true] : [order.kind, false];
     const rises = kind === 'stop-loss' ? buying : !buying;
 
     if (kind === 'limit' && price) {
-        return `${what} at ${price} or ${buying ? 'less' : 'more'}.`;
+        return { icon: rises ? 'up' : 'down', title: `${what} at`, price, or: buying ? 'or less' : 'or more' };
     }
     if (kind === 'market') {
-        return `${what} at the next price.`;
+        return { icon: 'clock', title: `${what} at the next price`, price: null };
     }
     if ((kind === 'stop-loss' || kind === 'take-profit') && price && (!limited || limit)) {
-        const worst = limited ? `, for ${limit} or ${buying ? 'less' : 'more'}` : '';
-        return `${what} if the price ${rises ? 'rises' : 'falls'} to ${price}${worst}.`;
+        return {
+            icon: kind === 'stop-loss' ? 'shield' : rises ? 'up' : 'down',
+            title: `${what} if it ${rises ? 'rises' : 'falls'} to`,
+            price,
+            ...(limited && { more: `for ${limit} or ${buying ? 'less' : 'more'}` }),
+        };
     }
-    return `${what}. Kraken describes it as "${order.text}".`;
+    return { icon: 'clock', title: what, price: null, more: `Kraken calls it "${order.text}"` };
 }
+
+const origins: Record<Origin, { icon: Shape; label: string }> = {
+    rule: { icon: 'auto', label: 'Automatic: Breakwater' },
+    bot: { icon: 'auto', label: 'Automatic: Kraken' },
+    'stop-loss': { icon: 'auto', label: 'Automatic: stop-loss' },
+    'take-profit': { icon: 'auto', label: 'Automatic: take-profit' },
+    liquidation: { icon: 'auto', label: 'Automatic: closed by Kraken' },
+    asked: { icon: 'talk', label: 'You asked Breakwater' },
+    outside: { icon: 'person', label: 'Placed on Kraken' },
+};
+
+/** Whether a trade happened by itself, rather than a person choosing that moment. */
+export const isAutomatic = ({ origin }: Pick<Fill, 'origin'>) => origin !== null && origins[origin].icon === 'auto';
 
 /** Worth under a pound, with nothing riding on it. */
 function isLeftover({ value, inOrders }: Asset) {
@@ -104,85 +146,59 @@ function isLeftover({ value, inOrders }: Asset) {
 export default function Account({ account: { assets, orders, trades } }: { account: KrakenAccount }) {
     const main = assets.filter((asset) => !isLeftover(asset));
     const leftovers = main.length ? assets.filter(isLeftover) : [];
+    const foreign = trades.some((trade) => trade.quote !== 'GBP');
 
     return (
         <div className="wide ledger">
             <section>
-                <h2>What you have on Kraken</h2>
+                <h2>What you own</h2>
                 {assets.length ? (
-                    <ul className="holdings">
+                    <ul className="cards">
                         {(main.length ? main : assets).map((asset) => (
-                            <Holding key={asset.code} asset={asset} />
+                            <Holding key={asset.code} asset={asset} foreign={foreign} />
                         ))}
                     </ul>
                 ) : (
                     <p>This account is empty.</p>
                 )}
                 {leftovers.length > 0 && (
-                    <details className="leftovers">
+                    <details className="more">
                         <summary>
-                            <span>
-                                {leftovers.length} small leftover{leftovers.length > 1 && 's'}
-                            </span>
-                            <span>{pounds(leftovers.reduce((sum, { value }) => sum + (value ?? 0), 0))}</span>
+                            {leftovers.length} small leftover{leftovers.length > 1 && 's'}, worth{' '}
+                            {pounds(leftovers.reduce((sum, { value }) => sum + (value ?? 0), 0))}
                         </summary>
-                        <ul className="holdings">
-                            {leftovers.map((asset) => (
-                                <Holding key={asset.code} asset={asset} />
+                        <dl>
+                            {leftovers.map(({ code, name, amount: held, value }) => (
+                                <div key={code}>
+                                    <dt>{cash.includes(code) ? name : `${amount(held)} ${ticker(code)}`}</dt>
+                                    <dd>{value !== null && value < 0.01 ? 'Under 1p' : pounds(value ?? 0)}</dd>
+                                </div>
                             ))}
-                        </ul>
+                        </dl>
                     </details>
-                )}
-                {assets.some((asset) => asset.value === null) && (
-                    <p className="note">The total leaves out anything whose value isn&apos;t known.</p>
-                )}
-                {trades.some((trade) => trade.quote !== 'GBP') && (
-                    <p className="note">
-                        What you paid in other currencies is turned into pounds at that day&apos;s rate, so gains and
-                        losses are close, not exact.
-                    </p>
                 )}
             </section>
 
             <section>
-                <h2>Orders waiting</h2>
+                <h2>Waiting orders</h2>
                 {orders.length ? (
-                    <ul className="holdings">
+                    <ul className="cards">
                         {orders.map((order) => (
-                            <li key={order.id}>
-                                <b>{describe(order)}</b>
-                                <p className="note">
-                                    Placed on {date(order.placed)}.
-                                    {order.filled > 0 && ` ${amount(order.filled)} done so far.`}
-                                    {order.borrowed && ' It uses borrowed money, so it can lose more than you put in.'}
-                                </p>
-                            </li>
+                            <Waiting key={order.id} order={order} />
                         ))}
                     </ul>
                 ) : (
-                    <p>Nothing is waiting to buy or sell.</p>
+                    <p>None.</p>
                 )}
             </section>
 
             <section>
-                <h2>Your latest trades</h2>
-                {trades.length ? (
-                    <ol className="holdings">
-                        {trades.slice(0, NEWEST).map((trade) => (
-                            <Traded key={trade.id} trade={trade} />
-                        ))}
-                    </ol>
-                ) : (
-                    <p>No trades yet.</p>
-                )}
+                <h2>Latest trades</h2>
+                {trades.length ? <Trades trades={trades.slice(0, NEWEST)} /> : <p>None yet.</p>}
                 {trades.length > NEWEST && (
-                    <details className="leftovers">
+                    <details className="more">
                         <summary>Older trades</summary>
-                        <ol className="holdings">
-                            {trades.slice(NEWEST).map((trade) => (
-                                <Traded key={trade.id} trade={trade} />
-                            ))}
-                        </ol>
+                        <Trades trades={trades.slice(NEWEST)} />
                     </details>
                 )}
             </section>
@@ -190,42 +206,137 @@ export default function Account({ account: { assets, orders, trades } }: { accou
     );
 }
 
-function Traded({ trade }: { trade: Fill }) {
+export function Coin({ code }: { code: string }) {
+    const signs: Record<string, ReactNode> = {
+        GBP: '£',
+        USD: '$',
+        EUR: '€',
+        XBT: <Icon shape="bitcoin" />,
+        ETH: <Icon shape="ethereum" />,
+    };
     return (
-        <li>
-            <time>{date(trade.time)}</time>
-            <p>
-                {`${trade.side === 'buy' ? 'Bought' : 'Sold'} ${amount(trade.amount)} ${trade.name} for ${money(trade.cost, trade.quote)}, at ${money(trade.price, trade.quote)} each. The fee was ${money(trade.fee, trade.quote)}.`}
+        <span className="badge" aria-hidden="true">
+            {signs[code] ?? ticker(code).slice(0, 1)}
+        </span>
+    );
+}
+
+function Holding({ asset, foreign }: { asset: Asset; foreign: boolean }) {
+    const { code, name, value, paid, inOrders, locked } = asset;
+    const isCash = cash.includes(code);
+    const show = (value: number) => (isCash ? money(value, code) : `${amount(value)} ${ticker(code)}`);
+    const free = Math.max(0, asset.amount - inOrders - locked);
+
+    return (
+        <li className="card own" style={coinTone(code)}>
+            <p className="what">
+                <Coin code={code} />
+                {name}
             </p>
+            <p className="figure">{value === null ? 'No price' : pounds(value)}</p>
+            {value !== null && paid !== null && <Gain made={value - paid} paid={paid} />}
+            {code !== 'GBP' && (
+                <p className="sides">
+                    <span>{show(asset.amount)}</span>
+                    {paid !== null && (
+                        <span>
+                            {foreign ? 'Cost about' : 'Cost'} {pounds(paid)}
+                        </span>
+                    )}
+                </p>
+            )}
+            {value === null && <p>Not in your total</p>}
+            {inOrders > 0 && (
+                <div className="tied">
+                    <div className="bar" aria-hidden="true">
+                        <i style={{ width: `${Math.min(100, (100 * inOrders) / asset.amount)}%` }} />
+                    </div>
+                    {free > 0 ? (
+                        <p>
+                            <span>{show(inOrders)} in orders</span> <span>{show(free)} free</span>
+                        </p>
+                    ) : (
+                        <p>{locked > 0 ? `${show(inOrders)} in orders` : 'All in orders'}</p>
+                    )}
+                </div>
+            )}
+            {locked > 0 && <p>{show(locked)} staked or on hold</p>}
         </li>
     );
 }
 
-function Holding({ asset }: { asset: Asset }) {
-    const isCash = cash.includes(asset.code);
-    const show = (value: number) => (isCash ? money(value, asset.code) : amount(value));
-    const change = asset.value === null || asset.paid === null ? null : asset.value - asset.paid;
+function Gain({ made, paid }: { made: number; paid: number }) {
+    if (Math.abs(made) < 0.005) {
+        return <p className="gain">Level</p>;
+    }
+    const percent = paid > 0 ? ` (${((Math.abs(made) / paid) * 100).toFixed(1)}%)` : '';
 
     return (
-        <li>
-            <p className="holding">
-                <span>{asset.name}</span>
-                <span>{asset.value === null ? 'Value not known' : pounds(asset.value)}</span>
+        <p className={`gain ${made > 0 ? 'up' : 'down'}`}>
+            <span aria-hidden="true">{made > 0 ? '▲ ' : '▼ '}</span>
+            {`${made > 0 ? 'Up' : 'Down'} ${pounds(Math.abs(made))}${percent}`}
+        </p>
+    );
+}
+
+function Waiting({ order }: { order: OpenOrder }) {
+    const { icon, title, price, or, more } = terms(order);
+    const coins = `${amount(order.amount)} ${ticker(order.code)}`;
+    const away = order.price && order.now ? Math.abs(order.price / order.now - 1) * 100 : null;
+
+    return (
+        <li className="card" style={coinTone(order.code)}>
+            <p className="what">
+                <span className="badge" aria-hidden="true">
+                    <Icon shape={icon} />
+                </span>
+                {title}
             </p>
-            <p className="note">
-                {asset.code !== 'GBP' && `You hold ${show(asset.amount)}${isCash ? '' : ` ${asset.name}`}. `}
-                {!isCash && asset.paid === null && "What you paid isn't known. "}
-                {asset.inOrders > 0 && `Of that, ${show(asset.inOrders)} is tied up in waiting orders. `}
-                {asset.locked > 0 &&
-                    `Of that, ${show(asset.locked)} is staked, earning rewards or on hold, so you may not be able to use it straight away.`}
+            <p className="sides">
+                <span>
+                    <b className="figure">{price ?? coins}</b> {or}
+                </span>
+                {away !== null && <span>{away.toFixed(1)}% away</span>}
             </p>
-            {change !== null && asset.paid !== null && (
-                <p className={`change ${change >= 0.005 ? 'up' : change <= -0.005 ? 'down' : ''}`}>
-                    {Math.abs(change) < 0.005
-                        ? `Level with the ${pounds(asset.paid)} you paid`
-                        : `${change > 0 ? 'Up' : 'Down'} ${pounds(Math.abs(change))} on the ${pounds(asset.paid)} you paid`}
-                </p>
-            )}
+            {more && <p>{more}</p>}
+            <p className="sides">
+                <span>{order.filled > 0 ? `${amount(order.filled)} of ${coins} done` : price && coins}</span>
+                <time>{date(order.placed)}</time>
+            </p>
+            {order.borrowed && <p>Uses borrowed money, so it can lose more than you put in.</p>}
         </li>
+    );
+}
+
+function Trades({ trades }: { trades: Fill[] }) {
+    return (
+        <ol className="cards">
+            {trades.map(({ id, side, code, name, quote, time, ...trade }) => (
+                <li key={id} className="card trade-card" style={coinTone(code)}>
+                    <span className={side === 'buy' ? 'badge' : 'badge gone-out'} aria-hidden="true">
+                        <Icon shape={side === 'buy' ? 'in' : 'out'} />
+                    </span>
+                    <p className="sides">
+                        <b>
+                            {side === 'buy' ? 'Bought' : 'Sold'} {name}
+                        </b>
+                        <b>{sum(trade.cost, quote)}</b>
+                    </p>
+                    <p>
+                        {amount(trade.amount)} {ticker(code)} at {money(trade.price, quote)}
+                    </p>
+                    <p className="sides">
+                        <time>{date(time)}</time>
+                        <span>{sum(trade.fee, quote)} fee</span>
+                    </p>
+                    {trade.origin && (
+                        <p className={isAutomatic(trade) ? 'origin automatic' : 'origin'}>
+                            <Icon shape={origins[trade.origin].icon} />
+                            {origins[trade.origin].label}
+                        </p>
+                    )}
+                </li>
+            ))}
+        </ol>
     );
 }

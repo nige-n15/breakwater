@@ -1,6 +1,7 @@
-import { router, usePoll } from '@inertiajs/react';
+import { Link, router, usePoll } from '@inertiajs/react';
 import { useState, type ReactNode } from 'react';
 
+import { palette, type Colours } from '../colours';
 import Account, { accountProblems, type KrakenAccount } from '../components/Account';
 import Ask, { type Draft } from '../components/Ask';
 import type { Briefing } from '../components/Briefing';
@@ -77,6 +78,8 @@ export interface Rules {
 }
 
 export interface Props {
+    /** Null until this person chooses some. */
+    colours: Colours | null;
     rules: Rules;
     account: KrakenAccount | null;
     live: Live | null;
@@ -169,7 +172,7 @@ function reason({ account, live, signal, rules, ...practice }: Props) {
     const { buying, stopped } = live ?? practice;
     if (account && !live && !practice.pots.length) {
         return account.checked
-            ? `Real money, last checked at ${when(account.checked, { hour: '2-digit', minute: '2-digit' })}.`
+            ? `Checked at ${when(account.checked, { hour: '2-digit', minute: '2-digit' })}.`
             : 'It will appear here within a minute or two.';
     }
     if (!signal) {
@@ -204,7 +207,7 @@ export default function Home(props: Props) {
     );
 
     return (
-        <div className="page">
+        <div className="page" style={palette(props.colours)}>
             <div className="deep">
                 <header className="wide top">
                     <b className="brand">Breakwater</b>
@@ -212,6 +215,9 @@ export default function Home(props: Props) {
                     <span className={real ? 'practice real' : 'practice'}>
                         {real ? 'Real money' : 'Practice money'}
                     </span>
+                    <Link className="plain" href="/settings/appearance">
+                        Settings
+                    </Link>
                     <button className="plain" onClick={() => router.post('/logout')}>
                         Sign out
                     </button>
@@ -263,9 +269,7 @@ export default function Home(props: Props) {
                 {account && !started ? (
                     <details className="wrap rule">
                         <summary>Automatic trading rule (not running)</summary>
-                        <p>
-                            You don&apos;t need this to look after your own trades. It can be tried with practice money.
-                        </p>
+                        <p>Optional. You can try it with practice money.</p>
                         {start}
                         <Decides {...props} />
                     </details>
@@ -280,12 +284,9 @@ export default function Home(props: Props) {
                     {pots.length > 0 && ', and each practice trade includes an estimated fee'}.
                     {updated && ` Last updated at ${when(updated, { hour: '2-digit', minute: '2-digit' })}.`}
                 </p>
+                <p>Breakwater is independent. Kraken doesn&apos;t make, run or endorse it.</p>
                 <p>
-                    Breakwater is an independent website that connects to your own Kraken account. Kraken doesn&apos;t
-                    make, run or endorse it, and its name belongs to its owner.
-                </p>
-                <p>
-                    Charts are drawn with TradingView Lightweight Charts™. Copyright (c) 2025{' '}
+                    TradingView Lightweight Charts™ Copyright (c) 2025{' '}
                     <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
                         TradingView, Inc.
                     </a>

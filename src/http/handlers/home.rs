@@ -6,8 +6,8 @@ use crate::ai::watcher;
 use crate::models::{Briefing, Control, Desk, DeskTrade, Fund, Order, Pot, Settings, Trade, User, Watch};
 use crate::trading::account::SLIPPAGE;
 use crate::trading::markets::CURRENCIES;
-use crate::trading::portfolio::{self, Asset, Fill, OpenOrder};
-use crate::trading::{CHECK_MINUTES, broker, kraken, pilot};
+use crate::trading::portfolio::{self, Asset, Fill, OpenOrder, Origin};
+use crate::trading::{CHECK_MINUTES, broker, kraken, pilot, posts};
 
 const SCALE: f64 = crate::trading::SCALE as f64;
 
@@ -110,6 +110,8 @@ struct WatchView {
     commenting: bool,
     /// False without a Claude key or a Kraken account.
     can_comment: bool,
+    /// False without a key for X.
+    can_show_posts: bool,
 }
 
 /// The person's own Kraken account. Only there when a key is set.
@@ -150,6 +152,8 @@ struct OpenOrderView {
     filled: f64,
     price: Option<f64>,
     limit: Option<f64>,
+    /// What it could trade at now.
+    now: Option<f64>,
     borrowed: bool,
     placed: i64,
     text: String,
@@ -167,6 +171,7 @@ struct FillView {
     price: f64,
     cost: f64,
     fee: f64,
+    origin: Option<Origin>,
 }
 
 #[laravel::auth::page(home)]
@@ -189,6 +194,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
         "Home",
         props! {
             name => &user.name,
+            colours => &user.colours,
             account => account_view(now).await?,
             watch => watch_view().await?,
             briefings => Briefing::query().order_by(Briefing::id.desc()).limit(6).get().await?,
@@ -273,6 +279,7 @@ async fn watch_view() -> laravel::Result<WatchView> {
         coins: watch.coins.to_vec(),
         commenting: watch.commenting,
         can_comment: watcher::is_set_up(),
+        can_show_posts: posts::is_set_up(),
     })
 }
 
@@ -316,6 +323,7 @@ fn open_order_view(order: OpenOrder) -> OpenOrderView {
         filled: money(order.filled),
         price: order.price.map(money),
         limit: order.limit.map(money),
+        now: order.now.map(money),
         borrowed: order.borrowed,
         placed: order.placed_at,
         id: order.id,
@@ -335,6 +343,7 @@ fn fill_view(trade: Fill) -> FillView {
         price: money(trade.price),
         cost: money(trade.cost),
         fee: money(trade.fee),
+        origin: trade.origin.filter(|origin| *origin != Origin::Unknown),
         id: trade.id,
         code: trade.code,
         name: trade.name,

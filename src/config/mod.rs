@@ -38,3 +38,15 @@ pub struct Pilot {
     #[env("PILOT_FEE_BPS", default = 80)]
     pub fee_bps: i64,
 }
+
+/// Posts from X. No `Debug`, so the key cannot be printed by accident.
+#[derive(Clone, Section)]
+pub struct X {
+    #[env("X_BEARER_TOKEN")]
+    pub key: Option<String>,
+
+    /// Whose posts to show, separated by commas. News sites rather than everyone, because an open
+    /// search for a coin is mostly scams and hype.
+    #[env("X_ACCOUNTS", default = "CoinDesk,TheBlockCo,decryptmedia,blockworks,dlnews")]
+    pub accounts: String,
+}

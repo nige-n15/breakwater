@@ -57,15 +57,9 @@ export default function Briefings({
                     </p>
                 )}
             </header>
-            {!canComment && !latest && (
-                <p>Comments on the market will appear here once Kraken and Claude are both connected.</p>
-            )}
+            {!canComment && !latest && <p>Comments will appear here once Kraken and Claude are connected.</p>}
             {canComment && !latest && !problem && (
-                <p>
-                    {commenting
-                        ? 'The first comment will appear here in a minute or two.'
-                        : 'Comments are paused, so nothing is being checked.'}
-                </p>
+                <p>{commenting ? 'The first comment will appear here in a minute or two.' : 'Comments are paused.'}</p>
             )}
             {problem && commenting && (
                 <p role="status" className="hitch">
@@ -80,7 +74,7 @@ export default function Briefings({
                         <Ideas ideas={latest.ideas} onAsk={onAsk} />
                     ) : (
                         <p className="hitch">
-                            This is from {ago(now - latest.time)}, so any ideas in it are hidden.
+                            Written {ago(now - latest.time)}, so any ideas are hidden.
                             {commenting && canComment && ' A new comment is on its way.'}
                         </p>
                     )}
@@ -104,10 +98,8 @@ export default function Briefings({
             )}
             <footer>
                 <p className="note">
-                    {latest && `Written at ${clock(latest.time)}. `}
-                    {commenting && canComment && 'It looks again about every 10 minutes while this page is open. '}
-                    Claude, an AI, writes this from your account and market prices. It can be wrong, and it isn&apos;t
-                    financial advice.
+                    {latest && `${clock(latest.time)}. `}
+                    By Claude, an AI. It can be wrong, and it isn&apos;t financial advice.
                 </p>
                 {unsaved && (
                     <p role="alert" className="hitch">
@@ -127,10 +119,9 @@ export default function Briefings({
 function Ideas({ ideas, onAsk }: { ideas: Idea[]; onAsk: (question: string) => void }) {
     if (!ideas.length) {
         return (
-            <div className="nothing">
-                <b>Nothing to do</b>
-                <p>Leaving things as they are is a good answer, and the usual one.</p>
-            </div>
+            <p className="nothing">
+                <span aria-hidden="true">✓ </span>Nothing to do
+            </p>
         );
     }
     return (
@@ -144,7 +135,7 @@ function Ideas({ ideas, onAsk }: { ideas: Idea[]; onAsk: (question: string) => v
                             <b>Why:</b> {idea.why}
                         </p>
                         <p>
-                            <b>What could go wrong:</b> {idea.risk}
+                            <b>Risk:</b> {idea.risk}
                         </p>
                         <button className="quiet" onClick={() => onAsk(question(idea))}>
                             Ask about this
@@ -153,8 +144,7 @@ function Ideas({ ideas, onAsk }: { ideas: Idea[]; onAsk: (question: string) => v
                 ))}
             </ul>
             <p>
-                These are only ideas, and there is no hurry. Breakwater can&apos;t place them. If you agree with one, do
-                it yourself on{' '}
+                Breakwater can&apos;t place these. If you agree with one, use{' '}
                 <a href="https://pro.kraken.com/" target="_blank" rel="noreferrer">
                     Kraken
                 </a>
@@ -169,17 +159,20 @@ function Sentiment({ value, label }: { value: number; label: string }) {
     return (
         <div className="sentiment">
             <p>
-                Mood of crypto traders: <b>{value} out of 100</b>, {label.toLowerCase()}
+                <a href="https://alternative.me/crypto/fear-and-greed-index/" target="_blank" rel="noreferrer">
+                    Fear &amp; Greed Index
+                </a>
+                <b>
+                    {value}, {label.toLowerCase()}
+                </b>
             </p>
             <div className="track" aria-hidden="true">
                 <i style={{ left: `${value}%` }} />
             </div>
             <p className="note">
-                0 is fear and 100 is greed. From the{' '}
-                <a href="https://alternative.me/crypto/fear-and-greed-index/" target="_blank" rel="noreferrer">
-                    Fear &amp; Greed Index by alternative.me
-                </a>
-                .
+                <span>0 is fear</span>
+                <span>alternative.me</span>
+                <span>100 is greed</span>
             </p>
         </div>
     );

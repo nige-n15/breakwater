@@ -240,6 +240,13 @@ async fn holding(app: &Application) -> laravel::Result<Exchange> {
     Ok(exchange)
 }
 
+/// Whether each order was asked for by a person, oldest first.
+async fn asked_for() -> laravel::Result<Vec<bool>> {
+    let mut orders = Order::query().get().await?;
+    orders.sort_by_key(|order| order.id);
+    Ok(orders.iter().map(|order| order.asked).collect())
+}
+
 async fn fund() -> laravel::Result<Fund> {
     Fund::find_or_fail(1).await
 }
@@ -449,6 +456,11 @@ async fn sells_everything_at_the_floor_and_stays_out(app: Application) -> larave
     live::tick().await?;
     let fund = self::fund().await?;
     assert_eq!((fund.units, fund.stopped, fund.buying), (0, true, false));
+    assert_eq!(
+        asked_for().await?,
+        [false, false],
+        "nobody asked for the sale at the floor"
+    );
     app.travel(1.day());
     live::tick().await?;
     assert_eq!(exchange.sides(), ["buy", "sell"]);
@@ -703,6 +715,7 @@ async fn without_a_limit_it_can_sell_but_never_buy(app: Application) -> laravel:
         id: 1,
         buying: true,
         stopped: false,
+        asked_to_stop: false,
         halted: None::<String>,
         problem: None::<String>,
         capital: 200 * SCALE,
@@ -801,6 +814,7 @@ async fn the_website_can_stop_real_trading_but_not_start_it(app: Application) ->
         "the page must not show Bitcoin that was just sold"
     );
     assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(asked_for().await?, [false, true], "a person pressed stop");
     app.put("/buying").form([("on", "1")]).acting_as(&owner).await;
     app.travel(1.day());
     live::tick().await?;

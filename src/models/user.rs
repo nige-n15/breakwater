@@ -1,7 +1,29 @@
 use laravel::auth::{Authenticatable, RememberToken};
+use laravel::db;
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use serde::Serialize;
+
+/// The colours one person has chosen for their own pages. `colours.ts` holds the ones we start with.
+/// Rows already saved won't have a colour added here later, so make any new one an `Option`.
+#[laravel::input]
+#[validate(authenticated)]
+#[derive(Clone, Debug, PartialEq, Serialize, db::Json)]
+pub struct Colours {
+    #[validate(required, regex(r"\A#[0-9a-f]{6}\z"), label = "button colour")]
+    pub main: String,
+    #[validate(required, regex(r"\A#[0-9a-f]{6}\z"), label = "assistant colour")]
+    pub accent: String,
+    #[validate(required, regex(r"\A#[0-9a-f]{6}\z"), label = "cash colour")]
+    pub cash: String,
+    #[validate(required, regex(r"\A#[0-9a-f]{6}\z"), label = "Bitcoin colour")]
+    pub bitcoin: String,
+    #[validate(required, regex(r"\A#[0-9a-f]{6}\z"), label = "Ethereum colour")]
+    pub ethereum: String,
+    #[validate(required, regex(r"\A#[0-9a-f]{6}\z"), label = "other coins colour")]
+    pub other: String,
+}
 
 #[model]
 #[derive(Authenticatable)]
@@ -13,8 +35,10 @@ pub struct User {
     pub password: PasswordHash,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
-    /// Can look at everything but change nothing.
+    /// Can look at everything but change only their own colours.
     pub read_only: bool,
+    /// `None` until they choose some.
+    pub colours: Option<Colours>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

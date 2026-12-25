@@ -1,11 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { describe as words, money, type OpenOrder } from '../../resources/js/components/Account';
+import { money, terms, type OpenOrder } from '../../resources/js/components/Account';
 import ChangeSettings, { changes, current, payload } from '../../resources/js/components/ChangeSettings';
 import Home, { type Props } from '../../resources/js/pages/Home';
 
 vi.mock('@inertiajs/react', () => ({
+    Link: 'a',
     router: {},
     usePoll: vi.fn(),
     useHttp: () => ({ processing: false }),
@@ -49,8 +50,16 @@ const rules = {
     real: { size: 25, limit: 200, buySlipPercent: 0.5, sellSlipPercent: 2, buysPerDay: 3 },
 };
 const props: Props = {
+    colours: null,
     rules,
-    watch: { currency: 'USD', currencies: ['GBP', 'USD', 'EUR'], coins: ['XBT'], commenting: true, canComment: true },
+    watch: {
+        currency: 'USD',
+        currencies: ['GBP', 'USD', 'EUR'],
+        coins: ['XBT'],
+        commenting: true,
+        canComment: true,
+        canShowPosts: true,
+    },
     briefings: [],
     account: null,
     desk: null,
@@ -81,6 +90,7 @@ const order: OpenOrder = {
     filled: 0,
     price: 45000,
     limit: null,
+    now: 40000,
     borrowed: false,
     placed: day,
     text: 'sell it',
@@ -108,6 +118,7 @@ const account: NonNullable<Props['account']> = {
             price: 35800,
             cost: 179,
             fee: 1.4,
+            origin: 'stop-loss',
         },
     ],
 };
@@ -152,14 +163,17 @@ describe('home', () => {
             'Real money',
             'You have £270.50 on Kraken.',
             'Bitcoin£190.00',
-            'You hold 0.005 Bitcoin. Of that, 0.002 is tied up in waiting orders.',
-            'Up £9.60 on the £180.40 you paid',
-            "What you paid isn't known.",
-            'Value not known',
-            'The total leaves out',
-            'is staked, earning rewards or on hold',
-            'Sell 0.002 Bitcoin at £45,000.00 or more.',
-            'Bought 0.005 Bitcoin for £179.00, at £35,800.00 each. The fee was £1.40.',
+            '0.005 BTCCost £180.40',
+            'Up £9.60 (5.3%)',
+            '0.002 BTC in orders 0.003 BTC free',
+            'No price',
+            'Not in your total',
+            '3 ODD staked or on hold',
+            'Sell Bitcoin at£45,000.00 or more12.5% away',
+            'Bought Bitcoin£179.00',
+            '0.005 BTC at £35,800.00',
+            '£1.40 fee',
+            'Automatic: stop-loss',
             'Automatic trading rule (not running)',
             'Start the practice run',
         ]) {
@@ -178,7 +192,7 @@ describe('home', () => {
         expect(page).toContain('Kraken Edition');
         expect(page).toContain("Kraken doesn't make, run or endorse it");
         expect(page).toContain('TradingView Lightweight Charts');
-        expect(page.indexOf('Market assistant')).toBeLessThan(page.indexOf('What you have on Kraken'));
+        expect(page.indexOf('Market assistant')).toBeLessThan(page.indexOf('What you own'));
     });
 
     it('folds small leftovers into one line but keeps anything tied up in an order', () => {
@@ -190,16 +204,27 @@ describe('home', () => {
             { ...dust, code: 'CCC', name: 'Busy', inOrders: 3 },
         ];
         const page = text({ account: { ...account, assets } });
-        expect(page).toContain('2 small leftovers£0.31');
+        expect(page).toContain('2 small leftovers, worth £0.31');
         expect(page.indexOf('Busy')).toBeLessThan(page.indexOf('small leftovers'));
         // With nothing else there, they are the account.
         expect(text({ account: { ...account, assets: [{ ...dust, code: 'AAA' }] } })).not.toContain('small leftover');
     });
 
-    it('says how costs in other currencies are worked out, only when there are some', () => {
-        expect(text({ account })).not.toContain("that day's rate");
+    it('says a cost is approximate when it was paid in another currency', () => {
+        expect(text({ account })).not.toContain('Cost about');
         const trades = [{ ...account.trades[0], quote: 'USD' }];
-        expect(text({ account: { ...account, trades } })).toContain("turned into pounds at that day's rate");
+        expect(text({ account: { ...account, trades } })).toContain('Cost about £180.40');
+    });
+
+    it('shows a loss, a level result and coins that are all tied up', () => {
+        const [bitcoin] = account.assets;
+        const holding = (more: object) =>
+            text({ ...nothing, account: { ...account, assets: [{ ...bitcoin, ...more }] } });
+        expect(holding({ paid: 200 })).toContain('Down £10.00 (5.0%)');
+        expect(holding({ paid: 190 })).toContain('Level');
+        expect(holding({ inOrders: 0.005 })).toContain('All in orders');
+        expect(holding({ paid: null })).not.toMatch(/Up £|Down £|Cost|NaN/);
+        expect(holding({ inOrders: 0 })).not.toMatch(/in orders|free/);
     });
 
     it('says when the Kraken account is loading, empty or out of date', () => {
@@ -208,7 +233,8 @@ describe('home', () => {
         expect(text({ ...nothing, account: waiting })).not.toContain('This account is empty');
         const empty = text({ ...nothing, account: { ...waiting, checked: day } });
         expect(empty).toContain('This account is empty.');
-        expect(empty).toContain('Nothing is waiting to buy or sell.');
+        expect(empty).toContain('Waiting ordersNone.');
+        expect(empty).toContain('Latest tradesNone yet.');
         const old = text({ account: { ...account, stale: true, problem: 'Kraken is closed' } });
         expect(old).toContain("Your Kraken account couldn't be updated. These figures are from 10 June");
         expect(old).toContain('The reason: Kraken is closed.');
@@ -216,16 +242,27 @@ describe('home', () => {
     });
 
     it('describes every kind of waiting order', () => {
-        const say = (more: Partial<OpenOrder>) => words({ ...order, ...more });
-        expect(say({ side: 'buy' })).toBe('Buy 0.002 Bitcoin at £45,000.00 or less.');
-        expect(say({ kind: 'stop-loss' })).toBe('Sell 0.002 Bitcoin if the price falls to £45,000.00.');
-        expect(say({ kind: 'stop-loss', side: 'buy' })).toContain('if the price rises to');
-        expect(say({ kind: 'take-profit' })).toContain('if the price rises to');
-        expect(say({ kind: 'take-profit', side: 'buy' })).toContain('if the price falls to');
+        const say = (more: Partial<OpenOrder>) => {
+            const { title, price, or, more: rest } = terms({ ...order, ...more });
+            return [title, price, or, rest].filter(Boolean).join(' ');
+        };
+        expect(say({})).toBe('Sell Bitcoin at £45,000.00 or more');
+        expect(say({ side: 'buy' })).toBe('Buy Bitcoin at £45,000.00 or less');
+        expect(say({ kind: 'market' })).toBe('Sell Bitcoin at the next price');
+        expect(say({ kind: 'stop-loss' })).toBe('Sell Bitcoin if it falls to £45,000.00');
+        expect(say({ kind: 'stop-loss', side: 'buy' })).toContain('if it rises to');
+        expect(say({ kind: 'take-profit' })).toContain('if it rises to');
+        expect(say({ kind: 'take-profit', side: 'buy' })).toContain('if it falls to');
         expect(say({ kind: 'stop-loss-limit', limit: 44000 })).toBe(
-            'Sell 0.002 Bitcoin if the price falls to £45,000.00, for £44,000.00 or more.',
+            'Sell Bitcoin if it falls to £45,000.00 for £44,000.00 or more',
         );
-        expect(say({ kind: 'trailing-stop', price: null })).toContain('Kraken describes it as "sell it".');
+        expect(say({ kind: 'trailing-stop', price: null })).toBe('Sell Bitcoin Kraken calls it "sell it"');
+
+        const card = (more: Partial<OpenOrder>) => text({ account: { ...account, orders: [{ ...order, ...more }] } });
+        expect(card({ filled: 0.0005 })).toContain('0.0005 of 0.002 BTC done');
+        expect(card({ borrowed: true })).toContain('can lose more than you put in');
+        expect(card({ now: null })).not.toMatch(/away|NaN/);
+        expect(card({ kind: 'market', price: null })).toContain('Sell Bitcoin at the next price0.002 BTC');
         expect(money(0.00000812, 'GBP')).toBe('£0.00000812');
         expect(money(0.5, 'XBT')).toBe('0.5 XBT');
     });

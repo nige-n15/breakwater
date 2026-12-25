@@ -1,10 +1,12 @@
 import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
 
+import { original } from './colours';
+
 void createInertiaApp({
     serverHead: true,
     progress: {
-        color: '#e8501f',
+        color: original.accent,
     },
 });
 

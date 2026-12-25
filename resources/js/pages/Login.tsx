@@ -1,12 +1,13 @@
 import { useForm } from '@inertiajs/react';
 
+import { palette } from '../colours';
 import Edition from '../components/Edition';
 
 export default function Login() {
     const form = useForm({ email: '', password: '', remember: true });
 
     return (
-        <main className="page door">
+        <main className="page door" style={palette()}>
             <p className="title">
                 <b className="brand">Breakwater</b>
                 <Edition />

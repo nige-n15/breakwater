@@ -2,6 +2,18 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.12.0 - 2026-12-25 - Help with the settings
+
+### Added
+
+- "Help me choose" on the Trading page. The assistant asks what suits you, then suggests settings and says why.
+- Its suggestions are filled in for you to look at. Nothing changes until you press Save.
+- "Try on past prices" shows what your settings would have made or lost over the last 17 months.
+
+### Fixed
+
+- On a phone, one setting's name was hidden behind its number.
+
 ## 0.11.0 - 2026-12-25 - Trading settings
 
 ### Added

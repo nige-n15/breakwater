@@ -4,17 +4,20 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
-use app::ai::SecondLook;
+use app::ai::advice::{NewValue, SETTINGS, look_at_trading_settings, try_trading_settings};
 use app::ai::second_look::Opinion;
-use app::models::{Fund, Position, Rules, Trader, TraderOrder, User};
+use app::ai::{Assistant, SecondLook};
+use app::models::{Fund, Position, Rules, Suggestion, Trader, TraderOrder, User};
+use app::trading::past::{self, Market, Past};
 use app::trading::plan::{self, Action, Coin, Decision, Held, Money};
 use app::trading::{DAY, SCALE, live, trader};
 use app::two_factor;
-use laravel::ai::Agent;
+use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, FakeResponse, HttpFake, Request};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel::validation::Validate;
 use serde_json::Value;
 use support::phone;
 
@@ -146,14 +149,14 @@ impl Exchange {
                     .into(),
                 "OHLC" => {
                     let step = if url.contains("interval=60") { 3_600 } else { DAY };
-                    let first = now.as_second().div_euclid(step) * step - 200 * step;
+                    let first = now.as_second().div_euclid(step) * step - 500 * step;
                     let base = match asked {
                         "XETHZGBP" => 2_000.0,
                         "XXBTZUSD" => 40_000.0 * DOLLARS,
                         _ => 40_000.0,
                     };
                     // It moves 1% on an ordinary day, and last finished at its high.
-                    let rows: Vec<_> = (0..=200)
+                    let rows: Vec<_> = (0..=500)
                         .map(|i| {
                             let close = if i % 2 == 0 { base * 0.99 } else { base };
                             let close = format!("{close:.1}");
@@ -290,8 +293,15 @@ fn exchange(app: &Application) -> Exchange {
     let (kraken, index) = (exchange.clone(), exchange.clone());
     let http = client::fake()
         .with("api.kraken.com/*", move |request: &Request| kraken.reply(request))
-        .with("api.alternative.me/*", move |_: &Request| {
+        .with("api.alternative.me/*", move |request: &Request| {
             let greed = index.with(|kraken| kraken.greed).to_string();
+            if request.url().contains("limit=0") {
+                let today = laravel::now().timestamp().as_second().div_euclid(DAY);
+                let days: Vec<_> = (0..500)
+                    .map(|ago| json!({ "value": greed, "timestamp": ((today - ago) * DAY).to_string() }))
+                    .collect();
+                return client::response().json(json!({ "data": days }));
+            }
             client::response().json(json!({ "data": [{ "value": greed, "value_classification": "Mood" }] }))
         })
         .prevent_stray_requests();
@@ -1253,5 +1263,301 @@ async fn stays_correct_through_random_failures(app: Application) -> laravel::Res
     }
     let sides = exchange.sides();
     assert!(sides.iter().filter(|side| *side == "sell").count() > 5, "{sides:?}");
+    Ok(())
+}
+
+// What it would have done on past prices.
+
+/// Buys whenever the price isn't below its average, and sells only at a 10% gain or a big loss.
+fn simple() -> Rules {
+    Rules {
+        above_average: Some(0),
+        calm: None,
+        greed: None,
+        below_average: None,
+        take_profit: Some(10),
+        stop_loss: 50,
+        ..rules()
+    }
+}
+
+/// 200 days at £100 to work out averages from, then these prices.
+fn past(rules: &Rules, prices: &[i64]) -> Option<Past> {
+    let days = std::iter::repeat_n(&100, 200).chain(prices);
+    let market = Market {
+        coin: coin(),
+        days: days
+            .enumerate()
+            .map(|(i, price)| (i as i64 * DAY, price * SCALE))
+            .collect(),
+    };
+    past::run(rules, vec![market], &Default::default(), 400 * SCALE, None, 80).unwrap()
+}
+
+fn close(amount: i64, pounds: f64) -> bool {
+    (amount as f64 / SCALE as f64 - pounds).abs() < 0.01
+}
+
+#[laravel::test]
+async fn past_prices_add_up_to_the_penny(_app: Application) -> laravel::Result<()> {
+    let result = past(&simple(), &[[100; 30], [120; 30]].concat()).unwrap();
+    // Buys at £100.10, sells at £120, buys again the next day and still has it. 0.8% each way.
+    let first = 10.0 / (1.008 * 100.7);
+    let second = 10.0 / (1.008 * 120.8);
+    let made = first * (120.0 * 0.992 - 100.1 * 1.008) + second * (120.0 - 120.12 * 1.008);
+    assert!(close(result.made, made), "{result:?}");
+    assert!(
+        close(result.worst_fall, second * (120.12 * 1.008 - 120.0)),
+        "{result:?}"
+    );
+    assert_eq!((result.trades, result.good, result.still_open), (1, 1, 1));
+    assert!(close(result.kept, 10.0 / (100.1 * 1.008) * 120.0 - 10.0), "{result:?}");
+    assert_eq!((result.from, result.to), (200 * DAY, 260 * DAY));
+    assert_eq!((result.start, result.stopped), (400 * SCALE, None));
+    Ok(())
+}
+
+#[laravel::test]
+async fn past_prices_obey_the_loss_limit_and_never_look_ahead(_app: Application) -> laravel::Result<()> {
+    let careful = Rules {
+        biggest_buy: 100,
+        most_a_day: 100,
+        max_loss: 5,
+        stop_loss: 10,
+        ..simple()
+    };
+    let falls = [vec![100; 10], vec![80; 10], vec![130; 40]].concat();
+    let result = past(&careful, &falls).unwrap();
+    assert_eq!((result.trades, result.good, result.still_open), (1, 0, 0));
+    assert_eq!(result.stopped, Some(210 * DAY), "it must not start again by itself");
+    assert!(result.made < -20 * SCALE && result.made > -23 * SCALE);
+
+    // Nothing after a day may change what happened up to it.
+    let known = past(&simple(), &[100; 60]).unwrap();
+    let later = past(&simple(), &[vec![100; 60], vec![300]].concat()).unwrap();
+    assert_eq!((known.trades, known.still_open, later.trades), (0, 1, 1));
+    assert!(past(&simple(), &[100; 59]).is_none());
+    Ok(())
+}
+
+#[laravel::test]
+async fn trying_settings_on_the_page_changes_nothing(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    let owner = owner().await?;
+    let url = "/settings/trading/past-prices";
+    let rules = Rules {
+        above_average: Some(0),
+        ..rules()
+    };
+    let answer = app.post(url).acting_as(&owner).json(json!({ "rules": rules })).await;
+    let result = answer.assert_ok().json();
+    // Prices swing 1% around a flat average, so it buys once and has no reason to sell.
+    assert_eq!((&result["trades"], &result["still_open"]), (&json!(0), &json!(1)));
+    assert!(result["start"].as_i64().unwrap() > 300 * SCALE);
+    assert!(exchange.sides().is_empty() && trader_now().await?.rules.is_none());
+
+    let silly = Rules {
+        biggest_buy: 30,
+        ..rules.clone()
+    };
+    app.post(url)
+        .acting_as(&owner)
+        .json(json!({ "rules": silly }))
+        .await
+        .assert_invalid(&["rules.biggest_buy"]);
+    let viewer = User::factory().create().await?;
+    app.post(url)
+        .acting_as(&viewer)
+        .json(json!({ "rules": rules }))
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+// What the assistant may suggest.
+
+fn to(setting: &str, to: &str) -> NewValue {
+    NewValue {
+        setting: setting.into(),
+        to: to.into(),
+    }
+}
+
+/// A chat in which the assistant suggests these, and what the page then has.
+async fn suggest(app: &Application, user: &User, changes: Value) -> Value {
+    let _claude = Assistant::fake()
+        .script([Reply::call("suggest_trading_settings", json!({ "changes": changes }))])
+        .script([Reply::text("They are on your Trading page.")])
+        .prevent_stray_prompts();
+    app.post("/questions")
+        .acting_as(user)
+        .json(json!({ "question": "Yes, use those" }))
+        .await
+        .assert_ok()
+        .json()
+}
+
+async fn suggested(app: &Application, user: &User) -> laravel::Result<Value> {
+    let page = app.get("/settings/trading").acting_as(user).await;
+    Ok(page.assert_inertia().prop("suggestion").cloned().unwrap_or_default())
+}
+
+#[laravel::test]
+async fn a_suggestion_changes_nothing_until_the_person_saves_it(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let (other, person) = (owner().await?, owner().await?);
+    let change = json!([
+        { "setting": "max_loss", "to": "15", "why": "You said losing £15 wouldn't trouble you." },
+        { "setting": "calm", "to": "1.2", "why": "It skips more jumpy days." },
+        { "setting": "greed", "to": "off", "why": "You found it confusing." },
+    ]);
+    let chat = suggest(&app, &person, change.clone()).await;
+    let answer = chat["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!((&answer["mine"], &answer["suggested"]), (&json!(false), &json!(true)));
+
+    let trader = trader_now().await?;
+    assert!(trader.rules.is_none() && trader.next_rules.is_none() && !trader.buying);
+    let waiting = suggested(&app, &person).await?;
+    let expected = Rules {
+        max_loss: 15,
+        calm: Some(12),
+        greed: None,
+        ..trader.rules_now().await?
+    };
+    assert_eq!(waiting["rules"], serde_json::to_value(&expected)?);
+    assert_eq!(waiting["reasons"]["greed"], "You found it confusing.");
+    assert!(
+        suggested(&app, &other).await?.is_null(),
+        "it is only for the person who asked"
+    );
+
+    save(&app, &person, &expected, None).await.assert_valid(&[]);
+    assert_eq!(trader_now().await?.rules, Some(expected));
+    assert!(suggested(&app, &person).await?.is_null());
+    assert_eq!(Suggestion::query().count().await?, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_old_suggestion_never_undoes_a_newer_change(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let (other, person) = (owner().await?, owner().await?);
+    let change = json!([{ "setting": "biggest_buy", "to": "8", "why": "Smaller steps." }]);
+
+    suggest(&app, &person, change.clone()).await;
+    assert!(!suggested(&app, &person).await?.is_null());
+    app.delete("/settings/trading/suggestion")
+        .acting_as(&other)
+        .await
+        .assert_redirect();
+    assert!(!suggested(&app, &person).await?.is_null());
+    app.delete("/settings/trading/suggestion")
+        .acting_as(&person)
+        .await
+        .assert_redirect();
+    assert!(suggested(&app, &person).await?.is_null());
+
+    suggest(&app, &person, change.clone()).await;
+    let safer = Rules {
+        max_loss: 5,
+        ..Rules::cautious("GBP".into())
+    };
+    save(&app, &other, &safer, None).await.assert_valid(&[]);
+    assert!(suggested(&app, &person).await?.is_null());
+
+    suggest(&app, &person, change).await;
+    assert_eq!(suggested(&app, &person).await?["rules"]["max_loss"], 5);
+    app.travel(8.days());
+    assert!(suggested(&app, &person).await?.is_null());
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_view_only_person_gets_help_but_no_suggestion(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let viewer = User::factory().create().await?;
+    let chat = suggest(&app, &viewer, json!([{ "setting": "dip", "to": "5", "why": "A dip." }])).await;
+    assert_eq!(chat["messages"][1]["suggested"], false);
+    assert_eq!(Suggestion::query().count().await?, 0);
+    app.delete("/settings/trading/suggestion")
+        .acting_as(&viewer)
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_assistant_tries_settings_and_is_told_why_some_are_refused(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    let tried = try_trading_settings(vec![to("above_average", "0"), to("biggest_buy", "20")]).await?;
+    assert_eq!(tried["next_check_with_these_would"][0]["do"], "buy");
+    assert_eq!(tried["takes_more_risk_than_now"], true);
+    assert_eq!(tried["would_need_a_code_and_wait_a_day"], false, "it has never been on");
+    assert_eq!(tried["on_past_prices"]["with_these"]["trades_still_open"], 1);
+    assert_eq!(tried["on_past_prices"]["with_the_settings_now"]["trades_still_open"], 0);
+    assert!(exchange.sides().is_empty() && trader_now().await?.rules.is_none());
+
+    for (setting, value, why) in [
+        (
+            "biggest_buy",
+            "£10",
+            "biggest_buy must be a whole number from 5 to 10000",
+        ),
+        ("biggest_buy", "4", "biggest_buy must be a whole number from 5 to 10000"),
+        ("stop_loss", "off", "stop_loss must be a whole number from 1 to 50"),
+        ("dip", "2.5", "dip must be a whole number from 1 to 50, or off"),
+        ("calm", "1.25", "calm must be one decimal place from 0.5 to 5, or off"),
+        ("LIVE_MAX_GBP", "900", "There is no setting called LIVE_MAX_GBP"),
+        ("coins", "BTC, DOGE", "XDG isn't watched on the front page"),
+        ("second_look", "maybe", "second_look must be on or off"),
+        ("biggest_buy", "21", "One buy can't be more than your limit for a day"),
+        ("currency", "JPY", "currency"),
+    ] {
+        let error = try_trading_settings(vec![to(setting, value)]).await.unwrap_err();
+        assert!(error.status().is_client_error(), "{setting}");
+        assert!(error.to_string().contains(why), "{setting}: {error}");
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_assistant_knows_every_setting_and_its_real_range(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let all = serde_json::to_value(rules())?;
+    let mut names: Vec<&str> = SETTINGS.iter().map(|one| one.name).collect();
+    names.extend(["coins", "currency", "second_look"]);
+    names.sort_unstable();
+    let mut real: Vec<&String> = all.as_object().unwrap().keys().collect();
+    real.sort_unstable();
+    assert_eq!(names, real);
+
+    for one in &SETTINGS {
+        let scale = if one.name == "calm" { 10.0 } else { 1.0 };
+        let (low, high) = ((one.lowest * scale) as i64, (one.highest * scale) as i64);
+        for (value, fine) in [(low, true), (high, true), (low - 1, false), (high + 1, false)] {
+            let mut rules = all.clone();
+            rules[one.name] = json!(value);
+            let rules: Rules = serde_json::from_value(rules)?;
+            assert_eq!(rules.validate().await.is_ok(), fine, "{} {value}", one.name);
+        }
+        let mut rules = all.clone();
+        rules[one.name] = Value::Null;
+        assert_eq!(
+            serde_json::from_value::<Rules>(rules).is_ok(),
+            one.signal,
+            "{}",
+            one.name
+        );
+    }
+
+    let person = owner().await?;
+    let seen = look_at_trading_settings(&Assistant::new(&person)).await?;
+    let calm = seen["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["setting"] == "calm");
+    assert_eq!(calm.unwrap()["now"], 1.5);
+    assert_eq!(seen["most_it_may_ever_have_in_open_trades_pounds"], 200.0);
     Ok(())
 }

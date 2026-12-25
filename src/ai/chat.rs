@@ -45,6 +45,8 @@ pub struct Line {
     pub warning: bool,
     /// Where the news in an answer came from, taken from the search and not from the assistant.
     pub sources: Vec<Source>,
+    /// Whether it has just put settings on the person's Trading page, so the page can link there.
+    pub suggested: bool,
 }
 
 #[derive(Serialize)]
@@ -97,6 +99,7 @@ impl Chat {
         let mut lines = Vec::new();
         let mut warning = None;
         let mut sources = Vec::new();
+        let mut suggested = false;
         for Saved { id, message, .. } in &messages {
             // Even a failed order may have reached Kraken. Only one the person refused can't have.
             if message
@@ -109,6 +112,7 @@ impl Chat {
                     text: CHECK_KRAKEN.into(),
                     warning: true,
                     sources: Vec::new(),
+                    suggested: false,
                 });
             }
             for source in message.tool_results_iter().flat_map(found) {
@@ -116,6 +120,9 @@ impl Chat {
                     sources.push(source);
                 }
             }
+            suggested |= message
+                .tool_results_iter()
+                .any(|result| result.name == "suggest_trading_settings" && result.is_ok());
             let text = message.text();
             if matches!(message.role, Role::User | Role::Assistant) && !text.trim().is_empty() {
                 let mine = message.role == Role::User;
@@ -126,6 +133,7 @@ impl Chat {
                     text,
                     warning: false,
                     sources: if mine { Vec::new() } else { sources },
+                    suggested: std::mem::take(&mut suggested) && !mine,
                 };
                 // After what the assistant says about the order, so it is the last thing read.
                 let order = if mine {

@@ -1,4 +1,4 @@
-import { router, useHttp } from '@inertiajs/react';
+import { Link, router, useHttp } from '@inertiajs/react';
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import Icon, { type Shape } from './Icon';
@@ -17,8 +17,18 @@ interface Source {
 
 export interface Chat {
     conversation: string | null;
-    /** A warning comes from the server after a real order, never from the assistant. */
-    messages: { id: number; mine: boolean; text: string; warning?: boolean; sources?: Source[] }[];
+    /**
+     * A warning comes from the server after a real order, never from the assistant. `suggested` means it has put
+     * settings on the Trading page.
+     */
+    messages: {
+        id: number;
+        mine: boolean;
+        text: string;
+        warning?: boolean;
+        sources?: Source[];
+        suggested?: boolean;
+    }[];
     waiting: Trade[];
     problem: string | null;
 }
@@ -30,11 +40,14 @@ export interface Draft {
 
 const empty: Chat = { conversation: null, messages: [], waiting: [], problem: null };
 
+export const helpChoosing = 'Help me choose my trading settings';
+
 const suggestions: [Shape, string][] = [
     ['real', 'How is my money doing?'],
     ['chart', "What has Bitcoin's price been doing?"],
     ['posts', 'Is there any news about Bitcoin?'],
     ['receipt', 'Explain my latest trade'],
+    ['settings', helpChoosing],
     ['help', 'What can you help me with?'],
 ];
 
@@ -110,7 +123,13 @@ export default function Ask({ canChange, draft = null }: { canChange: boolean; d
         setQuestion('');
         setAnswers({});
         setChat({ ...chat, waiting: [], problem: null });
-        send('/questions', { question: words, conversation: chat.conversation }, setChat, () => setQuestion(words));
+        const done = (chat: Chat) => {
+            setChat(chat);
+            if (chat.messages.at(-1)?.suggested) {
+                router.reload();
+            }
+        };
+        send('/questions', { question: words, conversation: chat.conversation }, done, () => setQuestion(words));
     };
 
     const answer = (id: string, yes: boolean) => {
@@ -286,7 +305,7 @@ export function Conversation({
                     </p>
                 </>
             )}
-            {chat.messages.map(({ id, mine, text, warning, sources }) =>
+            {chat.messages.map(({ id, mine, text, warning, sources, suggested }) =>
                 warning ? (
                     <CheckOnKraken key={id} text={text} />
                 ) : (
@@ -296,6 +315,12 @@ export function Conversation({
                             {text}
                         </p>
                         {!!sources?.length && <Sources list={sources} />}
+                        {suggested && (
+                            <Link className="button" href="/settings/trading">
+                                <Icon shape="settings" />
+                                Look at the settings
+                            </Link>
+                        )}
                     </Fragment>
                 ),
             )}

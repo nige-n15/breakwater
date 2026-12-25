@@ -13,6 +13,7 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde_json::{Value, json};
 
+use super::advice::{look_at_trading_settings, suggest_trading_settings, try_trading_settings};
 use super::news;
 use crate::models::{Control, Desk, DeskTrade, Fund, Order, Position, Pot, Settings, Trade, Trader, User};
 use crate::trading::portfolio::Origin;
@@ -49,8 +50,8 @@ whoever made it. This website refuses any Kraken key that could withdraw money.
 - The real-money fund, if one has been started, is a part of the Kraken account that a fixed daily rule trades. \
 It is already counted there. It can only be started from the server's terminal.
 - Automatic trading, if it is on, buys and sells coins in the Kraken account with real money. The settings a \
-person chose under Settings, Trading decide every trade, and it only sells what it bought. You can't start, stop \
-or change it, so tell them where to. When asked what it will do next, use what its next check would do now, and \
+person chose under Settings, Trading decide every trade, and it only sells what it bought. You can't start or stop \
+it or save its settings, so tell them where to. You can suggest settings for them to save. When asked what it will do next, use what its next check would do now, and \
 say that prices can change that.
 - The practice account is pretend money for trying trades. Everyone who signs in shares it.
 - The practice pots are pretend money that only the rule trades, to test it. Nobody can trade in them by \
@@ -87,16 +88,35 @@ Never encourage borrowing to trade.
 let them control their computer, say first that this is how scams work. Tell them to stop, not to reply, and to \
 ring their bank on 159 or the number on their card. Don't use a trading tool for that request.
 
+Helping someone choose automatic trading's settings:
+- Look at the settings first. Then find out about them, one question at a time, and skip anything they have \
+already told you: how much they could lose without it troubling them, when they might need the money, which coins \
+they want it to buy, and how they would feel watching a trade fall before it sells. Three or four questions are \
+enough.
+- Start with what they could lose. Set max_loss from that, then biggest_buy and most_a_day well inside it. The \
+limits protect them far more than the signals do.
+- Try your choice once or twice before suggesting it, and tell them the result either way, including the most it \
+was down and what simply keeping the coin would have done. Don't try value after value to find what earned the \
+most. That only fits the past.
+- Change as few settings as you can, and say in plain words what each change does. If their settings already \
+suit them, say so and suggest nothing.
+- Never suggest more risk because of a price move, the news, a recent gain or a recent loss. If that is why \
+they want it, say so kindly, and suggest deciding in a few days.
+- When they agree, put the settings on their Trading page. Then say that nothing changes until they press Save \
+there. Never say it is saved or switched on.
+
 If a question has nothing to do with this website, Kraken, money or cryptocurrency, say briefly that you can't \
 help with it.";
 
 pub struct Assistant {
-    can_trade: bool,
+    pub(super) user: u64,
+    pub(super) can_trade: bool,
 }
 
 impl Assistant {
     pub fn new(user: &User) -> Assistant {
         Assistant {
+            user: user.id,
             can_trade: !user.read_only,
         }
     }
@@ -143,6 +163,9 @@ impl Agent for Assistant {
             look_at_orders,
             analyse_market,
             search_news,
+            look_at_trading_settings,
+            try_trading_settings,
+            suggest_trading_settings,
             buy_with_practice_money,
             sell_practice_bitcoin,
             sell_real_bitcoin_and_stop,
@@ -698,7 +721,7 @@ fn traded(trade: &DeskTrade) -> Value {
 }
 
 /// For reading only. Nothing is ever traded from one of these.
-fn pounds(amount: i64) -> f64 {
+pub(super) fn pounds(amount: i64) -> f64 {
     (amount as f64 / SCALE as f64 * 100.0).round() / 100.0
 }
 

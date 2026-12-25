@@ -3,8 +3,8 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    appearance, approvals, automatic_trading, briefings, buying, home, live, markets, outlook, posts, questions,
-    recovery_codes, releases, session, settings, sign_in_code, trading, two_factor, watchlist,
+    appearance, approvals, automatic_trading, briefings, buying, home, live, markets, outlook, past_prices, posts,
+    questions, recovery_codes, releases, session, settings, sign_in_code, suggestion, trading, two_factor, watchlist,
 };
 use crate::http::middleware::block_read_only_changes;
 
@@ -34,6 +34,8 @@ pub fn routes(route: &mut Router) {
             route.put("/settings/trading", trading::update);
             route.get("/settings/trading/outlook", outlook::show);
             route.post("/settings/trading/outlook", outlook::store);
+            route.post("/settings/trading/past-prices", past_prices::store);
+            route.delete("/settings/trading/suggestion", suggestion::destroy);
             route.post("/automatic-trading", automatic_trading::store);
             route.put("/automatic-trading", automatic_trading::update);
             route.delete("/automatic-trading", automatic_trading::destroy);

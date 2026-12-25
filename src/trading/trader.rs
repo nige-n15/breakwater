@@ -12,6 +12,7 @@ use laravel::{Error, cache, db, str};
 use super::account::{ceil, scaled};
 use super::broker::{self, Done, Found, Placed, Ticket};
 use super::markets::{STEADY, money};
+use super::past::{self, Market, Past};
 use super::plan::{self, Action, Coin, Decision, Held, Money, Size, in_pounds};
 use super::portfolio::{self, Account, Names};
 use super::{DAY, SCALE, kraken, live, pilot};
@@ -58,6 +59,37 @@ pub async fn outlook(rules: &Rules) -> laravel::Result<Vec<Decision>> {
     let (money, coins) = look(rules, &account, Prices::Recent).await?;
 
     plan::decide(rules, &money, &coins)
+}
+
+/// What these rules would have done on past prices, or `None` without enough of them. Never trades.
+pub async fn try_on_past(rules: &Rules) -> laravel::Result<Option<Past>> {
+    let account = account().await?;
+    let (money, mut coins) = look(rules, &account, Prices::Recent).await?;
+    // Any other coin it still holds has nothing to do with these rules.
+    coins.retain(|coin| rules.coins.contains(&coin.code));
+    // When two could be bought, the first one chosen is.
+    coins.sort_by_key(|coin| rules.coins.iter().position(|code| *code == coin.code));
+    let mut markets = Vec::new();
+    for coin in coins {
+        let days = kraken::history(&coin.pair).await?;
+        markets.push(Market {
+            days: days.into_iter().map(|(day, close, _)| (day, close)).collect(),
+            coin,
+        });
+    }
+    let moods = match rules.greed {
+        Some(_) => watcher::past_sentiment().await?.into_iter().collect(),
+        None => HashMap::new(),
+    };
+
+    past::run(
+        rules,
+        markets,
+        &moods,
+        account.total,
+        money.cap,
+        pilot::settings()?.fee_bps,
+    )
 }
 
 /// Everything that must be true before it is switched on. Never trades.

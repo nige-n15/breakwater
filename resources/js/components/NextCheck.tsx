@@ -1,5 +1,5 @@
 import { useHttp } from '@inertiajs/react';
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 
 import { coinTone } from '../colours';
 import { when } from '../format';
@@ -91,6 +91,7 @@ export default function NextCheck({
     changed,
     ready,
     at,
+    children,
 }: {
     seen: ReturnType<typeof useOutlook>;
     /** Whether it may buy, and whether it has anything to sell. */
@@ -101,6 +102,7 @@ export default function NextCheck({
     /** False while something typed is missing or out of range. */
     ready: boolean;
     at: number | null;
+    children?: ReactNode;
 }) {
     const on = buying || holding;
     const real = (action: Decision['action']) => !changed && (action === 'buy' ? buying : on);
@@ -158,6 +160,7 @@ export default function NextCheck({
                     ))}
                 </ul>
             )}
+            {children}
         </section>
     );
 }

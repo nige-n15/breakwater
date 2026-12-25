@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 
 import AutomaticProblems, { type AutomaticTrading } from '../../resources/js/components/Automatic';
 import NextCheck, { type Decision } from '../../resources/js/components/NextCheck';
+import { Result, type Past } from '../../resources/js/components/PastPrices';
 import Trading, { type Props } from '../../resources/js/pages/Trading';
 import {
     average,
@@ -54,6 +55,7 @@ const props: Props = {
     hasTwoFactor: true,
     rules,
     waiting: null,
+    suggestion: null,
     coins,
     buying: false,
     lostOut: false,
@@ -94,7 +96,7 @@ describe('the settings form', () => {
     it('lists each change in words', () => {
         expect(differences(rules, rules, coins)).toEqual([]);
         const after = { ...rules, coins: ['XBT', 'ETH'], biggest_buy: 1500, calm: 20, greed: null, second_look: false };
-        expect(differences(rules, after, coins)).toEqual([
+        expect(differences(rules, after, coins).map(({ text }) => text)).toEqual([
             'Coins: Bitcoin to Bitcoin, Ethereum',
             'Biggest single buy: £10 to £1,500',
             "Today's move is at most: 1.5 times usual to 2 times usual",
@@ -151,6 +153,18 @@ describe('the Trading page', () => {
         expect(waiting).toContain('Cancel these');
     });
 
+    it('fills in what the assistant suggests, with its reasons, but saves nothing', () => {
+        const suggestion = { id: 1, rules: { ...rules, max_loss: 15 }, reasons: { max_loss: 'You can spare £15.' } };
+        const suggested = page({ suggestion });
+        expect(suggested).toContain('Stop buying after losing: £20 to £15');
+        expect(suggested).toContain('You can spare £15.');
+        expect(suggested).toMatch(/id="max_loss"[^>]*value="15"/);
+        expect(suggested).toContain('Nothing changes until you save.');
+        expect(suggested).toContain('Save settings');
+        expect(suggested).toContain('No thanks');
+        expect(page()).not.toContain('The assistant suggests');
+    });
+
     it('lets a read-only person look but not change', () => {
         const viewer = page({ canChange: false, buying: true, holding: true, halted: 'Kraken is unsure' });
         for (const words of ['class="button stop"', 'Switch it on', 'Saved', 'I&#x27;ve checked']) {
@@ -171,6 +185,38 @@ describe('the Trading page', () => {
         expect(done).toContain('Selling Bitcoin. Waiting for Kraken');
         expect(done).toContain('Bought £9.97 of Bitcoin');
         expect(done).toContain('A quiet few hours.');
+    });
+});
+
+describe('past prices', () => {
+    const day = 86_400;
+    const past: Past = {
+        from: 0,
+        to: 520 * day,
+        start: 300e8,
+        made: -1.42e8,
+        worst_fall: 3.18e8,
+        trades: 14,
+        good: 5,
+        still_open: 1,
+        stopped: null,
+        kept: 2.5e8,
+        kept_worst_fall: 5.92e8,
+    };
+    const shown = (more: Partial<Past> = {}) =>
+        renderToStaticMarkup(<Result past={{ ...past, ...more }} rules={rules} />);
+
+    it('shows a loss as plainly as a gain, beside simply keeping the coin', () => {
+        const result = shown();
+        for (const words of ['The last 17 months', 'Lost £1.42', 'Down £3.18 at worst', 'Made £2.50', '14 finished']) {
+            expect(result).toContain(words);
+        }
+        expect(result).toContain('show what comes next');
+    });
+
+    it('says when it stopped, or never bought', () => {
+        expect(shown({ stopped: 300 * day })).toContain('reached your loss limit on');
+        expect(shown({ trades: 0, still_open: 0 })).toContain('have bought anything');
     });
 });
 

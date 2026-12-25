@@ -1,12 +1,14 @@
 //! The settings that decide when automatic trading opens and closes a trade.
 
+use std::collections::BTreeMap;
+
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::Serialize;
 
-use crate::models::{Position, Rules, Trader, TraderOrder, User, Watch};
+use crate::models::{Position, Rules, Suggestion, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::money;
 use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, portfolio};
 use crate::two_factor;
@@ -32,6 +34,15 @@ struct Choice {
 struct Waiting<'a> {
     rules: &'a Rules,
     at: i64,
+}
+
+/// From the assistant. Filled in on the page, and saved only if the person presses Save.
+#[derive(Serialize)]
+struct Suggested<'a> {
+    id: i64,
+    rules: &'a Rules,
+    /// By setting, in the assistant's own words.
+    reasons: &'a BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -67,6 +78,7 @@ pub async fn edit(user: Authenticated<User>) -> laravel::Result<Page> {
             code,
         })
         .collect();
+    let suggestion = Suggestion::waiting_for(&user, &trader.asked().await?).await?;
     let orders = TraderOrder::query()
         .filter(TraderOrder::filled.gt(0) | TraderOrder::state.eq("sent"))
         .order_by(TraderOrder::id.desc())
@@ -82,6 +94,11 @@ pub async fn edit(user: Authenticated<User>) -> laravel::Result<Page> {
             hasTwoFactor => user.has_two_factor(),
             rules => &rules,
             waiting => waiting.map(|(rules, at)| Waiting { rules, at }),
+            suggestion => suggestion.as_ref().map(|one| Suggested {
+                id: one.id,
+                rules: &one.rules,
+                reasons: &one.reasons,
+            }),
             coins => coins,
             buying => trader.buying,
             lostOut => trader.lost_out,
@@ -126,13 +143,14 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
         })
         .await?;
     }
+    Suggestion::forget(user.id).await?;
     tracing::info!(user = user.id, rules = ?trader.rules, next = ?trader.next_rules, "Automatic trading settings changed");
 
     Ok(Redirect::back())
 }
 
 /// What one setting's own limits can't see.
-pub(super) async fn check(rules: &Rules) -> laravel::Result<()> {
+pub(crate) async fn check(rules: &Rules) -> laravel::Result<()> {
     if [rules.above_average, rules.calm, rules.dip, rules.greed]
         .iter()
         .all(Option::is_none)

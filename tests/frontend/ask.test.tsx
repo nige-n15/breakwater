@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { Conversation, explain, type Chat } from '../../resources/js/components/Ask';
+import Ask, { Conversation, explain, type Chat } from '../../resources/js/components/Ask';
 
-vi.mock('@inertiajs/react', () => ({ router: {}, useHttp: vi.fn() }));
+vi.mock('@inertiajs/react', () => ({ router: {}, useHttp: () => ({ processing: false }) }));
 
 const chat = (more: Partial<Chat> = {}): Chat => ({
     conversation: null,
@@ -35,7 +35,13 @@ describe('ask', () => {
         expect(html()).toContain('How is my money doing?');
         expect(html()).toContain('Nothing is traded until you press Yes');
         expect(html()).toContain('Claude, an AI made by Anthropic');
-        expect(html({}, { canChange: false })).not.toContain('buy or sell');
+        expect(html({}, { canChange: false })).not.toMatch(/practice money|trade with/);
+    });
+
+    it('stays on the page while closed, out of reach, so it can slide in and out', () => {
+        const page = renderToStaticMarkup(<Ask canChange />);
+        expect(page).toMatch(/<section[^>]* inert=""[^>]*role="dialog"/);
+        expect(page).toContain('aria-expanded="false"');
     });
 
     it('shows the chat as plain text, never as HTML', () => {

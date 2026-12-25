@@ -4,11 +4,12 @@ use std::sync::{Arc, Mutex};
 
 use app::ai::Assistant;
 use app::ai::assistant::look_at_orders;
-use app::models::User;
+use app::models::{Order, User};
 use app::trading::SCALE;
-use app::trading::portfolio::{self, Account, Asset, Snapshot};
+use app::trading::portfolio::{self, Account, Asset, Origin, Snapshot};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, FakeResponse, Request};
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::Value;
@@ -26,6 +27,8 @@ struct Kraken {
         &'static str,
         &'static str,
     )>,
+    /// What Kraken says about each order, by its ID. A trade's order is its own ID with an O in front.
+    explained: Value,
     down: bool,
     /// Whether past exchange rates can be fetched.
     rates: bool,
@@ -81,7 +84,7 @@ impl Exchange {
                         (
                             id.clone(),
                             json!({
-                                "pair": pair, "type": side, "vol": vol, "cost": cost, "fee": fee,
+                                "ordertxid": format!("O{id}"), "pair": pair, "type": side, "vol": vol, "cost": cost, "fee": fee,
                                 "price": "30000.0", "time": time(i),
                             }),
                         )
@@ -94,6 +97,21 @@ impl Exchange {
                     result["cursor"] = json!({ "next": format!("next+/={}", start + 100) });
                 }
                 result
+            }
+            "QueryOrders" => {
+                let asked = request.data()["txid"].as_str().unwrap().to_owned();
+                let asked: Vec<&str> = asked.split(',').collect();
+                assert!(asked.len() <= 50, "Kraken explains at most 50 at once");
+                let found: serde_json::Map<_, _> = asked
+                    .into_iter()
+                    .filter(|id| kraken.explained[id] != "missing")
+                    .map(|id| {
+                        let known = kraken.explained[id].clone();
+                        let plain = json!({ "cl_ord_id": null, "oflags": "fciq", "misc": "", "descr": { "ordertype": "limit" } });
+                        (id.to_owned(), if known.is_null() { plain } else { known })
+                    })
+                    .collect();
+                json!(found)
             }
             "Assets" => json!({
                 "XXBT": { "altname": "XBT" }, "ZGBP": { "altname": "GBP" }, "ZUSD": { "altname": "USD" },
@@ -166,6 +184,7 @@ fn exchange(app: &Application) -> Exchange {
             }),
             orders: json!({}),
             trades: vec![],
+            explained: json!({}),
             down: false,
             rates: false,
             calls: vec![],
@@ -246,6 +265,29 @@ async fn says_what_was_paid_only_when_the_trades_explain_it(app: Application) ->
 
     // A deposit makes the cost unknown.
     exchange.with(|kraken| kraken.balances["XXBT"]["balance"] = json!("0.0090000000"));
+    app.travel(31.seconds());
+    assert_eq!(asset(&look().await?.account.unwrap(), "XBT").paid, None);
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_old_gap_in_the_trades_does_not_hide_what_was_paid_since(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    exchange.with(|kraken| {
+        kraken.trades = vec![
+            trade("T5", "sell", "0.0025", "110.0"),
+            trade("T4", "buy", "0.0050", "199.0"),
+            trade("T3", "buy", "0.0025", "99.0"),
+            // Bought, then moved to a wallet elsewhere.
+            trade("T1", "buy", "0.02", "900.0"),
+        ]
+    });
+    let account = look().await?.account.unwrap();
+    // £300 for 0.0075, then a third of it sold.
+    assert_eq!(asset(&account, "XBT").paid, Some(200 * SCALE));
+
+    // Coins sent in are still not explained.
+    exchange.with(|kraken| kraken.balances["XXBT"]["balance"] = json!("0.0060000000"));
     app.travel(31.seconds());
     assert_eq!(asset(&look().await?.account.unwrap(), "XBT").paid, None);
     Ok(())
@@ -506,5 +548,86 @@ async fn analyses_any_coin_in_its_own_currency(app: Application) -> laravel::Res
     ] {
         assert!(all.contains(words), "{words} in {all}");
     }
+    Ok(())
+}
+
+#[laravel::test]
+async fn says_what_was_behind_each_trade(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    for (client_id, asked) in [("ours", false), ("theirs", true)] {
+        create!(Order {
+            client_id: client_id,
+            asked: asked,
+            side: "sell",
+            state: "done",
+            volume: 1,
+            limit_price: 1,
+            held_before: 1,
+            filled: 1,
+            cost: 1,
+            fee: 0,
+            sent_at: 0,
+        })
+        .await?;
+    }
+    let order = |id: Value, flags: &str, misc: &str, kind: &str| json!({ "cl_ord_id": id, "oflags": flags, "misc": misc, "descr": { "ordertype": kind } });
+    exchange.with(|kraken| {
+        kraken.trades = (0..10)
+            .map(|i| trade(&format!("T{i}"), "buy", "0.001", "30.0"))
+            .collect();
+        kraken.explained = json!({
+            "OT0": order(json!("ours"), "fciq", "", "limit"),
+            "OT1": order(json!("theirs"), "fciq", "", "limit"),
+            "OT2": order(Value::Null, "fciq,triggered_by_automation", "", "market"),
+            "OT3": order(Value::Null, "fciq", "stopped", "stop-loss-limit"),
+            "OT4": order(Value::Null, "fciq", "", "trailing-stop"),
+            "OT5": order(Value::Null, "fciq", "touched", "take-profit"),
+            "OT6": order(Value::Null, "fciq", "liquidated", "market"),
+            // Someone else's ID proves nothing about who placed it.
+            "OT7": order(json!("another-app"), "fciq", "", "limit"),
+            "OT9": "missing",
+        });
+    });
+    let account = look().await?.account.unwrap();
+    let origins: Vec<_> = account.trades.iter().map(|trade| trade.origin.unwrap()).collect();
+    assert_eq!(
+        origins,
+        [
+            Origin::Rule,
+            Origin::Asked,
+            Origin::Bot,
+            Origin::StopLoss,
+            Origin::StopLoss,
+            Origin::TakeProfit,
+            Origin::Liquidation,
+            Origin::Outside,
+            Origin::Outside,
+            Origin::Unknown,
+        ]
+    );
+    let seen = look_at_orders("kraken".into(), None, None, None).await?;
+    assert_eq!(seen["trades"][3]["came_from"], "automatic: a stop-loss was reached");
+
+    app.travel(1.minutes());
+    look().await?;
+    assert_eq!(exchange.calls("QueryOrders"), 1, "answers never change, so ask once");
+    Ok(())
+}
+
+#[laravel::test]
+async fn explains_a_long_history_a_little_at_a_time(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    exchange.with(|kraken| {
+        kraken.trades = (0..70)
+            .map(|i| trade(&format!("T{i}"), "buy", "0.001", "30.0"))
+            .collect();
+    });
+    let explained = |snapshot: Snapshot| {
+        let trades = snapshot.account.unwrap().trades;
+        trades.iter().take_while(|trade| trade.origin.is_some()).count()
+    };
+    assert_eq!(explained(look().await?), 50);
+    app.travel(1.minutes());
+    assert_eq!(explained(look().await?), 70);
     Ok(())
 }

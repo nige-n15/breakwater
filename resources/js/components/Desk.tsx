@@ -4,6 +4,7 @@ import { type MarketData, type Quote, usePolled } from '../markets';
 import type { KrakenAccount } from './Account';
 import Briefings, { type Briefing } from './Briefing';
 import Chart from './Chart';
+import Posts from './Posts';
 import Watchlist from './Watchlist';
 
 export interface Watch {
@@ -12,6 +13,8 @@ export interface Watch {
     coins: string[];
     commenting: boolean;
     canComment: boolean;
+    /** False until X is connected. */
+    canShowPosts: boolean;
 }
 
 export default function Desk({
@@ -75,6 +78,7 @@ export default function Desk({
                 />
             </div>
             <Briefings watch={watch} briefings={briefings} canChange={canChange} onAsk={onAsk} />
+            <Posts coins={coins} connected={watch.canShowPosts} />
         </div>
     );
 }

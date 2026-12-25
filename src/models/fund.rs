@@ -8,6 +8,8 @@ pub struct Fund {
     pub buying: bool,
     /// Sell everything and stay out: the floor was hit, or someone pressed stop.
     pub stopped: bool,
+    /// Whether a person pressed stop, rather than the floor being hit.
+    pub asked_to_stop: bool,
     /// Something does not add up, so nothing is sent to Kraken until `live:clear`.
     pub halted: Option<String>,
     /// Why the last check failed, if it did.
@@ -31,6 +33,8 @@ pub struct Fund {
 pub struct Order {
     pub id: i64,
     pub client_id: String,
+    /// Whether a person asked for it, rather than the rule deciding.
+    pub asked: bool,
     pub side: String,
     pub state: String,
     pub volume: i64,

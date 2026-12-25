@@ -75,8 +75,8 @@ interface Polled<T> {
     problem: string | null;
 }
 
-/** Fetches again every 20 seconds, but only while someone can see the page. A new key starts afresh. */
-export function usePolled<T>(url: string | null, key: string) {
+/** Fetches again every so often, but only while someone can see the page. A new key starts afresh. */
+export function usePolled<T>(url: string | null, key: string, every = EVERY) {
     const [state, setState] = useState<Polled<T>>({ key, data: null, problem: null });
 
     useEffect(() => {
@@ -109,7 +109,7 @@ export function usePolled<T>(url: string | null, key: string) {
                 fail("The website can't be reached, so these prices may be old.");
             }
             busy = false;
-            timer = setTimeout(() => void load(), EVERY);
+            timer = setTimeout(() => void load(), every);
         };
         const look = () => void load();
         document.addEventListener('visibilitychange', look);
@@ -120,7 +120,7 @@ export function usePolled<T>(url: string | null, key: string) {
             clearTimeout(timer);
             document.removeEventListener('visibilitychange', look);
         };
-    }, [url, key]);
+    }, [url, key, every]);
 
     // The last market's figures must never show under the new one's name.
     return state.key === key ? state : { key, data: null, problem: null };

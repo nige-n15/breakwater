@@ -8,15 +8,12 @@ button {
     cursor: pointer;
 }
 
+/* colours.ts adds the colours each person can choose, and black or white text to go on them. */
 .page {
     --sky: #dcecf5;
     --ink: #0c2333;
-    --sea: #1f6f8f;
-    --deep: #0f4a66;
-    --buoy: #e8501f;
     --quiet: #3d5566;
-    --violet: #74489f;
-    --lilac: #c9b0ff;
+    --focus: var(--ink);
     min-height: 100vh;
     background: white;
     color: var(--ink);
@@ -41,7 +38,8 @@ button {
     --line: #28495c;
     --panel: #0f2a3b;
     --up: #5fdcb0;
-    --down: #ff9d7e;
+    --down: #ff8b98;
+    --focus: white;
     padding-bottom: 2.5rem;
     background: #081a26;
     color: #eaf4f8;
@@ -49,17 +47,13 @@ button {
 .deep .plain {
     color: inherit;
 }
-.deep .button {
-    background: var(--violet);
-}
 .deep .problem {
     color: var(--ink);
 }
 .edition {
     padding: 0.15rem 0.75rem;
-    border: 2px solid var(--violet);
     border-radius: 6px;
-    background: var(--violet);
+    background: #74489f;
     color: white;
     font-size: 1.05rem;
     font-weight: 700;
@@ -95,6 +89,10 @@ button {
     color: var(--ink);
     text-decoration: underline;
 }
+a.plain {
+    display: inline-flex;
+    align-items: center;
+}
 .intro {
     padding-block: 0.5rem 1.75rem;
 }
@@ -121,12 +119,12 @@ h1 {
     max-width: 44ch;
     margin-bottom: 1rem;
     padding: 0.9rem 1.1rem;
-    border-left: 6px solid var(--buoy);
+    border-left: 6px solid #a8300b;
     background: white;
     font-weight: 700;
 }
 .sea {
-    background: var(--deep);
+    background: #081a26;
 }
 .chart {
     position: relative;
@@ -138,7 +136,7 @@ h1 {
     height: clamp(200px, 32vw, 340px);
 }
 .water {
-    fill: var(--sea);
+    fill: var(--main);
 }
 .surface,
 .price,
@@ -153,7 +151,7 @@ h1 {
     stroke-width: 9;
 }
 .price {
-    stroke: var(--buoy);
+    stroke: var(--bitcoin);
     stroke-width: 4.5;
 }
 .buoy {
@@ -164,7 +162,7 @@ h1 {
     translate: -50% -50%;
     border: 4px solid white;
     border-radius: 50%;
-    background: var(--buoy);
+    background: var(--bitcoin);
 }
 figcaption {
     display: flex;
@@ -185,11 +183,11 @@ figcaption {
     vertical-align: -0.08em;
 }
 .price-key {
-    background: var(--buoy);
+    background: var(--bitcoin);
 }
 .water-key {
     border: 2px solid white;
-    background: var(--sea);
+    background: var(--main);
 }
 .cash-key {
     background: #a9c6d6;
@@ -212,48 +210,217 @@ figcaption {
 .live .floor {
     margin-block: 1rem;
 }
-.holdings {
-    max-width: 46rem;
-}
-.holdings li {
-    padding-block: 0.75rem;
-    border-bottom: 1px solid #c4d3dc;
-}
-.holding {
-    display: flex;
-    justify-content: space-between;
-    gap: 1rem;
-    font-weight: 700;
-}
 .ledger {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
-    gap: 2.5rem 3.5rem;
-    padding-block: 3rem 2rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2.5rem 1.5rem;
+    padding-block: 2.5rem 1rem;
 }
 .ledger h2 {
-    margin-bottom: 0.5rem;
+    margin-bottom: 0.9rem;
 }
-.ledger time {
-    font-weight: 700;
+.cards {
+    display: grid;
+    gap: 0.9rem;
 }
-.ledger section > .note {
-    margin-top: 1rem;
+.card {
+    display: grid;
+    align-content: start;
+    gap: 0.3rem;
+    padding: 1.1rem 1.25rem;
+    border: 2px solid color-mix(in srgb, var(--tone) 28%, white);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--tone) 6%, white);
+    font-size: 1.1rem;
 }
-.leftovers summary {
+/* What is owned gets the coin's full colour. Orders and trades only borrow it. */
+.card.own {
+    gap: 0.5rem;
+    padding: 1.25rem 1.4rem 1.4rem;
+    border-color: var(--tone);
+    background: var(--tone);
+    color: var(--on-tone);
+}
+.what {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    min-height: 56px;
+    gap: 0.75rem;
     font-weight: 700;
+    line-height: 1.25;
+}
+.badge {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border: 2px solid var(--tone);
+    border-radius: 50%;
+    background: var(--tone);
+    color: var(--on-tone);
+    font-size: 1.3rem;
+    font-weight: 700;
+}
+.own .badge {
+    border-color: var(--on-tone);
+    background: var(--on-tone);
+    color: var(--tone);
+}
+.badge.gone-out {
+    background: white;
+    color: var(--ink);
+}
+.icon {
+    width: 1.5rem;
+    height: 1.5rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.figure {
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+.own .figure {
+    font-size: 2.6rem;
+}
+.gain {
+    justify-self: start;
+    padding: 0.1rem 0.7rem;
+    border-radius: 6px;
+    background: white;
+    color: var(--ink);
+    font-weight: 700;
+}
+.gain.up {
+    color: #14663b;
+}
+.gain.down {
+    color: #a8300b;
+}
+.sides,
+.tied p {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 1rem;
+}
+.tied {
+    margin-top: 0.4rem;
+}
+.bar {
+    height: 10px;
+    margin-bottom: 0.4rem;
+    overflow: hidden;
+    border-radius: 5px;
+    background: color-mix(in srgb, currentColor 28%, transparent);
+}
+.bar i {
+    display: block;
+    height: 100%;
+    border-radius: 5px;
+    background: currentColor;
+}
+.trade-card {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 0.9rem;
+    padding-block: 0.8rem;
+}
+.trade-card .badge {
+    grid-row: 1 / 5;
+    margin-top: 0.2rem;
+}
+.trade-card p {
+    grid-column: 2;
+}
+/* Outlined when a person did it, solid when it happened by itself. */
+.trade-card .origin {
+    display: flex;
+    align-items: center;
+    justify-self: start;
+    gap: 0.4rem;
+    margin-top: 0.4rem;
+    padding: 0.05rem 0.65rem 0.05rem 0.45rem;
+    border: 2px solid #8fa3b0;
+    border-radius: 6px;
+    background: white;
+    font-size: 1rem;
+    font-weight: 700;
+}
+.trade-card .origin.automatic {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: white;
+}
+.origin .icon {
+    width: 1.15rem;
+    height: 1.15rem;
+}
+.origin.automatic .icon {
+    fill: currentColor;
+}
+.back {
+    margin-left: auto;
+}
+.appearance {
+    padding-block: 2.5rem;
+}
+.pickers {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+    gap: 1rem;
+    max-width: 72rem;
+    margin-block: 1.25rem 2rem;
+}
+.picker-card {
+    display: grid;
+    gap: 0.9rem;
     cursor: pointer;
 }
-.leftovers summary span:first-child,
-.leftovers summary:not(:has(span)) {
-    text-decoration: underline;
+/* The swatch is the colour input itself, with a word on top to say it can be pressed. */
+.swatch {
+    display: grid;
+    color: var(--on-tone);
+    font-weight: 700;
 }
-.leftovers .holdings {
-    padding-left: 1rem;
+.swatch > * {
+    grid-area: 1 / 1;
+}
+.swatch span {
+    place-self: center;
+    pointer-events: none;
+}
+.swatch input {
+    appearance: none;
+    width: 100%;
+    height: 4.5rem;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: var(--tone);
+    cursor: pointer;
+}
+.swatch ::-webkit-color-swatch-wrapper {
+    padding: 0;
+}
+.swatch ::-webkit-color-swatch {
+    border: 0;
+    border-radius: 10px;
+}
+.swatch ::-moz-color-swatch {
+    border: 0;
+    border-radius: 10px;
+}
+.more summary {
+    min-height: 56px;
+    padding-block: 0.9rem;
+    font-size: 1.1rem;
+    font-weight: 700;
+    cursor: pointer;
 }
 .rule {
     padding-block: 2rem;
@@ -320,6 +487,7 @@ h3 {
 }
 .button.stop {
     background: #a8300b;
+    color: white;
 }
 .keep {
     margin-left: 1.5rem;
@@ -356,7 +524,7 @@ h2 {
 .split span {
     display: block;
     height: 100%;
-    background: var(--buoy);
+    background: var(--bitcoin);
 }
 dl div {
     display: flex;
@@ -396,7 +564,7 @@ dd {
     text-decoration: underline;
 }
 :is(a, button, input, textarea, summary):focus-visible {
-    outline: 4px solid var(--buoy);
+    outline: 4px solid var(--focus);
     outline-offset: 3px;
 }
 @media (max-width: 34rem) {
@@ -408,7 +576,6 @@ dd {
     }
     .top .plain {
         order: 1;
-        margin-left: auto;
     }
     .top .brand {
         margin-right: auto;
@@ -431,18 +598,21 @@ dd {
     min-height: 56px;
     padding: 0.75rem 1.75rem;
     border-radius: 8px;
-    background: var(--deep);
-    color: white;
+    background: var(--main);
+    color: var(--on-main);
     font-weight: 700;
 }
 .why + .button {
     margin-top: 1.5rem;
 }
+/* The assistant has its own colour, so it stands out from the other buttons. */
 .ask-button {
     position: fixed;
     right: 1.25rem;
     bottom: 1.25rem;
     z-index: 1;
+    background: var(--accent);
+    color: var(--on-accent);
     box-shadow: 0 0 0 4px white;
 }
 .ask {
@@ -452,9 +622,24 @@ dd {
     display: flex;
     flex-direction: column;
     width: min(100%, 32rem);
-    border-left: 4px solid var(--deep);
+    border-left: 4px solid var(--accent);
     background: white;
     outline: none;
+}
+/* Closed, it waits off the right-hand side. */
+.ask[inert] {
+    translate: 100%;
+    visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .ask {
+        transition: translate 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .ask[inert] {
+        transition:
+            translate 0.26s cubic-bezier(0.5, 0, 0.75, 0.4),
+            visibility 0s 0.26s;
+    }
 }
 .ask header {
     display: flex;
@@ -583,7 +768,7 @@ dd {
 .door .tick input {
     width: 1.75rem;
     height: 1.75rem;
-    accent-color: var(--deep);
+    accent-color: var(--main);
 }
 
 /* The trading desk */
@@ -630,9 +815,9 @@ dd {
 }
 .quiet {
     padding: 0.5rem 1.1rem;
-    border: 2px solid var(--lilac);
+    border: 2px solid var(--main-light);
     border-radius: 8px;
-    color: var(--lilac);
+    color: var(--main-light);
 }
 .rose {
     color: var(--up);
@@ -648,7 +833,7 @@ dd {
 }
 .hitch {
     padding: 0.6rem 0.9rem;
-    border-left: 5px solid var(--buoy);
+    border-left: 5px solid var(--down);
     background: #17384b;
 }
 
@@ -668,9 +853,9 @@ dd {
     white-space: nowrap;
 }
 .switch [aria-pressed='true'] {
-    border-color: var(--lilac);
-    background: var(--lilac);
-    color: #1b1030;
+    border-color: var(--main-light);
+    background: var(--main);
+    color: var(--on-main);
 }
 
 .markets {
@@ -695,7 +880,7 @@ dd {
     background: #17384b;
 }
 .quotes [aria-pressed='true'] {
-    border-color: var(--lilac);
+    border-color: var(--main-light);
     background: #17384b;
 }
 .coin {
@@ -740,7 +925,7 @@ dd {
     translate: -50% -50%;
     border: 2px solid white;
     border-radius: 50%;
-    background: var(--buoy);
+    background: var(--accent);
 }
 
 .middle {
@@ -799,16 +984,8 @@ dd {
     background: var(--panel);
     text-align: center;
 }
-.here li {
-    padding-block: 0.3rem;
-}
-.here li::before {
-    content: '';
-    display: inline-block;
-    width: 1.6rem;
-    margin-right: 0.6rem;
-    border-top: 3px dashed var(--lilac);
-    vertical-align: middle;
+.key-list li {
+    padding-block: 0.15rem;
 }
 .tape {
     width: 100%;
@@ -830,7 +1007,7 @@ dd {
 .assistant {
     display: grid;
     gap: 1rem;
-    border-color: #6d5a96;
+    border-color: var(--accent-light);
 }
 .assistant header {
     display: flex;
@@ -846,13 +1023,18 @@ dd {
     font-weight: 700;
 }
 .nothing {
-    padding: 1rem 1.1rem;
+    padding: 0.7rem 1rem;
     border-radius: 8px;
     background: #12433f;
-}
-.nothing b {
     color: var(--up);
-    font-size: 1.25rem;
+    font-size: 1.2rem;
+    font-weight: 700;
+}
+.sentiment p {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 1rem;
 }
 .ideas {
     display: grid;
@@ -886,6 +1068,77 @@ dd {
     border-top: 1px solid var(--line);
 }
 
+.posts {
+    display: grid;
+    grid-column: 1 / -1;
+    gap: 0.75rem;
+    order: 4;
+}
+.posts ul {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0 2rem;
+}
+.posts header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.x-logo {
+    width: 1.4rem;
+    height: 1.4rem;
+    fill: currentColor;
+}
+.post {
+    position: relative;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    gap: 0.5rem;
+    padding-block: 0.9rem;
+    border-top: 1px solid var(--line);
+}
+.post p {
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+}
+.post a {
+    position: relative;
+    z-index: 1;
+    color: var(--main-light);
+}
+.post .author {
+    display: flex;
+    align-items: center;
+    justify-self: start;
+    gap: 0.7rem;
+    min-height: 48px;
+    color: inherit;
+    line-height: 1.25;
+    text-decoration: none;
+}
+.author span {
+    display: grid;
+}
+.author :is(img, .no-picture) {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--line);
+}
+.post .permalink {
+    position: static;
+    justify-self: start;
+    color: var(--quiet);
+    font-size: 1.0625rem;
+}
+/* Pressing anywhere else on a post opens it on X, as X asks. */
+.permalink::after {
+    position: absolute;
+    inset: 0;
+    content: '';
+}
+
 .picker {
     width: min(100% - 2rem, 34rem);
     max-height: min(100dvh - 2rem, 46rem);
@@ -894,6 +1147,7 @@ dd {
     border-radius: 10px;
     background: white;
     color: var(--ink);
+    --focus: var(--ink);
 }
 .picker[open] {
     display: flex;
@@ -934,7 +1188,7 @@ dd {
 .picker li input {
     width: 1.5rem;
     height: 1.5rem;
-    accent-color: var(--violet);
+    accent-color: var(--main);
 }
 .picker footer {
     display: flex;
@@ -951,6 +1205,15 @@ dd {
 }
 
 @media (max-width: 80rem) {
+    .ledger {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .ledger section:first-child {
+        grid-column: 1 / -1;
+    }
+    .ledger section:first-child .cards {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    }
     .desk {
         grid-template-columns: minmax(0, 1fr) 23rem;
     }
@@ -971,6 +1234,14 @@ dd {
 }
 @media (max-width: 60rem) {
     .desk {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .posts ul {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+@media (max-width: 48rem) {
+    .ledger {
         grid-template-columns: minmax(0, 1fr);
     }
 }

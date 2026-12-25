@@ -24,6 +24,8 @@ pub fn configure() -> ApplicationBuilder {
             ("KRAKEN_KEY", "test-key"),
             ("KRAKEN_SECRET", "dGVzdC1zZWNyZXQ="),
             ("LIVE_MAX_GBP", "200"),
+            // Made up, and only ever sent to a pretend X.
+            ("X_BEARER_TOKEN", "test-key"),
             ("PILOT_CAPITAL", "200"),
             ("PILOT_FEE_BPS", "80"),
             ("PILOT_POTS", "25:35,55:50"),

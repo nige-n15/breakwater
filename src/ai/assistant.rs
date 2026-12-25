@@ -14,6 +14,7 @@ use laravel::time::civil::Date;
 use serde_json::{Value, json};
 
 use crate::models::{Control, Desk, DeskTrade, Fund, Order, Pot, Settings, Trade, User};
+use crate::trading::portfolio::Origin;
 use crate::trading::{CHECK_MINUTES, SCALE, broker, desk, kraken, live, market, pilot, portfolio};
 
 const INSTRUCTIONS: &str = "\
@@ -353,6 +354,19 @@ pub async fn look_at_orders(
     }))
 }
 
+fn came_from(origin: Origin) -> &'static str {
+    match origin {
+        Origin::Rule => "automatic: this website's rule",
+        Origin::Asked => "a person asked this website for it",
+        Origin::Bot => "automatic: Kraken's own automation",
+        Origin::StopLoss => "automatic: a stop-loss was reached",
+        Origin::TakeProfit => "automatic: a take-profit was reached",
+        Origin::Liquidation => "automatic: Kraken closed it because too much was borrowed",
+        Origin::Outside => "placed on Kraken, by hand or by another app",
+        Origin::Unknown => "not known",
+    }
+}
+
 pub(super) async fn kraken_orders(coin: Option<&str>, since: i64, limit: usize) -> laravel::Result<Value> {
     let Some(snapshot) = portfolio::latest().await? else {
         return Err(laravel::abort_with(422, "No Kraken account is connected"));
@@ -400,6 +414,7 @@ pub(super) async fn kraken_orders(coin: Option<&str>, since: i64, limit: usize) 
             "id": trade.id, "order_id": trade.order_id, "time": time(trade.time), "side": trade.side,
             "coin": trade.name, "amount": bitcoin(trade.amount), "priced_in": trade.quote,
             "price": market::price(trade.price), "cost": pounds(trade.cost), "fee": pounds(trade.fee),
+            "came_from": trade.origin.map(came_from),
         })).collect::<Vec<_>>(),
         "trades_with_the_same_order_id": "One order that traded in several parts.",
         "matching_trades": trades.len(),

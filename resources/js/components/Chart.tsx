@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { when } from '../format';
 import { type Candle, currencyName, type MarketData, price, type Quote, ticker } from '../markets';
-import { describe, type Fill, type OpenOrder } from './Account';
+import { type Fill, isAutomatic, type OpenOrder } from './Account';
 import { Move } from './Watchlist';
 
 const intervals = [
@@ -30,6 +30,8 @@ const intervals = [
 ];
 /** Pixels for each candle to begin with. */
 const ROOM = 7;
+/** Empty candles after the newest one, so words above it fit. */
+const EDGE = 6;
 /** Market trades listed. */
 const TAPE = 6;
 
@@ -37,9 +39,9 @@ const colours = {
     ink: '#eaf4f8',
     grid: '#17384b',
     up: '#4fd1a5',
-    down: '#ff8a66',
+    // Red enough not to be taken for orange.
+    down: '#ff6b7f',
     own: '#ffd34d',
-    order: '#c9b0ff',
 };
 
 interface Drawn {
@@ -180,31 +182,20 @@ export default function Chart({
                     </p>
                 )}
             </div>
-            {orders.length > 0 && (
-                <div className="here">
-                    <h3>Your orders waiting here</h3>
-                    <ul>
-                        {orders.map((order) => (
-                            <li key={order.id}>{describe(order)}</li>
-                        ))}
-                    </ul>
-                </div>
-            )}
             <details>
                 <summary>How to read this</summary>
-                <p>
-                    Each candle covers {intervals.find((one) => one.minutes === interval)?.each}. A hollow green one
-                    means the price finished higher than it started, and a solid orange one means it finished lower. The
-                    thin lines show the highest and lowest prices in that time.
-                </p>
-                <p>
-                    The bars along the bottom show how much was traded. Dashed lines are your waiting orders, and yellow
-                    arrows are your own trades. Drag to look further back.
-                </p>
+                <ul className="key-list">
+                    <li>Each candle is {intervals.find((one) => one.minutes === interval)?.each}.</li>
+                    <li>Hollow green: the price rose. Solid red: it fell.</li>
+                    <li>Thin lines: the highest and lowest prices.</li>
+                    <li>Bars along the bottom: how much was traded.</li>
+                    <li>Dashed lines: your waiting orders.</li>
+                    <li>Yellow arrows: your trades. “Auto” ones happened by themselves.</li>
+                </ul>
             </details>
             {market && market.trades.length > 0 && (
-                <div className="here">
-                    <h3>Latest trades by everyone</h3>
+                <div>
+                    <h3>Market trades</h3>
                     <table className="tape">
                         <thead>
                             <tr>
@@ -271,23 +262,24 @@ function moment(time: number, interval: number) {
 
 /** Puts each of the person's trades on the candle it happened in. Older ones are left out. */
 export function marks(trades: Fill[], candles: Candle[]): SeriesMarker<Time>[] {
-    const counts = new Map<string, { time: number; buying: boolean; count: number }>();
+    const counts = new Map<string, { time: number; buying: boolean; automatic: boolean; count: number }>();
     for (const trade of trades) {
         const time = candles.findLast(([start]) => start <= trade.time)?.[0];
         if (time !== undefined) {
             const buying = trade.side === 'buy';
-            const found = counts.get(`${time}:${buying}`);
-            counts.set(`${time}:${buying}`, { time, buying, count: (found?.count ?? 0) + 1 });
+            const automatic = isAutomatic(trade);
+            const key = `${time}:${buying}:${automatic}`;
+            counts.set(key, { time, buying, automatic, count: (counts.get(key)?.count ?? 0) + 1 });
         }
     }
     return [...counts.values()]
         .sort((a, b) => a.time - b.time)
-        .map(({ time, buying, count }) => ({
+        .map(({ time, buying, automatic, count }) => ({
             time: time as UTCTimestamp,
             position: buying ? 'belowBar' : 'aboveBar',
             shape: buying ? 'arrowUp' : 'arrowDown',
             color: colours.own,
-            text: `You ${buying ? 'bought' : 'sold'}${count > 1 ? ` ×${count}` : ''}`,
+            text: `${automatic ? 'Auto' : 'You'} ${buying ? 'bought' : 'sold'}${count > 1 ? ` ×${count}` : ''}`,
         }));
 }
 
@@ -314,7 +306,7 @@ function draw(box: HTMLElement, point: (time: number | null) => void): Drawn {
         },
         grid: { vertLines: { color: colours.grid }, horzLines: { color: colours.grid } },
         rightPriceScale: { borderColor: colours.grid },
-        timeScale: { borderColor: colours.grid, timeVisible: true, rightOffset: 4 },
+        timeScale: { borderColor: colours.grid, timeVisible: true, rightOffset: EDGE },
         // The wheel and an up-down swipe must keep scrolling the page.
         handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
         handleScale: { mouseWheel: false },
@@ -423,7 +415,7 @@ function fill(drawn: Drawn, key: string, interval: number, market: MarketData | 
     if (rows.length) {
         candles.priceScale().applyOptions({ autoScale: true });
         const view = Math.round(chart.chartElement().clientWidth / ROOM);
-        chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, rows.length - view), to: rows.length + 4 });
+        chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, rows.length - view), to: rows.length + EDGE });
     }
 }
 
@@ -432,10 +424,11 @@ function annotate(drawn: Drawn, orders: OpenOrder[], own: SeriesMarker<Time>[]) 
     lines.forEach((line) => candles.removePriceLine(line));
     const priced = orders.filter((order) => order.price !== null);
     drawn.orders = priced.map((order) => order.price ?? 0);
+    const color = getComputedStyle(drawn.chart.chartElement()).getPropertyValue('--main-light');
     drawn.lines = priced.map((order) =>
         candles.createPriceLine({
             price: order.price ?? 0,
-            color: colours.order,
+            color,
             lineWidth: 2,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,

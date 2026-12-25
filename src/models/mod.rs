@@ -11,5 +11,5 @@ pub use desk::{Desk, DeskTrade};
 pub use fund::{Fund, Order};
 pub use pot::{Control, Mark, Pot, Trade};
 pub use settings::{Settings, floor};
-pub use user::{User, UserFactory};
+pub use user::{Colours, User, UserFactory};
 pub use watch::Watch;

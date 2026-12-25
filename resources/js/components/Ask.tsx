@@ -55,7 +55,7 @@ export default function Ask({ canChange, draft = null }: { canChange: boolean; d
     const box = useRef<HTMLTextAreaElement>(null);
     const button = useRef<HTMLButtonElement>(null);
     const panel = useRef<HTMLElement>(null);
-    const end = useRef<HTMLDivElement>(null);
+    const talk = useRef<HTMLDivElement>(null);
     const loaded = useRef(false);
 
     const fail = (problem: string) => setChat((chat) => ({ ...chat, problem }));
@@ -141,12 +141,13 @@ export default function Ask({ canChange, draft = null }: { canChange: boolean; d
     useEffect(() => {
         if (open) {
             load();
-            box.current?.focus();
+            // The panel is still off the side of the screen, and the page must not move to show it.
+            box.current?.focus({ preventScroll: true });
         }
     }, [open, filled]);
 
     useEffect(() => {
-        end.current?.scrollIntoView({ block: 'end' });
+        talk.current?.scrollTo({ top: talk.current.scrollHeight });
     }, [open, chat, asked]);
 
     return (
@@ -159,71 +160,70 @@ export default function Ask({ canChange, draft = null }: { canChange: boolean; d
             >
                 Ask a question
             </button>
-            {open && (
-                <section
-                    ref={panel}
-                    tabIndex={-1}
-                    className="ask"
-                    role="dialog"
-                    aria-label="Ask a question"
-                    onKeyDown={(event) => event.key === 'Escape' && close()}
-                >
-                    <header>
-                        <h2>Ask</h2>
-                        {chat.messages.length > 0 && !http.processing && (
-                            <button
-                                className="plain"
-                                onClick={() => {
-                                    setChat(empty);
-                                    box.current?.focus();
-                                }}
-                            >
-                                New chat
-                            </button>
-                        )}
-                        <button className="plain" onClick={close}>
-                            Close
-                        </button>
-                    </header>
-                    <div className="talk" aria-live="polite">
-                        <Conversation
-                            chat={chat}
-                            asked={asked}
-                            busy={http.processing}
-                            answers={answers}
-                            canChange={canChange}
-                            onAsk={ask}
-                            onAnswer={answer}
-                        />
-                        <div ref={end} />
-                    </div>
-                    <form
-                        onSubmit={(event: FormEvent) => {
-                            event.preventDefault();
-                            ask(question);
-                        }}
-                    >
-                        <label htmlFor="question">Your question</label>
-                        <textarea
-                            id="question"
-                            ref={box}
-                            rows={question.length > 80 ? 6 : 2}
-                            maxLength={1000}
-                            value={question}
-                            onChange={(event) => setQuestion(event.target.value)}
-                            onKeyDown={(event) => {
-                                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                                    event.preventDefault();
-                                    ask(question);
-                                }
+            {/* Always there, so it can slide out as well as in. */}
+            <section
+                ref={panel}
+                inert={!open}
+                tabIndex={-1}
+                className="ask"
+                role="dialog"
+                aria-label="Ask a question"
+                onKeyDown={(event) => event.key === 'Escape' && close()}
+            >
+                <header>
+                    <h2>Ask</h2>
+                    {chat.messages.length > 0 && !http.processing && (
+                        <button
+                            className="plain"
+                            onClick={() => {
+                                setChat(empty);
+                                box.current?.focus();
                             }}
-                        />
-                        <button className="button" disabled={http.processing || !question.trim()}>
-                            Ask
+                        >
+                            New chat
                         </button>
-                    </form>
-                </section>
-            )}
+                    )}
+                    <button className="plain" onClick={close}>
+                        Close
+                    </button>
+                </header>
+                <div ref={talk} className="talk" aria-live="polite">
+                    <Conversation
+                        chat={chat}
+                        asked={asked}
+                        busy={http.processing}
+                        answers={answers}
+                        canChange={canChange}
+                        onAsk={ask}
+                        onAnswer={answer}
+                    />
+                </div>
+                <form
+                    onSubmit={(event: FormEvent) => {
+                        event.preventDefault();
+                        ask(question);
+                    }}
+                >
+                    <label htmlFor="question">Your question</label>
+                    <textarea
+                        id="question"
+                        ref={box}
+                        rows={question.length > 80 ? 6 : 2}
+                        maxLength={1000}
+                        value={question}
+                        onChange={(event) => setQuestion(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                                event.preventDefault();
+                                ask(question);
+                            }
+                        }}
+                    />
+                    <button className="button" disabled={http.processing || !question.trim()}>
+                        Ask
+                    </button>
+                </form>
+            </section>
         </>
     );
 }
@@ -250,9 +250,9 @@ export function Conversation({
             {!chat.messages.length && !asked && (
                 <>
                     <p>
-                        Ask about your money, your trades or Bitcoin&apos;s price.
-                        {canChange &&
-                            ' You can also ask it to buy or sell with practice money. Nothing is traded until you press Yes.'}
+                        {canChange
+                            ? 'Ask a question, or ask it to trade with practice money. Nothing is traded until you press Yes.'
+                            : 'Ask about your money, trades or prices.'}
                     </p>
                     <ul>
                         {suggestions.map((suggestion) => (
@@ -264,8 +264,7 @@ export function Conversation({
                         ))}
                     </ul>
                     <p className="note">
-                        Answers come from Claude, an AI made by Anthropic. It sees your questions and the figures on
-                        this website, including your Kraken account if it is connected. It can make mistakes, and it
+                        Your questions and Kraken figures go to Claude, an AI made by Anthropic. It can be wrong and
                         isn&apos;t a financial adviser.
                     </p>
                 </>
@@ -304,7 +303,7 @@ export function Conversation({
                     )}
                 </div>
             ))}
-            {busy && <p className="note">Working on it. This can take a minute or two.</p>}
+            {busy && <p className="note">Working on it. This can take a minute.</p>}
             {chat.problem && (
                 <p role="alert" className="problem">
                     {chat.problem}

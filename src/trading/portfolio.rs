@@ -11,13 +11,15 @@ use serde_json::Value;
 use super::account::scaled;
 use super::markets::{CURRENCIES, Rates};
 use super::{SCALE, broker, kraken};
-use crate::models::Watch;
+use crate::models::{Order, Watch};
 
 /// Kraken's lowest tier recovers 20 points a minute, and one refresh costs about 4.
 const FRESH: i64 = 30;
 /// Pages of 100 trades to fetch at once. Older trades are not needed to show the account.
 const PAGES: usize = 3;
 const KEEP_TRADES: usize = 2_000;
+/// The most orders Kraken explains in one answer.
+const ORDERS: usize = 50;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -52,7 +54,7 @@ pub struct Asset {
     /// Staked, earning rewards or on hold, so it may not be possible to sell it straight away.
     pub locked: i64,
     pub value: Option<i64>,
-    /// Pounds paid for what is held now, fees included. Only when the trades explain all of it.
+    /// Pounds paid for what is held now, fees included. Only when the latest trades explain all of it.
     pub paid: Option<i64>,
 }
 
@@ -93,6 +95,30 @@ pub struct Fill {
     pub price: i64,
     pub cost: i64,
     pub fee: i64,
+    /// `None` until Kraken has been asked about its order.
+    #[serde(default)]
+    pub origin: Option<Origin>,
+}
+
+/// Who or what was behind a trade.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Origin {
+    /// Breakwater's rule decided.
+    Rule,
+    /// A person asked Breakwater for it.
+    Asked,
+    /// Kraken's own automation, such as one of its bots.
+    Bot,
+    /// A waiting order that a price set off.
+    StopLoss,
+    TakeProfit,
+    /// Kraken closed it because too much was borrowed.
+    Liquidation,
+    /// Placed on Kraken by hand or by another app. Kraken doesn't say which.
+    Outside,
+    /// Kraken had nothing to say about its order, so there is no point asking again.
+    Unknown,
 }
 
 /// A coin's market in the currency the desk trades in, or in pounds or dollars when there is none.
@@ -223,7 +249,11 @@ async fn fetch(key: &str, before: Option<&Account>) -> laravel::Result<Account> 
 
     let balances = broker::read("BalanceEx", "").await?;
     let mut orders = orders(&broker::read("OpenOrders", "").await?, &names)?;
-    let (trades, all_trades) = trades(before, &names).await?;
+    let (mut trades, all_trades) = trades(before, &names).await?;
+    // The account is still worth showing without this.
+    if let Err(error) = explain(&mut trades, before).await {
+        tracing::warn!(%error, "Kraken didn't say where some trades came from");
+    }
     let mut assets = assets(&balances, &names)?;
     let prices = prices(&assets, &orders, &names).await?;
     for order in &mut orders {
@@ -240,8 +270,8 @@ async fn fetch(key: &str, before: Option<&Account>) -> laravel::Result<Account> 
     let rates = Rates::fetch(foreign, &names).await;
     for asset in &mut assets {
         asset.value = value(asset, &names, &prices);
-        if all_trades && !CURRENCIES.contains(&asset.code.as_str()) {
-            asset.paid = Costs::of(&asset.code, &trades, &rates).paid(asset.amount);
+        if !CURRENCIES.contains(&asset.code.as_str()) {
+            asset.paid = paid(&asset.code, asset.amount, &trades, &rates);
         }
     }
     assets.sort_by_key(|asset| Reverse(asset.value));
@@ -472,7 +502,63 @@ fn fill(id: &str, trade: &Value, names: &Names) -> laravel::Result<Fill> {
         price: broker::held(&trade["price"])?,
         cost: broker::held(&trade["cost"])?,
         fee: broker::held(&trade["fee"])?,
+        origin: None,
     })
+}
+
+/// Finds out what was behind the newest trades that don't say yet. A long history fills in over
+/// several checks.
+async fn explain(trades: &mut [Fill], before: Option<&Account>) -> laravel::Result<()> {
+    let known: HashMap<&str, Origin> = before
+        .into_iter()
+        .flat_map(|account| &account.trades)
+        .filter_map(|trade| Some((trade.id.as_str(), trade.origin?)))
+        .collect();
+    for trade in trades.iter_mut().filter(|trade| trade.origin.is_none()) {
+        trade.origin = known.get(trade.id.as_str()).copied();
+    }
+
+    let mut seen = HashSet::new();
+    let ids: Vec<&str> = trades
+        .iter()
+        .filter(|trade| trade.origin.is_none() && !trade.order_id.is_empty())
+        .map(|trade| trade.order_id.as_str())
+        .filter(|id| seen.insert(*id))
+        .take(ORDERS)
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let asked: HashSet<String> = ids.iter().map(|&id| id.to_owned()).collect();
+    let orders = broker::read("QueryOrders", &format!("txid={}", ids.join("%2C"))).await?;
+    let ours: HashMap<String, bool> = Order::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|order| (order.client_id, order.asked))
+        .collect();
+    let unexplained = |trade: &&mut Fill| trade.origin.is_none() && asked.contains(&trade.order_id);
+    for trade in trades.iter_mut().filter(unexplained) {
+        let order = orders.get(&trade.order_id);
+        trade.origin = Some(order.map_or(Origin::Unknown, |order| origin(order, &ours)));
+    }
+
+    Ok(())
+}
+
+fn origin(order: &Value, ours: &HashMap<String, bool>) -> Origin {
+    let has = |list: &str, word: &str| text(&order[list]).split(',').any(|one| one == word);
+    let kind = text(&order["descr"]["ordertype"]);
+
+    match order["cl_ord_id"].as_str().and_then(|id| ours.get(id)) {
+        Some(true) => Origin::Asked,
+        Some(false) => Origin::Rule,
+        None if has("misc", "liquidated") => Origin::Liquidation,
+        None if has("oflags", "triggered_by_automation") || order["strategy_id"].is_string() => Origin::Bot,
+        None if kind.starts_with("stop-loss") || kind.starts_with("trailing-stop") => Origin::StopLoss,
+        None if kind.starts_with("take-profit") => Origin::TakeProfit,
+        None => Origin::Outside,
+    }
 }
 
 /// Bid and ask for each market needed. One unknown market makes Kraken refuse them all, so only
@@ -527,7 +613,31 @@ fn value(asset: &Asset, names: &Names, prices: &HashMap<String, (i64, i64)>) -> 
     }
 }
 
-/// What a coin cost in pounds, found by following every trade from the first. Trades in dollars or
+/// Pounds paid for what is held now. Goes back only to when none of it was held, so a gap in the
+/// history before then doesn't matter.
+fn paid(code: &str, held: i64, trades: &[Fill], rates: &Rates) -> Option<i64> {
+    let mut before = i128::from(held);
+    let first = trades.iter().position(|trade| {
+        before -= moved(code, trade);
+        before.abs() * 100 <= i128::from(held)
+    })?;
+
+    Costs::of(code, &trades[..=first], rates).paid(held)
+}
+
+/// How much of a coin a trade brought in, or took away if negative.
+fn moved(code: &str, trade: &Fill) -> i128 {
+    let (amount, cost, fee) = (i128::from(trade.amount), i128::from(trade.cost), i128::from(trade.fee));
+    match (trade.code == code, trade.quote == code, trade.side == "buy") {
+        (true, _, true) => amount,
+        (true, _, false) => -amount,
+        (_, true, true) => -(cost + fee),
+        (_, true, false) => cost - fee,
+        _ => 0,
+    }
+}
+
+/// What a coin cost in pounds, found by following trades from the oldest given. Trades in dollars or
 /// euros count at that day's exchange rate.
 struct Costs {
     units: i128,
@@ -546,22 +656,23 @@ impl Costs {
             taken: Some(0),
         };
         for trade in trades.iter().rev() {
-            let (amount, cost, fee) = (i128::from(trade.amount), i128::from(trade.cost), i128::from(trade.fee));
-            let buying = trade.side == "buy";
+            let moved = moved(code, trade);
             let pounds = |amount: i64| rates.pounds(&trade.quote, trade.time, amount);
             if trade.code == code
                 && let (Some(cost), Some(fee)) = (pounds(trade.cost), pounds(trade.fee))
             {
-                if buying {
-                    costs.units += amount;
+                if moved > 0 {
+                    costs.units += moved;
                     costs.paid += cost + fee;
                 } else {
-                    costs.sell(amount, Some(cost - fee));
+                    costs.sell(-moved, Some(cost - fee));
                 }
-            } else if trade.code == code {
-                costs.swap(amount, buying);
-            } else if trade.quote == code {
-                costs.swap(if buying { cost + fee } else { cost - fee }, !buying);
+            } else if moved > 0 {
+                // Bought with something other than pounds.
+                costs.units += moved;
+                costs.known = false;
+            } else if moved < 0 {
+                costs.sell(-moved, None);
             } else if trade.quote.is_empty() && trade.code.contains(code) {
                 costs.lose_track();
             }
@@ -595,16 +706,6 @@ impl Costs {
         if self.units == 0 {
             self.paid = 0;
             self.known = true;
-        }
-    }
-
-    /// Bought or sold for something other than pounds.
-    fn swap(&mut self, amount: i128, arriving: bool) {
-        if arriving {
-            self.units += amount;
-            self.known = false;
-        } else {
-            self.sell(amount, None);
         }
     }
 

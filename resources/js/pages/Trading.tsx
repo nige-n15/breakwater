@@ -4,10 +4,12 @@ import { useState, type ReactNode } from 'react';
 import { useAction } from '../action';
 import { coinTone, type Colours } from '../colours';
 import { Coin } from '../components/Account';
+import Ask, { helpChoosing, type Draft as Question } from '../components/Ask';
 import CheckKraken from '../components/CheckKraken';
 import CodeInput from '../components/CodeInput';
 import Icon, { type Shape } from '../components/Icon';
 import NextCheck, { useOutlook } from '../components/NextCheck';
+import PastPrices from '../components/PastPrices';
 import Problem from '../components/Problem';
 import SettingsPage from '../components/SettingsPage';
 import Summary from '../components/Summary';
@@ -22,6 +24,7 @@ import {
     rulesOf,
     selling,
     type Choice,
+    type Difference,
     type Draft,
     type Field,
     type Rules,
@@ -46,6 +49,8 @@ export interface Props {
     rules: Rules;
     /** Riskier settings that start later. */
     waiting: { rules: Rules; at: number } | null;
+    /** From the assistant, for this person only. Nothing uses it until it is saved. */
+    suggestion: { id: number; rules: Rules; reasons: Record<string, string> } | null;
     coins: Choice[];
     buying: boolean;
     lostOut: boolean;
@@ -63,17 +68,25 @@ export interface Props {
 
 export default function Trading(props: Props) {
     usePoll(60_000);
-    const { colours, rules, waiting, orders } = props;
+    const { colours, rules, waiting, suggestion, orders, canChange } = props;
+    const [question, setQuestion] = useState<Question | null>(null);
     const asked = waiting?.rules ?? rules;
     const saved = JSON.stringify(asked);
 
     return (
         <SettingsPage colours={colours} current="/settings/trading">
             <Status {...props} />
-            {/* Starts again from what was saved. */}
-            <Change key={saved} {...props} asked={asked} saved={saved} />
+            <p className="help-choosing">
+                <button className="button" onClick={() => setQuestion({ text: helpChoosing })}>
+                    <Icon shape="talk" />
+                    Help me choose
+                </button>
+            </p>
+            {/* Starts again from what was saved or suggested. */}
+            <Change key={`${saved} ${suggestion?.id}`} {...props} asked={asked} saved={saved} />
             {orders.length > 0 && <Orders orders={orders} />}
             <HowItWorks cap={props.cap} />
+            <Ask canChange={canChange} draft={question} />
         </SettingsPage>
     );
 }
@@ -189,8 +202,21 @@ function Stop({ buying, holding }: Props) {
 }
 
 function Change(props: Props & { asked: Rules; saved: string }) {
-    const { canChange, hasTwoFactor, rules, waiting, coins, buying, holding, halted, started, asked, saved } = props;
-    const [draft, setDraft] = useState<Draft>(() => draftOf(asked));
+    const {
+        canChange,
+        hasTwoFactor,
+        rules,
+        waiting,
+        suggestion,
+        coins,
+        buying,
+        holding,
+        halted,
+        started,
+        asked,
+        saved,
+    } = props;
+    const [draft, setDraft] = useState<Draft>(() => draftOf(suggestion?.rules ?? asked));
     const [code, setCode] = useState('');
     const { busy: saving, errors, options, clear } = useAction();
     const typed = rulesOf(draft);
@@ -198,7 +224,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     const changed = changes.length > 0;
     const seen = useOutlook(canChange && changed ? typed : null, saved);
     const needsCode = changed && ((seen.current && seen.outlook?.needsCode) || errors.code !== undefined);
-    const field = { draft, setDraft, errors };
+    const field = { draft, setDraft, errors, changes };
 
     const save = (rules: Rules) => {
         router.put('/settings/trading', { rules: { ...rules }, code: code || null }, options);
@@ -206,124 +232,182 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     };
 
     return (
-        <div className="trading">
-            <NextCheck
-                seen={seen}
-                buying={buying && !halted}
-                holding={holding && !halted}
-                changed={changed}
-                ready={typed !== null}
-                at={props.nextCheck}
-            />
-            <form
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    if (typed) {
-                        save(typed);
-                    }
-                }}
-            >
-                {waiting && (
-                    <section className="waiting" aria-labelledby="waiting">
-                        <h2 id="waiting">
-                            <Icon shape="waiting" />
-                            Starts {when(waiting.at, { weekday: 'long', hour: '2-digit', minute: '2-digit' })}
-                        </h2>
-                        <Changes changes={differences(rules, waiting.rules, coins)} />
-                        {canChange && (
-                            <button type="button" className="plain" disabled={saving} onClick={() => save(rules)}>
-                                <Icon shape="undo" />
-                                Cancel these
-                            </button>
-                        )}
-                    </section>
-                )}
-                <fieldset className="levels" disabled={!canChange || saving}>
-                    <Group icon="limit" title="Your limits" note="It never buys past any of these.">
-                        <Coins {...field} coins={coins} />
-                        {limits.map((one) => (
-                            <Level key={one.key} field={one} {...field} />
-                        ))}
-                    </Group>
-                    <Group icon="buy" title="When it buys" note="Everything switched on here must agree.">
-                        {buySignals.map((one) => (
-                            <Level key={one.key} field={one} {...field} />
-                        ))}
-                        <div className="level">
-                            <Toggle
-                                label="The assistant can hold back a buy"
-                                on={draft.second_look}
-                                onChange={(second_look) => setDraft({ ...draft, second_look })}
-                            />
-                            <p className="note">It looks at each buy first. It can never start one.</p>
-                        </div>
-                    </Group>
-                    <Group icon="sell" title="When it sells" note="Any one of these is enough.">
-                        {selling.map((one) => (
-                            <Level key={one.key} field={one} {...field} />
-                        ))}
-                    </Group>
-                    <Group icon="chart" title="The average" note="Used for buying and selling.">
-                        <Level field={average} {...field} />
-                    </Group>
-                </fieldset>
-                {canChange && (
-                    <div className={changed ? 'save-bar changed' : 'save-bar'}>
-                        {Object.entries(errors).map(([name, why]) => (
-                            <Problem key={name}>Not saved. {why}</Problem>
-                        ))}
-                        {changed && <Changes changes={changes} />}
-                        {needsCode &&
-                            (hasTwoFactor ? (
-                                <>
-                                    <p>This takes more risk, so that part needs a code and starts in 24 hours.</p>
-                                    <CodeInput
-                                        label="The 6 digits in your authenticator app"
-                                        value={code}
-                                        onChange={setCode}
-                                    />
-                                </>
-                            ) : (
-                                <NeedsPhone>This takes more risk, so it needs two-step sign-in.</NeedsPhone>
+        <>
+            {suggestion && (
+                <Suggestion
+                    changes={differences(asked, suggestion.rules, coins)}
+                    reasons={suggestion.reasons}
+                    filled={typed !== null && differences(typed, suggestion.rules, coins).length === 0}
+                    onFill={() => setDraft(draftOf(suggestion.rules))}
+                />
+            )}
+            <div className="trading">
+                <NextCheck
+                    seen={seen}
+                    buying={buying && !halted}
+                    holding={holding && !halted}
+                    changed={changed}
+                    ready={typed !== null}
+                    at={props.nextCheck}
+                >
+                    {canChange && <PastPrices rules={typed} />}
+                </NextCheck>
+                <form
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        if (typed) {
+                            save(typed);
+                        }
+                    }}
+                >
+                    {waiting && (
+                        <section className="waiting" aria-labelledby="waiting">
+                            <h2 id="waiting">
+                                <Icon shape="waiting" />
+                                Starts {when(waiting.at, { weekday: 'long', hour: '2-digit', minute: '2-digit' })}
+                            </h2>
+                            <Changes changes={differences(rules, waiting.rules, coins)} />
+                            {canChange && (
+                                <button type="button" className="plain" disabled={saving} onClick={() => save(rules)}>
+                                    <Icon shape="undo" />
+                                    Cancel these
+                                </button>
+                            )}
+                        </section>
+                    )}
+                    <fieldset className="levels" disabled={!canChange || saving}>
+                        <Group icon="limit" title="Your limits" note="It never buys past any of these.">
+                            <Coins {...field} coins={coins} />
+                            {limits.map((one) => (
+                                <Level key={one.key} field={one} {...field} />
                             ))}
-                        <button
-                            className="button"
-                            disabled={saving || (typed !== null && !changed) || (needsCode && !hasTwoFactor)}
-                        >
-                            <Icon shape="save" />
-                            {saving ? 'Saving…' : typed && !changed ? 'Saved' : 'Save settings'}
-                        </button>
-                        {(changed || !typed) && (
+                        </Group>
+                        <Group icon="buy" title="When it buys" note="Everything switched on here must agree.">
+                            {buySignals.map((one) => (
+                                <Level key={one.key} field={one} {...field} />
+                            ))}
+                            <div className="level">
+                                <Toggle
+                                    label="The assistant can hold back a buy"
+                                    on={draft.second_look}
+                                    onChange={(second_look) => setDraft({ ...draft, second_look })}
+                                />
+                                <p className="note">It looks at each buy first. It can never start one.</p>
+                            </div>
+                        </Group>
+                        <Group icon="sell" title="When it sells" note="Any one of these is enough.">
+                            {selling.map((one) => (
+                                <Level key={one.key} field={one} {...field} />
+                            ))}
+                        </Group>
+                        <Group icon="chart" title="The average" note="Used for buying and selling.">
+                            <Level field={average} {...field} />
+                        </Group>
+                    </fieldset>
+                    {canChange && (
+                        <div className={changed ? 'save-bar changed' : 'save-bar'}>
+                            {Object.entries(errors).map(([name, why]) => (
+                                <Problem key={name}>Not saved. {why}</Problem>
+                            ))}
+                            {changed && <Changes changes={changes} />}
+                            {needsCode &&
+                                (hasTwoFactor ? (
+                                    <>
+                                        <p>This takes more risk, so that part needs a code and starts in 24 hours.</p>
+                                        <CodeInput
+                                            label="The 6 digits in your authenticator app"
+                                            value={code}
+                                            onChange={setCode}
+                                        />
+                                    </>
+                                ) : (
+                                    <NeedsPhone>This takes more risk, so it needs two-step sign-in.</NeedsPhone>
+                                ))}
                             <button
-                                type="button"
-                                className="plain keep"
-                                disabled={saving}
-                                onClick={() => {
-                                    setDraft(draftOf(asked));
-                                    clear();
-                                }}
+                                className="button"
+                                disabled={saving || (typed !== null && !changed) || (needsCode && !hasTwoFactor)}
                             >
-                                <Icon shape="undo" />
-                                Undo
+                                <Icon shape="save" />
+                                {saving ? 'Saving…' : typed && !changed ? 'Saved' : 'Save settings'}
                             </button>
-                        )}
-                        {changed && !needsCode && started && (buying || holding) && (
-                            <p className="note">Used from the next check-in.</p>
-                        )}
-                    </div>
-                )}
-            </form>
-        </div>
+                            {(changed || !typed) && (
+                                <button
+                                    type="button"
+                                    className="plain keep"
+                                    disabled={saving}
+                                    onClick={() => {
+                                        setDraft(draftOf(asked));
+                                        clear();
+                                    }}
+                                >
+                                    <Icon shape="undo" />
+                                    Undo
+                                </button>
+                            )}
+                            {changed && !needsCode && started && (buying || holding) && (
+                                <p className="note">Used from the next check-in.</p>
+                            )}
+                        </div>
+                    )}
+                </form>
+            </div>
+        </>
     );
 }
 
-function Changes({ changes }: { changes: string[] }) {
+function Changes({ changes, reasons = {} }: { changes: Difference[]; reasons?: Record<string, string> }) {
     return (
         <ul className="changes">
-            {changes.map((change) => (
-                <li key={change}>{change}</li>
+            {changes.map(({ key, text }) => (
+                <li key={key}>
+                    {text}
+                    {reasons[key] && <span className="note">{reasons[key]}</span>}
+                </li>
             ))}
         </ul>
+    );
+}
+
+function Suggestion({
+    changes,
+    reasons,
+    filled,
+    onFill,
+}: {
+    changes: Difference[];
+    reasons: Record<string, string>;
+    /** Whether the form below still shows exactly these. */
+    filled: boolean;
+    onFill: () => void;
+}) {
+    const { busy, problem, options } = useAction();
+
+    return (
+        <section className="waiting suggestion" aria-labelledby="suggested">
+            <h2 id="suggested">
+                <Icon shape="robot" />
+                The assistant suggests
+            </h2>
+            <Changes changes={changes} reasons={reasons} />
+            {problem && <Problem>{problem}</Problem>}
+            {filled ? (
+                <p>Filled in below. Nothing changes until you save.</p>
+            ) : (
+                <button type="button" className="button" onClick={onFill}>
+                    <Icon shape="choose" />
+                    Fill them in
+                </button>
+            )}
+            <button
+                type="button"
+                className="plain keep"
+                disabled={busy}
+                onClick={() => router.delete('/settings/trading/suggestion', options)}
+            >
+                <Icon shape="no" />
+                No thanks
+            </button>
+        </section>
     );
 }
 
@@ -344,6 +428,7 @@ interface Editing {
     draft: Draft;
     setDraft: (draft: Draft) => void;
     errors: Record<string, string>;
+    changes: Difference[];
 }
 
 function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
@@ -355,7 +440,7 @@ function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange:
     );
 }
 
-function Level({ field, draft, setDraft, errors }: Editing & { field: Field }) {
+function Level({ field, draft, setDraft, errors, changes }: Editing & { field: Field }) {
     const { key, label, unit, min, max, start, help } = field;
     const on = draft.on[key];
     const problem = errors[`rules.${key}`];
@@ -383,7 +468,7 @@ function Level({ field, draft, setDraft, errors }: Editing & { field: Field }) {
     );
 
     return (
-        <div className={on ? 'level' : 'level unused'}>
+        <div className={`level ${on ? '' : 'unused'} ${changes.some((one) => one.key === key) ? 'new' : ''}`}>
             {start === undefined ? (
                 <label htmlFor={key}>{label}</label>
             ) : (

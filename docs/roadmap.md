@@ -24,12 +24,13 @@ Build each step when the one before it is in use. Each is small enough for one p
 7. **Real money.** Built early, for one fund using the 50-day rule at 25%. See `src/trading/live.rs`. More real bots come after the steps above.
 8. **Ask.** Built. The assistant explains, analyses, and trades a separate practice account after a person presses Yes. It can sell real Bitcoin and stop. Buying with real money from the chat waits for [step 3](kraken-account.md).
 9. **Automatic trading.** Built. It opens and closes real trades by itself, inside the limits on the Trading settings page. See [how it works](kraken-account.md#automatic-trading).
+10. **Help choosing the settings.** The first step is built: the assistant tries settings on past prices and suggests some, and a person saves them. Next is a connector, so people can do this from their own Claude or ChatGPT. See [the plan](settings-help.md).
 
 Move to PostgreSQL if there is ever more than one replica, or if many bots start to wait for the database.
 
 ## Gates for real money
 
-- Pass marks are written down **before** testing the rule on prices it has not seen, and it passes. The 50-day rule did. **Automatic trading has not been tested this way.** The owner chose to start it with very small amounts instead, on their own account. Test it before it uses more, or anyone else's money.
+- Pass marks are written down **before** testing the rule on prices it has not seen, and it passes. The 50-day rule did. **Automatic trading has not been tested this way.** Trying settings on past prices doesn't count, because nothing is kept back. The owner chose to start it with very small amounts instead, on their own account. Test it before it uses more, or anyone else's money.
 - Two-factor sign-in works. Built. The website can only start automatic trading, or let it take more risk, with a code. It can stop the fund but never start or raise it.
 - `LIVE_MAX_GBP` (first value `200`) is a hard ceiling on all real money in all bots. It is checked in the one function that can place an order. If it is missing, nothing trades. No screen can raise it.
 - Orders are tested against a pretend Kraken first, including timeouts. An order with an unknown result is looked up, never sent again blindly.

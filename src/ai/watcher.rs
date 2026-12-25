@@ -305,6 +305,28 @@ pub(crate) async fn sentiment() -> laravel::Result<Sentiment> {
     .await
 }
 
+/// The same index for every past day, as (day start, value).
+pub(crate) async fn past_sentiment() -> laravel::Result<Vec<(i64, i64)>> {
+    cache::remember("fear-and-greed:past", 6.hours(), async || {
+        let body: Value = client::get("https://api.alternative.me/fng/?limit=0")
+            .timeout(10.seconds())
+            .ensure_successful()
+            .await?
+            .json()?;
+        let number = |value: &Value| value.as_str().and_then(|value| value.parse::<i64>().ok());
+
+        body["data"]
+            .as_array()
+            .map(|days| {
+                days.iter()
+                    .filter_map(|day| Some((number(&day["timestamp"])?, number(&day["value"])?)))
+                    .collect()
+            })
+            .ok_or_else(|| Error::msg("The past fear and greed index could not be read"))
+    })
+    .await
+}
+
 fn now() -> i64 {
     laravel::now().timestamp().as_second()
 }

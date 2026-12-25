@@ -5,6 +5,7 @@ pub mod kraken;
 pub mod live;
 pub mod market;
 pub mod markets;
+pub mod past;
 pub mod pilot;
 pub mod plan;
 pub mod portfolio;

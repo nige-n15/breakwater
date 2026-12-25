@@ -167,6 +167,14 @@ impl Trader {
         Some((self.next_rules.as_ref()?, at))
     }
 
+    /// The settings last saved, whether or not all of them have started.
+    pub async fn asked(&self) -> laravel::Result<Rules> {
+        match self.waiting() {
+            Some((rules, _)) => Ok(rules.clone()),
+            None => self.rules_now().await,
+        }
+    }
+
     /// Whether part of a change takes on more risk, and so starts later. Nothing can cost anything until it is
     /// first switched on, which needs a code.
     pub fn delays(&self, current: &Rules, new: &Rules) -> bool {

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 
 import Ask, { Conversation, explain, type Chat } from '../../resources/js/components/Ask';
 
-vi.mock('@inertiajs/react', () => ({ router: {}, useHttp: () => ({ processing: false }) }));
+vi.mock('@inertiajs/react', () => ({ Link: 'a', router: {}, useHttp: () => ({ processing: false }) }));
 
 const chat = (more: Partial<Chat> = {}): Chat => ({
     conversation: null,
@@ -31,6 +31,12 @@ const messages = [
 ];
 
 describe('ask', () => {
+    it('links to settings it has suggested, and only then', () => {
+        const answer = { id: 1, mine: false, text: 'They are on your Trading page.' };
+        expect(html({ messages: [{ ...answer, suggested: true }] })).toContain('href="/settings/trading"');
+        expect(html({ messages: [{ ...answer, suggested: false }] })).not.toContain('/settings/trading');
+    });
+
     it('starts with suggestions, and offers trading only to people who can trade', () => {
         expect(html()).toContain('How is my money doing?');
         expect(html()).toContain('Nothing is traded until you press Yes');

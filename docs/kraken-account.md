@@ -98,7 +98,7 @@ Built, in `src/trading/trader.rs`. Every five minutes it looks at the coins a pe
 
 **What it can't do**
 
-- Promise a gain. The signals have not been tested on past prices.
+- Promise a gain. The page can [try settings on past prices](settings-help.md), but only roughly, and that proves little.
 - Protect the coins while this server is down. No stop-loss order rests at Kraken yet. That comes with step 3.
 
 ## Step 3: change trades

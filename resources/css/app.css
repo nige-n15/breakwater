@@ -826,6 +826,12 @@ summary .icon:last-child {
     padding: 1.25rem;
     overflow-y: auto;
 }
+.talk > a.button {
+    display: inline-flex;
+    align-self: start;
+    align-items: center;
+    text-decoration: none;
+}
 .talk .plain {
     white-space: normal;
     text-align: left;
@@ -1636,6 +1642,49 @@ summary .icon:last-child {
 }
 .unused .amount {
     opacity: 0.45;
+}
+/* A switch, a name and a number don't fit side by side on a phone. */
+@media (max-width: 34rem) {
+    .level:has(.toggle) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .level .toggle ~ .amount {
+        padding-left: 4.4rem;
+    }
+}
+/* Different from what is saved. */
+.level.new {
+    padding-left: 1rem;
+    border-left: 5px solid var(--accent);
+}
+.suggestion {
+    max-width: 44rem;
+    margin-block: 2rem 0;
+}
+.suggestion li + li {
+    margin-top: 0.75rem;
+}
+.suggestion .note {
+    display: block;
+    font-weight: 400;
+}
+.suggestion .keep {
+    margin-left: 0;
+}
+.help-choosing {
+    margin-top: 1.25rem;
+}
+.past {
+    margin-top: 1.25rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid #c3d2db;
+}
+.past h3 {
+    margin: 0;
+    font-size: 1.2rem;
+}
+.past > section > p {
+    margin-top: 0.75rem;
 }
 .wrong {
     color: #a8300b;

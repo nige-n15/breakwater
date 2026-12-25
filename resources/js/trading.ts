@@ -177,24 +177,29 @@ export function rulesOf(draft: Draft): Rules | null {
     return coins.length ? ({ currency, coins, second_look, ...levels } as Rules) : null;
 }
 
+export interface Difference {
+    key: keyof Rules;
+    text: string;
+}
+
 /** Every setting that differs, in words. */
-export function differences(before: Rules, after: Rules, coins: Choice[]): string[] {
+export function differences(before: Rules, after: Rules, coins: Choice[]): Difference[] {
     const list = (rules: Rules) =>
         rules.coins.map((code) => coins.find((coin) => coin.code === code)?.name ?? code).join(', ');
-    const words = (rules: Rules) => [
-        ['Coins', list(rules)],
-        ['Pays with', currencyName(rules.currency)],
-        ...fields.map(({ key, label, unit }) => {
+    const words = (rules: Rules): [keyof Rules, string, string][] => [
+        ['coins', 'Coins', list(rules)],
+        ['currency', 'Pays with', currencyName(rules.currency)],
+        ...fields.map(({ key, label, unit }): [keyof Rules, string, string] => {
             const level = rules[key];
-            return [label, level === null ? 'off' : show(level / scale(key), unit)];
+            return [key, label, level === null ? 'off' : show(level / scale(key), unit)];
         }),
-        ['The assistant can hold back a buy', rules.second_look ? 'on' : 'off'],
+        ['second_look', 'The assistant can hold back a buy', rules.second_look ? 'on' : 'off'],
     ];
     const now = words(before);
     return words(after)
-        .map(([label, value], i) => ({ label, was: now[i][1], value }))
+        .map(([key, label, value], i) => ({ key, label, was: now[i][2], value }))
         .filter(({ was, value }) => was !== value)
-        .map(({ label, was, value }) => `${label}: ${was} to ${value}`);
+        .map(({ key, label, was, value }) => ({ key, text: `${label}: ${was} to ${value}` }));
 }
 
 export const show = (level: number, unit: Field['unit']) =>

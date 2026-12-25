@@ -48,6 +48,8 @@ For the market, wide screens show three columns: markets, chart, assistant. Narr
 
 **Assistant panel.** Mood, one headline, one or two sentences, then up to three ideas. Each idea says what would change, why, and what could go wrong. "Ask about this" opens the chat with the idea filled in. Earlier comments are folded away. Full-access people can pause it.
 
+"Check with" opens Grok or ChatGPT in a new tab with a question about today's news, which Claude's comments can't see. The question holds only coin names and their moves, and asks whether doing nothing is just as good. Neither company documents these links, so they may stop filling in the question one day.
+
 ## Comments and ideas
 
 - A timer checks every minute. It asks Claude only if commenting is on, the last comment is ten minutes old, and someone has had the page open and visible in the last three minutes. Nobody looking means nothing spent.

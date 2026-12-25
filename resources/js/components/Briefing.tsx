@@ -1,5 +1,5 @@
 import { when } from '../format';
-import { useSave } from '../markets';
+import { type Quote, useSave } from '../markets';
 import type { Watch } from './Desk';
 import Icon from './Icon';
 import { Hitch } from './Problem';
@@ -32,12 +32,14 @@ const moods = { calm: 'Calm', rising: 'Rising', falling: 'Falling', jumpy: 'Jump
 export default function Briefings({
     watch: { commenting, canComment },
     briefings,
+    quotes,
     canChange,
     onAsk,
     now = Date.now() / 1000,
 }: {
     watch: Watch;
     briefings: Briefing[];
+    quotes: Quote[] | null;
     canChange: boolean;
     onAsk: (question: string) => void;
     now?: number;
@@ -79,9 +81,10 @@ export default function Briefings({
                             {commenting && canComment && ' A new comment is on its way.'}
                         </Hitch>
                     )}
-                    {latest.sentiment && <Sentiment {...latest.sentiment} />}
                 </>
             )}
+            {quotes && <CheckWith quotes={quotes} />}
+            {latest?.sentiment && <Sentiment {...latest.sentiment} />}
             {earlier.length > 0 && (
                 <details>
                     <Summary icon="history">Earlier comments</Summary>
@@ -163,6 +166,48 @@ function Ideas({ ideas, onAsk }: { ideas: Idea[]; onAsk: (question: string) => v
             </p>
         </>
     );
+}
+
+const others = [
+    { name: 'Grok', address: 'https://grok.com/?q=' },
+    { name: 'ChatGPT', address: 'https://chatgpt.com/?hints=search&q=' },
+];
+
+/** Unlike the comments above it, these can see the news. */
+function CheckWith({ quotes }: { quotes: Quote[] }) {
+    return (
+        <div className="check-with">
+            <span aria-hidden="true">Check with</span>
+            {others.map(({ name, address }) => (
+                <a
+                    key={name}
+                    className="quiet"
+                    href={address + encodeURIComponent(newsQuestion(quotes))}
+                    target="_blank"
+                    rel="noreferrer"
+                >
+                    <Icon shape="out" />
+                    <span className="sr-only">Check with </span>
+                    {name}
+                </a>
+            ))}
+            <p className="note">Your account isn&apos;t mentioned.</p>
+        </div>
+    );
+}
+
+/** Goes to another company in a web address, so it holds only coin names and public prices. */
+export function newsQuestion(quotes: Quote[]) {
+    const moves = quotes.flatMap(({ name, change }) => {
+        if (change === null) {
+            return [];
+        }
+        const size = Math.abs(change).toFixed(1);
+        return `${name} (${size === '0.0' ? 'level' : `${change > 0 ? 'up' : 'down'} ${size}%`} today)`;
+    });
+    const coins = moves.length ? new Intl.ListFormat('en-GB').format(moves) : 'the main cryptocurrencies';
+
+    return `Has any important news affected ${coins}? I hold for the long term and try not to trade on emotion. Is there a good reason to do anything today, or is doing nothing just as good? Please check the latest news, answer in a few plain sentences with your sources, and say what is uncertain.`;
 }
 
 /** Credit has to sit right beside the figure. */

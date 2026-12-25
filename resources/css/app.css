@@ -1253,6 +1253,21 @@ summary .icon:last-child {
     font-size: 1.2rem;
     font-weight: 700;
 }
+.check-with {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.6rem;
+}
+.check-with .quiet {
+    display: inline-flex;
+    align-items: center;
+    padding-inline: 0.8rem;
+    text-decoration: none;
+}
+.check-with .note {
+    flex-basis: 100%;
+}
 .sentiment p {
     display: flex;
     flex-wrap: wrap;
@@ -1498,6 +1513,9 @@ summary .icon:last-child {
     }
     .tape .icon {
         display: none;
+    }
+    .check-with > span {
+        flex-basis: 100%;
     }
     .chart-tools .switch button {
         flex-grow: 0;

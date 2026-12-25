@@ -77,7 +77,13 @@ export default function Desk({
                     trades={account?.trades.filter(here) ?? []}
                 />
             </div>
-            <Briefings watch={watch} briefings={briefings} canChange={canChange} onAsk={onAsk} />
+            <Briefings
+                watch={watch}
+                briefings={briefings}
+                quotes={list.data?.quotes ?? null}
+                canChange={canChange}
+                onAsk={onAsk}
+            />
             <Posts coins={coins} connected={watch.canShowPosts} />
         </div>
     );

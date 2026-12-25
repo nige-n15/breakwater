@@ -2,6 +2,12 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.9.0 - 2026-12-25 - A second opinion
+
+### Added
+
+- Buttons in the market assistant to check the news with Grok or ChatGPT.
+
 ## 0.8.0 - 2026-12-25 - A switch and icons
 
 ### Added

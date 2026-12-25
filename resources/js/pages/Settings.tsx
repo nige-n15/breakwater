@@ -1,10 +1,10 @@
-import { Link, router } from '@inertiajs/react';
+import { router } from '@inertiajs/react';
 import { useState, type ReactNode } from 'react';
 
-import { original, palette, tone, type Colours } from '../colours';
+import { original, tone, type Colours } from '../colours';
 import { Coin } from '../components/Account';
-import Edition from '../components/Edition';
 import Icon from '../components/Icon';
+import SettingsPage from '../components/SettingsPage';
 
 const pickers: { name: keyof Colours; label: string; badge: ReactNode }[] = [
     { name: 'main', label: 'Buttons', badge: <Badge shape="press" /> },
@@ -42,54 +42,39 @@ export default function Settings({ colours: saved }: { colours: Colours | null }
         });
 
     return (
-        <div className="page" style={palette(colours)}>
-            <div className="deep">
-                <header className="wide top">
-                    <b className="brand">Breakwater</b>
-                    <Edition />
-                    <Link className="plain back" href="/">
-                        Back
-                    </Link>
-                </header>
-                <div className="wide intro">
-                    <h1>Settings</h1>
-                </div>
+        <SettingsPage colours={colours} current="/settings/appearance">
+            <p>Only you see these colours. Green and red always mean up and down.</p>
+            {problem && (
+                <p role="alert" className="problem">
+                    Not saved. {problem}
+                </p>
+            )}
+            <div className="pickers">
+                {pickers.map(({ name, label, badge }) => (
+                    <label key={name} className="card picker-card" style={tone(name)}>
+                        <span className="what">
+                            {badge}
+                            {label}
+                        </span>
+                        <span className="swatch">
+                            <input
+                                type="color"
+                                value={colours[name]}
+                                onChange={(event) => setColours({ ...colours, [name]: event.target.value })}
+                            />
+                            <span aria-hidden="true">Change</span>
+                        </span>
+                    </label>
+                ))}
             </div>
-            <main className="wide appearance">
-                <h2>Appearance</h2>
-                <p>Only you see these colours. Green and red always mean up and down.</p>
-                {problem && (
-                    <p role="alert" className="problem">
-                        Not saved. {problem}
-                    </p>
-                )}
-                <div className="pickers">
-                    {pickers.map(({ name, label, badge }) => (
-                        <label key={name} className="card picker-card" style={tone(name)}>
-                            <span className="what">
-                                {badge}
-                                {label}
-                            </span>
-                            <span className="swatch">
-                                <input
-                                    type="color"
-                                    value={colours[name]}
-                                    onChange={(event) => setColours({ ...colours, [name]: event.target.value })}
-                                />
-                                <span aria-hidden="true">Change</span>
-                            </span>
-                        </label>
-                    ))}
-                </div>
-                <button className="button" disabled={saving || !unsaved} onClick={save}>
-                    {saving ? 'Saving…' : unsaved ? 'Save colours' : 'Saved'}
+            <button className="button" disabled={saving || !unsaved} onClick={save}>
+                {saving ? 'Saving…' : unsaved ? 'Save colours' : 'Saved'}
+            </button>
+            {!same(original) && (
+                <button className="plain keep" disabled={saving} onClick={() => setColours(original)}>
+                    Use the original colours
                 </button>
-                {!same(original) && (
-                    <button className="plain keep" disabled={saving} onClick={() => setColours(original)}>
-                        Use the original colours
-                    </button>
-                )}
-            </main>
-        </div>
+            )}
+        </SettingsPage>
     );
 }

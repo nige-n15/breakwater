@@ -369,6 +369,94 @@ figcaption {
 .appearance {
     padding-block: 2.5rem;
 }
+.tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 2rem;
+    margin-top: 1rem;
+}
+.tabs a {
+    padding-block: 0.6rem;
+    border-bottom: 4px solid transparent;
+    text-decoration: none;
+}
+.tabs [aria-current] {
+    border-color: var(--main-light);
+    font-weight: 700;
+}
+.steps {
+    display: grid;
+    justify-items: start;
+    gap: 1.25rem;
+    max-width: 34rem;
+}
+.steps h2 {
+    margin-top: 0.75rem;
+}
+.steps :is(form, details) {
+    width: 100%;
+}
+.steps summary {
+    min-height: 48px;
+    padding-block: 0.6rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+.steps details form {
+    padding-block: 0.5rem 1rem;
+}
+.qr {
+    width: min(100%, 17rem);
+    background: white;
+    border: 1px solid #c3d2db;
+    border-radius: 8px;
+}
+.key {
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    overflow-wrap: anywhere;
+}
+.is-on {
+    color: #14663a;
+    font-size: 1.3rem;
+    font-weight: 700;
+}
+.new-codes {
+    width: 100%;
+    padding: 1.25rem 1.5rem 1.5rem;
+    border: 3px solid var(--accent);
+    border-radius: 12px;
+}
+.new-codes h2 {
+    margin-top: 0;
+}
+.new-codes ol {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: 0.4rem 1.5rem;
+    margin-block: 1rem;
+    padding-left: 2rem;
+    list-style: decimal;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+}
+.new-codes .quiet {
+    min-height: 48px;
+    border-color: var(--ink);
+    color: var(--ink);
+}
+.else {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 2rem;
+    margin-top: 1.5rem;
+}
+@media print {
+    .page:has(.new-codes) :is(.deep, .steps > :not(.new-codes), .quiet) {
+        display: none;
+    }
+}
 .pickers {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
@@ -741,14 +829,17 @@ dd {
     margin-block: 1.5rem;
     font-size: 2.4rem;
 }
-.door form {
+.door form,
+.steps form {
     display: grid;
     gap: 1.5rem;
 }
-.door label {
+.door label,
+.steps label {
     font-weight: 700;
 }
-.door input:not([type='checkbox']) {
+.door input:not([type='checkbox']),
+.steps input {
     display: block;
     width: 100%;
     margin-top: 0.4rem;

@@ -52,6 +52,7 @@ laravel dev
 | `src/ai/watcher.rs`, `src/ai/ideas.rs` | The regular comments, and the checks on each idea |
 | `src/trading/markets.rs` | Quotes, candles and market trades for the desk |
 | `src/http/handlers/home.rs`, `resources/js/pages/Home.tsx` | The page people see |
+| `src/two_factor.rs` | Sign-in codes from a phone, and recovery codes |
 | `src/console/mod.rs` | Commands, including adding people |
 
 Check changes with `cargo test`, `cargo clippy --all-targets`, `npm test` and `npm run check`.

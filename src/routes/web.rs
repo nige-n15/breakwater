@@ -1,8 +1,10 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    appearance, approvals, briefings, buying, home, live, markets, posts, questions, session, settings, watchlist,
+    appearance, approvals, briefings, buying, home, live, markets, posts, questions, recovery_codes, session, settings,
+    sign_in_code, two_factor, watchlist,
 };
 use crate::http::middleware::block_read_only_changes;
 
@@ -10,6 +12,8 @@ pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", session::create);
         route.post("/login", session::store);
+        route.get("/login/code", sign_in_code::create);
+        route.post("/login/code", sign_in_code::store);
     });
 
     route
@@ -27,13 +31,21 @@ pub fn routes(route: &mut Router) {
             route.post("/live/stop", live::stop);
             route.post("/questions/{conversation}/approvals", approvals::store);
         });
-    // Outside the group so read-only people can ask, choose their own colours and sign out.
+    // Outside the group so read-only people can ask, look after their own colours and sign-in, and sign out.
     // The assistant's own tools refuse to trade for them.
     route.middleware(Authenticate).group(|route| {
         route.get("/questions", questions::index);
         route.post("/questions", questions::store);
         route.get("/settings/appearance", appearance::edit);
         route.put("/settings/appearance", appearance::update);
+        route.get("/settings/two-factor", two_factor::edit);
+        route.post("/settings/two-factor", two_factor::store);
+        // It checks a password, so guessing has to be slow here too.
+        route
+            .put("/settings/two-factor", two_factor::update)
+            .middleware(Throttle::per_minute(5).bucket("two-factor"));
+        route.delete("/settings/two-factor", two_factor::destroy);
+        route.post("/settings/recovery-codes", recovery_codes::store);
         route.post("/logout", session::destroy);
     });
 

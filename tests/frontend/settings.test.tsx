@@ -3,8 +3,14 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { coinTone, contrast, lighten, original, palette, textOn } from '../../resources/js/colours';
 import Settings from '../../resources/js/pages/Settings';
+import SignInCode from '../../resources/js/pages/SignInCode';
+import TwoFactor, { type Props } from '../../resources/js/pages/TwoFactor';
 
-vi.mock('@inertiajs/react', () => ({ Link: 'a', router: {} }));
+vi.mock('@inertiajs/react', () => ({
+    Link: 'a',
+    router: {},
+    useForm: (data: object) => ({ data, errors: {}, processing: false }),
+}));
 
 /** Every shade from black to white, in steps coarse enough to be quick. */
 const steps = ['00', '33', '66', '99', 'cc', 'ff'];
@@ -56,5 +62,41 @@ describe('settings page', () => {
         const page = renderToStaticMarkup(<Settings colours={null} />);
         expect(page).toMatch(/<button class="button" disabled="">Saved<\/button>/);
         expect(page).not.toContain('Use the original colours');
+    });
+});
+
+describe('two-step sign-in', () => {
+    const page = (more: Partial<Props>) =>
+        renderToStaticMarkup(
+            <TwoFactor colours={null} on={false} setup={null} codes={null} left={0} {...more} />,
+        ).replaceAll('&#x27;', "'");
+
+    it('shows one thing to do at a time', () => {
+        expect(page({})).toContain('Set it up');
+        expect(page({})).not.toMatch(/Turn it on|Turn it off/);
+
+        const setup = page({ setup: { key: 'ABCDEFGH', link: 'otpauth://totp/x', path: 'M0 0h1v1h-1z', size: 21 } });
+        expect(setup).toContain('ABCD EFGH');
+        expect(setup).toContain('href="otpauth://totp/x"');
+        expect(setup).toContain('viewBox="-4 -4 29 29"');
+        expect(setup).toContain('Turn it on');
+        expect(setup).not.toContain('Set it up');
+
+        const on = page({ on: true, left: 1 });
+        expect(on).toContain('1 recovery code left.');
+        expect(on).toContain('Turn it off');
+        expect(on).not.toMatch(/Turn it on|Write these down/);
+    });
+
+    it('shows new recovery codes first', () => {
+        const html = page({ on: true, left: 2, codes: ['ABCDE-FGHIJ', 'KLMNO-PQRST'] });
+        expect(html).toContain('<li>ABCDE-FGHIJ</li>');
+        expect(html.indexOf('Write these down now')).toBeLessThan(html.indexOf('Two-step sign-in is on'));
+    });
+
+    it('lets a phone fill in the code by itself', () => {
+        const html = renderToStaticMarkup(<SignInCode />);
+        expect(html).toContain('autoComplete="one-time-code"');
+        expect(html).toContain('inputMode="numeric"');
     });
 });

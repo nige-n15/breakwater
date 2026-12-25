@@ -7,5 +7,6 @@ pub mod models;
 pub mod routes;
 pub mod testing;
 pub mod trading;
+pub mod two_factor;
 
 pub use app::{configure, create};

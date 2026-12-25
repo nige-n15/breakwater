@@ -22,14 +22,14 @@ Build each step when the one before it is in use. Each is small enough for one p
 5. **More markets.** Read tick size and precision from Kraken for each pair instead of assuming BTC/GBP's.
 6. **Alerts.** Email when a bot trades, reaches its drop limit or stops updating.
 7. **Real money.** Built early, for one fund using the 50-day rule at 25%. See `src/trading/live.rs`. More real bots come after the steps above.
-8. **Ask.** Built. The assistant explains, analyses, and trades a separate practice account after a person presses Yes. It can sell real Bitcoin and stop. Buying with real money waits for two-factor sign-in.
+8. **Ask.** Built. The assistant explains, analyses, and trades a separate practice account after a person presses Yes. It can sell real Bitcoin and stop. Buying with real money waits for [step 3](kraken-account.md).
 
 Move to PostgreSQL if there is ever more than one replica, or if many bots start to wait for the database.
 
 ## Gates for real money
 
 - Pass marks are written down **before** testing the rule on prices it has not seen, and it passes.
-- Two-factor sign-in works. **Not built.** Until it is, the website can stop real trading but can never start or raise it.
+- Two-factor sign-in works. Built. Until real trades also ask for a recent code, the website can stop real trading but can never start or raise it.
 - `LIVE_MAX_GBP` (first value `200`) is a hard ceiling on all real money in all bots. It is checked in the one function that can place an order. If it is missing, nothing trades. No screen can raise it.
 - Orders are tested against a pretend Kraken first, including timeouts. An order with an unknown result is looked up, never sent again blindly.
 - There is an emergency stop, and real and practice bots cannot be mistaken for each other.

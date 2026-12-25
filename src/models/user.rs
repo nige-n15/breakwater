@@ -1,4 +1,5 @@
 use laravel::auth::{Authenticatable, RememberToken};
+use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
@@ -39,8 +40,25 @@ pub struct User {
     pub read_only: bool,
     /// `None` until they choose some.
     pub colours: Option<Colours>,
+    /// Shared with the person's authenticator app. Set while they are still setting it up.
+    #[serde(skip)]
+    pub two_factor_key: Option<Encrypted<String>>,
+    /// When two-step sign-in was turned on.
+    pub two_factor_since: Option<Timestamp>,
+    /// The last 30 seconds a code was used for, so none works twice.
+    #[serde(skip)]
+    pub two_factor_step: Option<i64>,
+    /// Hashes of the ones not used yet.
+    #[serde(skip)]
+    pub recovery_codes: Option<Encrypted<Vec<String>>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl User {
+    pub fn has_two_factor(&self) -> bool {
+        self.two_factor_since.is_some()
+    }
 }
 
 #[factory(User)]

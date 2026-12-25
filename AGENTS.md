@@ -7,7 +7,8 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - `src/app.rs` — Application configuration, including the five-minute timer that runs the pots.
 - `src/trading/` — The rule and limits (`account.rs`), Kraken's public prices (`kraken.rs`), the practice pots (`pilot.rs`), the real-money fund (`live.rs`) and Kraken's private API (`broker.rs`). `portfolio.rs` reads the person's whole Kraken account, for showing only. `desk.rs` is the practice account people trade by asking, `market.rs` the price analysis, `markets.rs` the public quotes and candles for the page, and `posts.rs` the news posts from X.
 - `src/ai/` — The assistant behind the Ask button: its instructions and tools (`assistant.rs`) and saved chats (`chat.rs`). Also its regular comments (`watcher.rs`) and the checks on each idea (`ideas.rs`).
-- `src/http/`, `src/routes/web.rs` — Pages and actions. Every signed-in route goes through `block_read_only_changes`, except asking the assistant, choosing your own colours and signing out.
+- `src/http/`, `src/routes/web.rs` — Pages and actions. Every signed-in route goes through `block_read_only_changes`, except asking the assistant, choosing your own colours, your own two-step sign-in and signing out.
+- `src/two_factor.rs` — Sign-in codes and recovery codes. `session.rs` checks the password, then `sign_in_code.rs` asks for the code before anyone is signed in. Never sign someone in any other way.
 - `src/console/mod.rs` — Commands. Accounts are only ever created here.
 - `resources/js/pages/` — React pages, written for a 68-year-old reader: large text, plain English, problems first.
 - `resources/js/colours.ts` — The starting colours, and what keeps text readable on any others. Each person's choices are on their `users` row and edited at `/settings/appearance`. Green, red and the warnings are fixed.
@@ -17,7 +18,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 ## Trading safety
 
 - `broker::place` is the only function that may place an order. Orders are saved before they are sent and never sent twice. If the result is unclear, look it up or halt.
-- `LIVE_MAX_GBP` is a hard ceiling. No page may start real trading or raise the ceiling before two-factor sign-in exists.
+- `LIVE_MAX_GBP` is a hard ceiling. No page may start real trading or raise the ceiling until real trades need a recent two-factor code (step 3 of `docs/kraken-account.md`).
 - The assistant's trading tools must be marked `approve` and call `check_can_trade`. It may sell real Bitcoin and stop, but never buy with real money or start it. Its trades never touch the practice pots, whose record is evidence for the rule.
 - There is no order form. Every order starts with the assistant and needs a person's Yes.
 - After every real order, `chat.rs` adds a warning to check it on Kraken. Add any new real-money tool to `uses_real_money`, or the warning is lost.

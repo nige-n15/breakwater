@@ -1,5 +1,6 @@
 use laravel::console::{Console, command};
 use laravel::model::{create, update};
+use laravel::time::Timestamp;
 
 use crate::models::{Control, Settings, User};
 use crate::trading::{SCALE, broker, kraken, live, pilot};
@@ -65,6 +66,30 @@ async fn add_user(
     }
     let access = if read_only { "read-only" } else { "full" };
     console.success(format!("{name} can now sign in with {access} access."));
+
+    Ok(0)
+}
+
+/// Turn off someone's two-step sign-in, for when their phone and recovery codes are both lost.
+#[command("user:reset-two-factor")]
+async fn reset_two_factor(email: String, console: &mut Console) -> laravel::Result<u8> {
+    let email = email.to_lowercase();
+    let question = format!("Are you sure it is really {email} asking? They will only need their password to sign in.");
+    if !console.confirm(question).default(false).await? {
+        return Ok(1);
+    }
+    let found = update!(User::query().filter(User::email.eq(&email)) {
+        two_factor_since: None::<Timestamp>,
+        two_factor_key: None::<String>,
+        recovery_codes: None::<Vec<String>>
+    })
+    .await?;
+    if found == 0 {
+        console.error("Nobody signs in with that email address.");
+
+        return Ok(1);
+    }
+    console.success("Two-step sign-in is off. If the phone was stolen, change their password too, with user:add.");
 
     Ok(0)
 }

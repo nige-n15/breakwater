@@ -1,7 +1,7 @@
 //! What the assistant is told, and everything it can do.
 //!
 //! Tools that trade are marked `approve`, so a person must press Yes before they run. None can buy
-//! with real money: that needs two-factor sign-in first, see `docs/roadmap.md`.
+//! with real money: that needs a recent two-factor code first, see `docs/kraken-account.md`.
 
 use std::collections::BTreeMap;
 

@@ -60,16 +60,20 @@ A view-only key with these three permissions is enough. `check_key` stays strict
 
 ## Step 2: two-factor sign-in
 
-- Six-digit codes from any authenticator app (TOTP, RFC 6238). The framework has nothing built in, so this is ours to write.
-- Set up from the page by scanning a QR code, then typing one code to prove it works.
-- Ten recovery codes, shown once and stored hashed. The app secret is stored encrypted.
-- Asked for at every sign-in once it is on. A real trade also needs a code from the last 12 hours, because "Keep me signed in" can last much longer.
+Built, in `src/two_factor.rs`. The page calls it "Two-step sign-in", under Settings.
+
+- Six-digit codes from any authenticator app (TOTP, RFC 6238). The framework has nothing built in, so this is ours.
+- Set up from the page by scanning a QR code, then typing one code and the password. That also signs out every other device.
+- Ten recovery codes, shown once and stored hashed. The app secret is stored encrypted with `APP_KEY`, so keep the old key in `APP_PREVIOUS_KEYS` if it ever changes.
+- Asked for at every sign-in once it is on. "Keep me signed in" still works on a device that has passed it.
 - Each code works once. Five wrong codes lock it for 15 minutes.
-- `breakwater user:reset-two-factor <email>` in the terminal, for a lost phone.
+- Turning it off, or getting new recovery codes, needs a code.
+- `breakwater user:reset-two-factor <email>` in the terminal, for when the phone and the recovery codes are both lost.
 
-The assistant's instructions gain one line: never ask for a password, a code or a key, and tell the person not to type one into the chat.
+**Left for step 3**, because nothing uses them until then:
 
-**Done when** no route or tool can reach a real trade without it, and tests cover reused, expired and wrong codes, lockout and recovery.
+- A real trade needs a code from the last 12 hours, because "Keep me signed in" can last much longer. No route or tool may reach a real trade without it.
+- The assistant's instructions gain one line: never ask for a password, a code or a key, and tell the person not to type one into the chat. Saved chats stop working when the instructions change, and step 3 has to change them anyway.
 
 ## Step 3: change trades
 

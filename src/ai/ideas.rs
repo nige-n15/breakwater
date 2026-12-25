@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::Idea;
 use crate::trading::account::scaled;
-use crate::trading::markets::Quote;
+use crate::trading::markets::{Quote, money};
 use crate::trading::portfolio::{self, Account, Names, OpenOrder};
 use crate::trading::{SCALE, kraken, pilot};
 
@@ -312,26 +312,4 @@ fn coins(amount: i64) -> String {
     let text = format!("{}.{:08}", amount / SCALE, amount % SCALE);
 
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
-fn money(amount: i64, currency: &str, decimals: u32) -> String {
-    // Never fewer than pennies, and never more than the eight places kept.
-    let decimals = decimals.clamp(2, 8) as usize;
-    let text = format!("{:.decimals$}", amount as f64 / SCALE as f64);
-    let (whole, fraction) = text.split_once('.').unwrap_or((&text, "00"));
-    let mut grouped = String::new();
-    for (i, digit) in whole.chars().enumerate() {
-        if i > 0 && (whole.len() - i).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    let symbol = match currency {
-        "GBP" => "£",
-        "USD" => "US$",
-        "EUR" => "€",
-        _ => "",
-    };
-
-    format!("{symbol}{grouped}.{fraction}")
 }

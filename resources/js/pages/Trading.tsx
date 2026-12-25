@@ -1,0 +1,505 @@
+import { Link, router, usePoll } from '@inertiajs/react';
+import { useState, type ReactNode } from 'react';
+
+import { useAction } from '../action';
+import { coinTone, type Colours } from '../colours';
+import { Coin } from '../components/Account';
+import CheckKraken from '../components/CheckKraken';
+import CodeInput from '../components/CodeInput';
+import Icon, { type Shape } from '../components/Icon';
+import NextCheck, { useOutlook } from '../components/NextCheck';
+import Problem from '../components/Problem';
+import SettingsPage from '../components/SettingsPage';
+import Summary from '../components/Summary';
+import { date, pounds, when } from '../format';
+import { currencyName } from '../markets';
+import {
+    average,
+    buying as buySignals,
+    differences,
+    draftOf,
+    limits,
+    rulesOf,
+    selling,
+    type Choice,
+    type Draft,
+    type Field,
+    type Rules,
+} from '../trading';
+
+interface Order {
+    id: number;
+    time: number;
+    side: string;
+    coin: string;
+    name: string;
+    /** Null until Kraken has said what happened. */
+    amount: string | null;
+    why: string;
+    note: string | null;
+}
+
+export interface Props {
+    colours: Colours | null;
+    canChange: boolean;
+    hasTwoFactor: boolean;
+    rules: Rules;
+    /** Riskier settings that start later. */
+    waiting: { rules: Rules; at: number } | null;
+    coins: Choice[];
+    buying: boolean;
+    lostOut: boolean;
+    halted: string | null;
+    problem: string | null;
+    started: boolean;
+    holding: boolean;
+    /** The server's own limit in pounds. No page can change it. */
+    cap: number | null;
+    nextCheck: number | null;
+    /** Pounds made or lost on closed trades. */
+    made: number | null;
+    orders: Order[];
+}
+
+export default function Trading(props: Props) {
+    usePoll(60_000);
+    const { colours, rules, waiting, orders } = props;
+    const asked = waiting?.rules ?? rules;
+    const saved = JSON.stringify(asked);
+
+    return (
+        <SettingsPage colours={colours} current="/settings/trading">
+            <Status {...props} />
+            {/* Starts again from what was saved. */}
+            <Change key={saved} {...props} asked={asked} saved={saved} />
+            {orders.length > 0 && <Orders orders={orders} />}
+            <HowItWorks cap={props.cap} />
+        </SettingsPage>
+    );
+}
+
+function Status(props: Props) {
+    const { canChange, buying, lostOut, halted, problem, holding, cap, made } = props;
+    const [icon, words]: [Shape, string] = halted
+        ? ['stop', 'Automatic trading has halted']
+        : buying
+          ? ['auto', 'Automatic trading is on']
+          : holding
+            ? ['pause', 'Not buying. It still sells what it bought']
+            : ['off', 'Automatic trading is off'];
+
+    return (
+        <section className="steps status" aria-label="Automatic trading">
+            {halted && (
+                <CheckKraken canChange={canChange}>
+                    <p>{halted}. Nothing more is bought or sold until you have looked at your orders on Kraken.</p>
+                </CheckKraken>
+            )}
+            {lostOut && <Problem alert={false}>It reached your loss limit, so it stopped buying.</Problem>}
+            {!halted && problem && <Problem alert={false}>The last check didn&apos;t finish. {problem}</Problem>}
+            <p className={buying && !halted ? 'is-on' : 'is-off'}>
+                <Icon shape={icon} />
+                {words}
+            </p>
+            {made !== null && made !== 0 && (
+                <p>
+                    {made > 0 ? 'Made' : 'Lost'} <b>{pounds(Math.abs(made))}</b> on finished trades, after fees.
+                </p>
+            )}
+            {cap === null && (
+                <Problem alert={false}>
+                    It can&apos;t buy until LIVE_MAX_GBP, the most it may ever use, is set in Coolify.
+                </Problem>
+            )}
+            {canChange && !halted && !buying && <Start {...props} />}
+            {canChange && (buying || holding) && <Stop {...props} />}
+        </section>
+    );
+}
+
+function Start({ hasTwoFactor, cap }: Props) {
+    const { busy, problem, options } = useAction();
+    const [code, setCode] = useState('');
+    if (!hasTwoFactor) {
+        return <NeedsPhone>You need two-step sign-in to switch it on.</NeedsPhone>;
+    }
+
+    return (
+        <details>
+            <Summary icon="play">Switch it on</Summary>
+            <form
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    router.post('/automatic-trading', { code }, options);
+                    setCode('');
+                }}
+            >
+                <p>
+                    It will buy and sell with <b>real money</b>, without asking you each time
+                    {cap !== null && `, using up to ${pounds(cap)} in total`}. You could lose it.
+                </p>
+                {problem && <Problem>{problem}</Problem>}
+                <CodeInput label="The 6 digits in your authenticator app" value={code} onChange={setCode} />
+                <button className="button" disabled={busy || cap === null}>
+                    <Icon shape="play" />
+                    {busy ? 'Checking with Kraken…' : 'Switch it on'}
+                </button>
+            </form>
+        </details>
+    );
+}
+
+function NeedsPhone({ children }: { children: ReactNode }) {
+    return (
+        <p>
+            {children}{' '}
+            <Link href="/settings/two-factor">
+                <Icon shape="phone" />
+                Set it up
+            </Link>
+        </p>
+    );
+}
+
+function Stop({ buying, holding }: Props) {
+    const { busy, problem, options } = useAction();
+    const stop = (hand_over: boolean) => router.delete('/automatic-trading', { ...options, data: { hand_over } });
+
+    return (
+        <div className="stops">
+            {problem && <Problem>Not stopped. {problem}</Problem>}
+            {buying && (
+                <button className="button stop" disabled={busy} onClick={() => stop(!holding)}>
+                    <Icon shape="stop" />
+                    {holding ? 'Stop buying' : 'Switch it off'}
+                </button>
+            )}
+            {holding && (
+                <details>
+                    <Summary icon="off">Stop completely</Summary>
+                    <p>It sells nothing. The coins it bought stay on Kraken, and you decide when to sell them.</p>
+                    <button className="button stop" disabled={busy} onClick={() => stop(true)}>
+                        <Icon shape="off" />
+                        Stop, and leave the coins to me
+                    </button>
+                </details>
+            )}
+        </div>
+    );
+}
+
+function Change(props: Props & { asked: Rules; saved: string }) {
+    const { canChange, hasTwoFactor, rules, waiting, coins, buying, holding, halted, started, asked, saved } = props;
+    const [draft, setDraft] = useState<Draft>(() => draftOf(asked));
+    const [code, setCode] = useState('');
+    const { busy: saving, errors, options, clear } = useAction();
+    const typed = rulesOf(draft);
+    const changes = typed ? differences(asked, typed, coins) : [];
+    const changed = changes.length > 0;
+    const seen = useOutlook(canChange && changed ? typed : null, saved);
+    const needsCode = changed && ((seen.current && seen.outlook?.needsCode) || errors.code !== undefined);
+    const field = { draft, setDraft, errors };
+
+    const save = (rules: Rules) => {
+        router.put('/settings/trading', { rules: { ...rules }, code: code || null }, options);
+        setCode('');
+    };
+
+    return (
+        <div className="trading">
+            <NextCheck
+                seen={seen}
+                buying={buying && !halted}
+                holding={holding && !halted}
+                changed={changed}
+                ready={typed !== null}
+                at={props.nextCheck}
+            />
+            <form
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    if (typed) {
+                        save(typed);
+                    }
+                }}
+            >
+                {waiting && (
+                    <section className="waiting" aria-labelledby="waiting">
+                        <h2 id="waiting">
+                            <Icon shape="waiting" />
+                            Starts {when(waiting.at, { weekday: 'long', hour: '2-digit', minute: '2-digit' })}
+                        </h2>
+                        <Changes changes={differences(rules, waiting.rules, coins)} />
+                        {canChange && (
+                            <button type="button" className="plain" disabled={saving} onClick={() => save(rules)}>
+                                <Icon shape="undo" />
+                                Cancel these
+                            </button>
+                        )}
+                    </section>
+                )}
+                <fieldset className="levels" disabled={!canChange || saving}>
+                    <Group icon="limit" title="Your limits" note="It never buys past any of these.">
+                        <Coins {...field} coins={coins} />
+                        {limits.map((one) => (
+                            <Level key={one.key} field={one} {...field} />
+                        ))}
+                    </Group>
+                    <Group icon="buy" title="When it buys" note="Everything switched on here must agree.">
+                        {buySignals.map((one) => (
+                            <Level key={one.key} field={one} {...field} />
+                        ))}
+                        <div className="level">
+                            <Toggle
+                                label="The assistant can hold back a buy"
+                                on={draft.second_look}
+                                onChange={(second_look) => setDraft({ ...draft, second_look })}
+                            />
+                            <p className="note">It looks at each buy first. It can never start one.</p>
+                        </div>
+                    </Group>
+                    <Group icon="sell" title="When it sells" note="Any one of these is enough.">
+                        {selling.map((one) => (
+                            <Level key={one.key} field={one} {...field} />
+                        ))}
+                    </Group>
+                    <Group icon="chart" title="The average" note="Used for buying and selling.">
+                        <Level field={average} {...field} />
+                    </Group>
+                </fieldset>
+                {canChange && (
+                    <div className={changed ? 'save-bar changed' : 'save-bar'}>
+                        {Object.entries(errors).map(([name, why]) => (
+                            <Problem key={name}>Not saved. {why}</Problem>
+                        ))}
+                        {changed && <Changes changes={changes} />}
+                        {needsCode &&
+                            (hasTwoFactor ? (
+                                <>
+                                    <p>This takes more risk, so that part needs a code and starts in 24 hours.</p>
+                                    <CodeInput
+                                        label="The 6 digits in your authenticator app"
+                                        value={code}
+                                        onChange={setCode}
+                                    />
+                                </>
+                            ) : (
+                                <NeedsPhone>This takes more risk, so it needs two-step sign-in.</NeedsPhone>
+                            ))}
+                        <button
+                            className="button"
+                            disabled={saving || (typed !== null && !changed) || (needsCode && !hasTwoFactor)}
+                        >
+                            <Icon shape="save" />
+                            {saving ? 'Saving…' : typed && !changed ? 'Saved' : 'Save settings'}
+                        </button>
+                        {(changed || !typed) && (
+                            <button
+                                type="button"
+                                className="plain keep"
+                                disabled={saving}
+                                onClick={() => {
+                                    setDraft(draftOf(asked));
+                                    clear();
+                                }}
+                            >
+                                <Icon shape="undo" />
+                                Undo
+                            </button>
+                        )}
+                        {changed && !needsCode && started && (buying || holding) && (
+                            <p className="note">Used from the next check-in.</p>
+                        )}
+                    </div>
+                )}
+            </form>
+        </div>
+    );
+}
+
+function Changes({ changes }: { changes: string[] }) {
+    return (
+        <ul className="changes">
+            {changes.map((change) => (
+                <li key={change}>{change}</li>
+            ))}
+        </ul>
+    );
+}
+
+function Group({ icon, title, note, children }: { icon: Shape; title: string; note: string; children: ReactNode }) {
+    return (
+        <section className="group" aria-label={title}>
+            <h2>
+                <Icon shape={icon} />
+                {title}
+            </h2>
+            <p className="note">{note}</p>
+            {children}
+        </section>
+    );
+}
+
+interface Editing {
+    draft: Draft;
+    setDraft: (draft: Draft) => void;
+    errors: Record<string, string>;
+}
+
+function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+    return (
+        <label className="toggle">
+            <input type="checkbox" role="switch" checked={on} onChange={(event) => onChange(event.target.checked)} />
+            {label}
+        </label>
+    );
+}
+
+function Level({ field, draft, setDraft, errors }: Editing & { field: Field }) {
+    const { key, label, unit, min, max, start, help } = field;
+    const on = draft.on[key];
+    const problem = errors[`rules.${key}`];
+    const about = [help && `${key}-help`, problem && `${key}-problem`].filter(Boolean).join(' ') || undefined;
+    const input = (
+        <span className="amount">
+            {unit === '£' && <span aria-hidden="true">£</span>}
+            <input
+                id={key}
+                type="number"
+                inputMode="decimal"
+                required
+                disabled={!on}
+                min={min}
+                max={max}
+                step={key === 'calm' ? 0.1 : 1}
+                aria-label={start === undefined ? undefined : `${label}, level`}
+                aria-describedby={about}
+                aria-invalid={problem ? true : undefined}
+                value={draft.levels[key]}
+                onChange={(event) => setDraft({ ...draft, levels: { ...draft.levels, [key]: event.target.value } })}
+            />
+            {unit !== '£' && unit && <span>{unit}</span>}
+        </span>
+    );
+
+    return (
+        <div className={on ? 'level' : 'level unused'}>
+            {start === undefined ? (
+                <label htmlFor={key}>{label}</label>
+            ) : (
+                <Toggle
+                    label={label}
+                    on={on}
+                    onChange={(on) => setDraft({ ...draft, on: { ...draft.on, [key]: on } })}
+                />
+            )}
+            {input}
+            {help && (
+                <p id={`${key}-help`} className="note">
+                    {help}
+                </p>
+            )}
+            {problem && (
+                <p id={`${key}-problem`} className="wrong">
+                    {problem}
+                </p>
+            )}
+        </div>
+    );
+}
+
+function Coins({ draft, setDraft, errors, coins }: Editing & { coins: Choice[] }) {
+    const choose = (code: string, on: boolean) => {
+        const chosen = coins.map((coin) => coin.code).filter((one) => (one === code ? on : draft.coins.includes(one)));
+        setDraft({ ...draft, coins: chosen });
+    };
+    const problem = errors['rules.coins'] ?? errors['rules.currency'];
+
+    return (
+        <>
+            <fieldset className="choices">
+                <legend>Coins it may buy</legend>
+                {coins.map(({ code, name }) => (
+                    <label key={code} style={coinTone(code)}>
+                        <input
+                            type="checkbox"
+                            checked={draft.coins.includes(code)}
+                            onChange={(event) => choose(code, event.target.checked)}
+                        />
+                        <Coin code={code} />
+                        {name}
+                    </label>
+                ))}
+                {!draft.coins.length && <p className="wrong">Choose at least one.</p>}
+                {problem && <p className="wrong">{problem}</p>}
+                <p className="note">To add another, watch it on the front page first.</p>
+            </fieldset>
+            <div className="level">
+                <label htmlFor="currency">Pays with your</label>
+                <select
+                    id="currency"
+                    value={draft.currency}
+                    onChange={(event) => setDraft({ ...draft, currency: event.target.value })}
+                >
+                    {['GBP', 'USD', 'EUR'].map((code) => (
+                        <option key={code} value={code}>
+                            {currencyName(code)}
+                        </option>
+                    ))}
+                </select>
+            </div>
+        </>
+    );
+}
+
+function Orders({ orders }: { orders: Order[] }) {
+    return (
+        <section className="automatic-orders" aria-labelledby="orders">
+            <h2 id="orders">
+                <Icon shape="history" />
+                What it has done
+            </h2>
+            <ul className="cards">
+                {orders.map(({ id, time, side, coin, name, amount, why, note }) => (
+                    <li key={id} className="card" style={coinTone(coin)}>
+                        <p className="what">
+                            <Coin code={coin} />
+                            {amount
+                                ? `${side === 'buy' ? 'Bought' : 'Sold'} ${amount} of ${name}`
+                                : `${side === 'buy' ? 'Buying' : 'Selling'} ${name}. Waiting for Kraken`}
+                        </p>
+                        <p className="note">
+                            {date(time)}, {when(time, { hour: '2-digit', minute: '2-digit' })}
+                        </p>
+                        <p>{why}</p>
+                        {note && (
+                            <p>
+                                <Icon shape="robot" />
+                                {note}
+                            </p>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
+}
+
+function HowItWorks({ cap }: { cap: number | null }) {
+    return (
+        <details className="how">
+            <Summary icon="help">What it can&apos;t do</Summary>
+            <ul>
+                <li>It can&apos;t promise a gain. These settings only limit how much it can lose.</li>
+                <li>
+                    It checks every five minutes. If the price drops suddenly, or this website is down, you can lose
+                    more than your stop-loss.
+                </li>
+                <li>It never sells coins it didn&apos;t buy.</li>
+                {cap !== null && (
+                    <li>It can never use more than {pounds(cap)}. Only LIVE_MAX_GBP in Coolify changes that.</li>
+                )}
+            </ul>
+        </details>
+    );
+}

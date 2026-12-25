@@ -65,7 +65,7 @@ fn decimal(amount: i64) -> String {
 }
 
 fn scaled(text: &str) -> i64 {
-    let (whole, fraction) = text.split_once('.').unwrap();
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
     format!("{whole}{fraction:0<8}").parse().unwrap()
 }
 
@@ -687,9 +687,12 @@ async fn an_order_over_the_limit_never_leaves_the_server(app: Application) -> la
     let exchange = exchange(&app);
     let mut ticket = Ticket {
         client_id: "over".into(),
+        pair: "XBTGBP".into(),
         side: "buy".into(),
         volume: SCALE / 200,
         limit_price: 40_000 * SCALE,
+        rate: SCALE,
+        at_work: 0,
         sent_at: laravel::now().timestamp().as_second(),
     };
     // £200 of Bitcoin is over the limit once the fee is added.
@@ -698,6 +701,14 @@ async fn an_order_over_the_limit_never_leaves_the_server(app: Application) -> la
     assert_eq!(exchange.asked(), 0);
     ticket.limit_price = 40_100 * SCALE;
     ticket.volume = SCALE / 1_000;
+    // What is already in open trades counts too, and so does the exchange rate.
+    ticket.at_work = 160 * SCALE;
+    assert!(matches!(broker::place(&ticket).await?, Placed::Refused(_)));
+    ticket.at_work = 0;
+    ticket.rate = 5 * SCALE;
+    assert!(matches!(broker::place(&ticket).await?, Placed::Refused(_)));
+    assert_eq!(exchange.asked(), 0);
+    ticket.rate = SCALE;
     assert_eq!(broker::place(&ticket).await?, Placed::Sent);
     Ok(())
 }

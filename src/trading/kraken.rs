@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use laravel::http::client;
 use laravel::prelude::*;
 use laravel::time::civil::DateTime;
@@ -72,6 +74,23 @@ pub async fn live(pair: &str) -> laravel::Result<Live> {
     })
 }
 
+/// Buying and selling prices of several markets, by Kraken's names for them. For deciding trades, so an old
+/// answer is an error.
+pub async fn prices(pairs: &[String]) -> laravel::Result<HashMap<String, (i64, i64)>> {
+    let (tickers, sent) = ask("Ticker", vec![("pair", &pairs.join(","))]).await?;
+    check_time(sent)?;
+
+    Ok(pairs
+        .iter()
+        .filter_map(|pair| {
+            let price = |side: &str| super::broker::held(&tickers[pair][side][0]).ok();
+            let (bid, ask) = (price("b")?, price("a")?);
+
+            (bid >= 100 && ask >= bid).then(|| (pair.clone(), (bid, ask)))
+        })
+        .collect())
+}
+
 /// The live BTC/GBP price and Kraken's order minimums.
 pub async fn quote() -> laravel::Result<Quote> {
     let (min_units, min_cost) = cache::remember("kraken:XBTGBP:minimums", 5.minutes(), fetch_minimums).await?;
@@ -81,10 +100,7 @@ pub async fn quote() -> laravel::Result<Quote> {
     if bid < SCALE || ask < bid || bid % TICK != 0 || ask % TICK != 0 {
         return Err(Error::msg("Kraken sent an impossible price"));
     }
-    // A few seconds ahead only means this server's clock is slightly slow.
-    if !(-5..=90).contains(&(laravel::now().timestamp().as_second() - time)) {
-        return Err(Error::msg("Kraken's price is out of date"));
-    }
+    check_time(time)?;
 
     Ok(Quote {
         bid,
@@ -93,6 +109,15 @@ pub async fn quote() -> laravel::Result<Quote> {
         min_cost,
         time,
     })
+}
+
+fn check_time(sent: i64) -> laravel::Result<()> {
+    // A few seconds ahead only means this server's clock is slightly slow.
+    if !(-5..=90).contains(&(laravel::now().timestamp().as_second() - sent)) {
+        return Err(Error::msg("Kraken's price is out of date"));
+    }
+
+    Ok(())
 }
 
 pub fn today() -> i64 {

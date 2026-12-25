@@ -2,6 +2,16 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.11.0 - 2026-12-25 - Trading settings
+
+### Added
+
+- Settings now has a Trading page. Choose how much it may risk, and what makes it buy or sell.
+- "Next check-in" shows what it would do, and why, while you change the settings.
+- Automatic trading with real money, inside your limits. It is off until you switch it on with a code from your phone.
+- A setting that takes more risk needs a code, and starts a day later. Safer ones start at once.
+- After each automatic trade, the front page asks you to check it on Kraken.
+
 ## 0.10.0 - 2026-12-25 - Ask about the news
 
 ### Added

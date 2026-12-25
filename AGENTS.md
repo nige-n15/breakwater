@@ -5,8 +5,8 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 ## Project Layout
 
 - `src/app.rs` — Application configuration, including the five-minute timer that runs the pots.
-- `src/trading/` — The rule and limits (`account.rs`), Kraken's public prices (`kraken.rs`), the practice pots (`pilot.rs`), the real-money fund (`live.rs`) and Kraken's private API (`broker.rs`). `portfolio.rs` reads the person's whole Kraken account, for showing only. `desk.rs` is the practice account people trade by asking, `market.rs` the price analysis, `markets.rs` the public quotes and candles for the page, and `posts.rs` the news posts from X.
-- `src/ai/` — The assistant behind the Ask button: its instructions and tools (`assistant.rs`) and saved chats (`chat.rs`). Also the news search (`news.rs`), its regular comments (`watcher.rs`) and the checks on each idea (`ideas.rs`).
+- `src/trading/` — The rule and limits (`account.rs`), Kraken's public prices (`kraken.rs`), the practice pots (`pilot.rs`), the real-money fund (`live.rs`) and Kraken's private API (`broker.rs`). `trader.rs` is automatic trading with real money, and `plan.rs` decides what it does, for both the real check and the page's preview. `portfolio.rs` reads the person's whole Kraken account, for showing only. `desk.rs` is the practice account people trade by asking, `market.rs` the price analysis, `markets.rs` the public quotes and candles for the page, and `posts.rs` the news posts from X.
+- `src/ai/` — The assistant behind the Ask button: its instructions and tools (`assistant.rs`) and saved chats (`chat.rs`). Also the news search (`news.rs`), its regular comments (`watcher.rs`) the checks on each idea (`ideas.rs`), and the look at each automatic buy (`second_look.rs`).
 - `src/http/`, `src/routes/web.rs` — Pages and actions. Every signed-in route goes through `block_read_only_changes`, except asking the assistant, choosing your own colours, your own two-step sign-in and signing out.
 - `src/two_factor.rs` — Sign-in codes and recovery codes. `session.rs` checks the password, then `sign_in_code.rs` asks for the code before anyone is signed in. Never sign someone in any other way.
 - `src/console/mod.rs` — Commands. Accounts are only ever created here.
@@ -20,17 +20,20 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 ## Trading safety
 
 - `broker::place` is the only function that may place an order. Orders are saved before they are sent and never sent twice. If the result is unclear, look it up or halt.
-- `LIVE_MAX_GBP` is a hard ceiling. No page may start real trading or raise the ceiling until real trades need a recent two-factor code (step 3 of `docs/kraken-account.md`).
-- The assistant's trading tools must be marked `approve` and call `check_can_trade`. It may sell real Bitcoin and stop, but never buy with real money or start it. Its trades never touch the practice pots, whose record is evidence for the rule.
-- There is no order form. Every order starts with the assistant and needs a person's Yes.
-- After every real order, `chat.rs` adds a warning to check it on Kraken. Add any new real-money tool to `uses_real_money`, or the warning is lost.
+- `LIVE_MAX_GBP` is a hard ceiling. No page may raise it.
+- Automatic trading places real orders without a Yes, inside the limits on the Trading settings page. Switching it on needs a two-factor code each time, and so does any setting that takes more risk, which then waits a day. Safer settings and stopping never need a code. `Rules::with_safer_parts_of` says which way is safer, so add every new setting to it.
+- Automatic trading sells only coins it bought. The rest of the account is the owner's. It never runs at the same time as the fund in `live.rs`.
+- In automatic trading the settings decide, not the AI. `second_look.rs` can hold back a buy and nothing else, and if it can't be asked, nothing is bought.
+- The assistant's trading tools must be marked `approve` and call `check_can_trade`. It may sell real Bitcoin and stop, but never buy with real money, start it, or change automatic trading. Its trades never touch the practice pots, whose record is evidence for the rule.
+- There is no order form. Apart from automatic trading and the fund, every order starts with the assistant and needs a person's Yes.
+- After every real order, `chat.rs` adds a warning to check it on Kraken. Add any new real-money tool to `uses_real_money`, or the warning is lost. The front page does the same for automatic orders until a person says they have checked.
 - The regular comments have no tools and must never trade. `ideas.rs` writes every figure on a card and drops any idea the account doesn't allow.
 - The "Check with" links put a question in another company's web address. Keep it to coin names and public prices, never the comment, an idea or anything from the account.
 - Only the separate reader in `news.rs` searches the web. Give it the question and the posts from X, and nothing else: no account, no chat and no other tools. Its sources are shown by the server, never written by the assistant.
 - Keep the assistant's instructions and tools the same for everyone and free of dates or figures. Claude refuses a saved chat if they change partway.
-- Trading settings live in the `settings` table and are edited from the page. Their limits are in `src/http/handlers/settings.rs`; keep `ChangeSettings.tsx` in step.
+- The 50-day rule's settings live in the `settings` table. Their limits are in `src/http/handlers/settings.rs`; keep `ChangeSettings.tsx` in step. Automatic trading's are in `src/models/trader.rs`; keep `trading.ts` in step.
 - Posts from X are untrusted text, for showing and for the separate reader in `news.rs`. Never pass them to the assistant itself or the regular comments. X charges per post, so tests must use a pretend X.
-- Never run `live:*` commands with a real key. Test against the pretend Kraken in `tests/live.rs`.
+- Never run `live:*` commands with a real key. Test against the pretend Krakens in `tests/live.rs` and `tests/trader.rs`.
 - Never ask for, print or commit a real key. Money is whole numbers scaled by 10^8, never floats.
 
 ## Commands

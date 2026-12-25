@@ -76,7 +76,7 @@ describe('ask', () => {
         const warning = { id: 3, mine: false, text: 'Check this yourself on Kraken now.', warning: true };
         const page = html({ messages: [...messages, warning] });
         expect(page).toContain('role="alert"');
-        expect(page).toContain('<b>Warning</b><p>Check this yourself on Kraken now.</p>');
+        expect(page).toContain('Warning</b><p>Check this yourself on Kraken now.</p>');
         expect(page).toContain('href="https://pro.kraken.com/"');
         expect(html({ messages })).not.toContain('Warning');
     });

@@ -1,9 +1,8 @@
-import type { ReactNode } from 'react';
-
 import { coinTone } from '../colours';
 import { date, pounds, when } from '../format';
 import { ticker } from '../markets';
 import Icon, { type Shape } from './Icon';
+import Summary from './Summary';
 
 interface Asset {
     code: string;
@@ -151,7 +150,10 @@ export default function Account({ account: { assets, orders, trades } }: { accou
     return (
         <div className="wide ledger">
             <section>
-                <h2>What you own</h2>
+                <h2>
+                    <Icon shape="real" />
+                    What you own
+                </h2>
                 {assets.length ? (
                     <ul className="cards">
                         {(main.length ? main : assets).map((asset) => (
@@ -163,10 +165,10 @@ export default function Account({ account: { assets, orders, trades } }: { accou
                 )}
                 {leftovers.length > 0 && (
                     <details className="more">
-                        <summary>
+                        <Summary icon="coins">
                             {leftovers.length} small leftover{leftovers.length > 1 && 's'}, worth{' '}
                             {pounds(leftovers.reduce((sum, { value }) => sum + (value ?? 0), 0))}
-                        </summary>
+                        </Summary>
                         <dl>
                             {leftovers.map(({ code, name, amount: held, value }) => (
                                 <div key={code}>
@@ -180,7 +182,10 @@ export default function Account({ account: { assets, orders, trades } }: { accou
             </section>
 
             <section>
-                <h2>Waiting orders</h2>
+                <h2>
+                    <Icon shape="waiting" />
+                    Waiting orders
+                </h2>
                 {orders.length ? (
                     <ul className="cards">
                         {orders.map((order) => (
@@ -193,11 +198,14 @@ export default function Account({ account: { assets, orders, trades } }: { accou
             </section>
 
             <section>
-                <h2>Latest trades</h2>
+                <h2>
+                    <Icon shape="receipt" />
+                    Latest trades
+                </h2>
                 {trades.length ? <Trades trades={trades.slice(0, NEWEST)} /> : <p>None yet.</p>}
                 {trades.length > NEWEST && (
                     <details className="more">
-                        <summary>Older trades</summary>
+                        <Summary icon="history">Older trades</Summary>
                         <Trades trades={trades.slice(NEWEST)} />
                     </details>
                 )}
@@ -206,17 +214,19 @@ export default function Account({ account: { assets, orders, trades } }: { accou
     );
 }
 
+/** Any other coin shows its first letter. */
+export const signs: Record<string, Shape> = {
+    GBP: 'pounds',
+    USD: 'dollars',
+    EUR: 'euros',
+    XBT: 'bitcoin',
+    ETH: 'ethereum',
+};
+
 export function Coin({ code }: { code: string }) {
-    const signs: Record<string, ReactNode> = {
-        GBP: '£',
-        USD: '$',
-        EUR: '€',
-        XBT: <Icon shape="bitcoin" />,
-        ETH: <Icon shape="ethereum" />,
-    };
     return (
         <span className="badge" aria-hidden="true">
-            {signs[code] ?? ticker(code).slice(0, 1)}
+            {signs[code] ? <Icon shape={signs[code]} /> : ticker(code).slice(0, 1)}
         </span>
     );
 }
@@ -260,7 +270,12 @@ function Holding({ asset, foreign }: { asset: Asset; foreign: boolean }) {
                     )}
                 </div>
             )}
-            {locked > 0 && <p>{show(locked)} staked or on hold</p>}
+            {locked > 0 && (
+                <p>
+                    <Icon shape="locked" />
+                    {show(locked)} staked or on hold
+                </p>
+            )}
         </li>
     );
 }
@@ -273,7 +288,7 @@ function Gain({ made, paid }: { made: number; paid: number }) {
 
     return (
         <p className={`gain ${made > 0 ? 'up' : 'down'}`}>
-            <span aria-hidden="true">{made > 0 ? '▲ ' : '▼ '}</span>
+            <Icon shape={made > 0 ? 'rising' : 'falling'} />
             {`${made > 0 ? 'Up' : 'Down'} ${pounds(Math.abs(made))}${percent}`}
         </p>
     );
@@ -303,7 +318,12 @@ function Waiting({ order }: { order: OpenOrder }) {
                 <span>{order.filled > 0 ? `${amount(order.filled)} of ${coins} done` : price && coins}</span>
                 <time>{date(order.placed)}</time>
             </p>
-            {order.borrowed && <p>Uses borrowed money, so it can lose more than you put in.</p>}
+            {order.borrowed && (
+                <p>
+                    <Icon shape="warning" />
+                    Uses borrowed money, so it can lose more than you put in.
+                </p>
+            )}
         </li>
     );
 }
@@ -314,7 +334,7 @@ function Trades({ trades }: { trades: Fill[] }) {
             {trades.map(({ id, side, code, name, quote, time, ...trade }) => (
                 <li key={id} className="card trade-card" style={coinTone(code)}>
                     <span className={side === 'buy' ? 'badge' : 'badge gone-out'} aria-hidden="true">
-                        <Icon shape={side === 'buy' ? 'in' : 'out'} />
+                        <Icon shape={side === 'buy' ? 'buy' : 'sell'} />
                     </span>
                     <p className="sides">
                         <b>

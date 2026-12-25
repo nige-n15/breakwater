@@ -1,4 +1,5 @@
 import type { Colours } from '../colours';
+import Icon from '../components/Icon';
 import SubPage from '../components/SubPage';
 import { date } from '../format';
 
@@ -12,10 +13,13 @@ export interface Release {
 
 export default function WhatsNew({ colours, releases }: { colours: Colours | null; releases: Release[] }) {
     return (
-        <SubPage colours={colours} title="What's new">
+        <SubPage colours={colours} icon="news" title="What's new">
             {releases.map(({ version, day, name, notes }) => (
                 <article key={version} className="release">
-                    <h2>{name}</h2>
+                    <h2>
+                        <Icon shape="tag" />
+                        {name}
+                    </h2>
                     <p>
                         <time dateTime={day}>{date(Date.parse(day) / 1000)}</time>, version {version}
                     </p>

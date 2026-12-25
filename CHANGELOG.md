@@ -2,6 +2,14 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.8.0 - 2026-12-25 - A switch and icons
+
+### Added
+
+- A switch at the top of the page, between the market and your account.
+- Icons on every page, beside headings, buttons and labels.
+- Each coin's own badge in the list of markets and on the chart.
+
 ## 0.7.0 - 2026-12-25 - A list of changes
 
 ### Added

@@ -16,9 +16,13 @@ import {
 } from 'lightweight-charts';
 import { useEffect, useRef, useState } from 'react';
 
+import { coinTone } from '../colours';
 import { when } from '../format';
 import { type Candle, currencyName, type MarketData, price, type Quote, ticker } from '../markets';
-import { type Fill, isAutomatic, type OpenOrder } from './Account';
+import { Coin, type Fill, isAutomatic, type OpenOrder } from './Account';
+import Icon from './Icon';
+import { Hitch } from './Problem';
+import Summary from './Summary';
 import { Move } from './Watchlist';
 
 const intervals = [
@@ -125,8 +129,11 @@ export default function Chart({
     return (
         <section className="panel" aria-label={`${name} price chart`}>
             <header className="chart-top">
-                <h2>
-                    {name} <small>in {currencyName(currency)}</small>
+                <h2 className="what" style={coinTone(code)}>
+                    <Coin code={code} />
+                    <span>
+                        {name} <small>in {currencyName(currency)}</small>
+                    </span>
                 </h2>
                 {quote?.price != null && (
                     <p className="now">
@@ -149,20 +156,19 @@ export default function Chart({
                 </div>
                 <div className="switch zoom" role="group" aria-label="Zoom">
                     <button aria-label="Zoom out" onClick={() => zoom(1.5)}>
-                        −
+                        <Icon shape="zoomOut" />
                     </button>
                     <button aria-label="Zoom in" onClick={() => zoom(1 / 1.5)}>
-                        +
+                        <Icon shape="zoomIn" />
                     </button>
-                    <button onClick={() => drawn.current?.chart.timeScale().scrollToRealTime()}>Latest</button>
+                    <button onClick={() => drawn.current?.chart.timeScale().scrollToRealTime()}>
+                        <Icon shape="latest" />
+                        Latest
+                    </button>
                 </div>
             </div>
             {shown && <Legend candle={shown} interval={interval} show={show} last={shown === candles.at(-1)} />}
-            {problem && (
-                <p role="status" className="hitch">
-                    {problem}
-                </p>
-            )}
+            {problem && <Hitch role="status">{problem}</Hitch>}
             <div className="plot">
                 <div
                     ref={box}
@@ -183,7 +189,7 @@ export default function Chart({
                 )}
             </div>
             <details>
-                <summary>How to read this</summary>
+                <Summary icon="help">How to read this</Summary>
                 <ul className="key-list">
                     <li>Each candle is {intervals.find((one) => one.minutes === interval)?.each}.</li>
                     <li>Hollow green: the price rose. Solid red: it fell.</li>
@@ -195,7 +201,10 @@ export default function Chart({
             </details>
             {market && market.trades.length > 0 && (
                 <div>
-                    <h3>Market trades</h3>
+                    <h3>
+                        <Icon shape="swap" />
+                        Market trades
+                    </h3>
                     <table className="tape">
                         <thead>
                             <tr>
@@ -214,6 +223,7 @@ export default function Chart({
                                     <td>{show(trade.price)}</td>
                                     <td>{trade.amount.toLocaleString('en-GB', { maximumSignificantDigits: 4 })}</td>
                                     <td className={trade.side === 'buy' ? 'rose' : 'fell'}>
+                                        <Icon shape={trade.side === 'buy' ? 'buy' : 'sell'} />
                                         {trade.side === 'buy' ? 'Buy' : 'Sale'}
                                     </td>
                                 </tr>

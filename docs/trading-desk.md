@@ -15,7 +15,9 @@ The point of Breakwater is to stop people losing money through emotional decisio
 
 ## Page
 
-Wide screens show three columns: markets, chart, assistant. Narrow ones stack them: chart, assistant, markets. Under them is a row of posts from X. Below come holdings, waiting orders and the account's own trades, then the rule.
+A switch at the top shows either the market, which comes first, or your account, which is holdings, waiting orders and the account's own trades. The rule is below both.
+
+For the market, wide screens show three columns: markets, chart, assistant. Narrow ones stack them: chart, assistant, markets. Under them is a row of posts from X.
 
 **Markets.** Each watched coin: name, last price, change since midnight UTC, and a bar showing where the price sits between today's low and high. Choosing one opens it in the chart. "Choose markets" opens a searchable list, most traded first, up to 12 coins. A coin with no market in the chosen currency stays in the list, marked as not available.
 

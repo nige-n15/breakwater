@@ -2,8 +2,11 @@ import { Link, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { palette } from '../colours';
+import Brand from '../components/Brand';
 import CodeInput from '../components/CodeInput';
 import Edition from '../components/Edition';
+import Icon from '../components/Icon';
+import Problem from '../components/Problem';
 
 export default function SignInCode() {
     const form = useForm({ code: '' });
@@ -12,7 +15,7 @@ export default function SignInCode() {
     return (
         <main className="page door" style={palette()}>
             <p className="title">
-                <b className="brand">Breakwater</b>
+                <Brand />
                 <Edition />
             </p>
             <h1>Enter your code</h1>
@@ -22,11 +25,7 @@ export default function SignInCode() {
                     form.post('/login/code', { onError: () => form.reset('code') });
                 }}
             >
-                {form.errors.code && (
-                    <p role="alert" className="problem">
-                        {form.errors.code}
-                    </p>
-                )}
+                {form.errors.code && <Problem>{form.errors.code}</Problem>}
                 <CodeInput
                     key={String(recovery)}
                     label={recovery ? 'One of your recovery codes' : 'The 6 digits in your authenticator app'}
@@ -35,6 +34,7 @@ export default function SignInCode() {
                     onChange={(code) => form.setData('code', code)}
                 />
                 <button className="button" disabled={form.processing}>
+                    <Icon shape="signIn" />
                     {form.processing ? 'Signing in…' : 'Sign in'}
                 </button>
             </form>
@@ -47,9 +47,11 @@ export default function SignInCode() {
                         form.clearErrors();
                     }}
                 >
+                    <Icon shape={recovery ? 'phone' : 'key'} />
                     {recovery ? 'Use my phone instead' : "I don't have my phone"}
                 </button>
                 <Link className="plain" href="/login">
+                    <Icon shape="back" />
                     Start again
                 </Link>
             </p>

@@ -1,6 +1,9 @@
 import { router, useHttp } from '@inertiajs/react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
+import Icon, { type Shape } from './Icon';
+import Problem from './Problem';
+
 export interface Trade {
     id: string;
     text: string;
@@ -22,11 +25,11 @@ export interface Draft {
 
 const empty: Chat = { conversation: null, messages: [], waiting: [], problem: null };
 
-const suggestions = [
-    'How is my money doing?',
-    "What has Bitcoin's price been doing?",
-    'Explain my latest trade',
-    'What can you help me with?',
+const suggestions: [Shape, string][] = [
+    ['real', 'How is my money doing?'],
+    ['chart', "What has Bitcoin's price been doing?"],
+    ['receipt', 'Explain my latest trade'],
+    ['help', 'What can you help me with?'],
 ];
 
 /** The server's own words when it sent some, otherwise plain ones. */
@@ -158,6 +161,7 @@ export default function Ask({ canChange, draft = null }: { canChange: boolean; d
                 aria-expanded={open}
                 onClick={open ? close : () => setOpen(true)}
             >
+                <Icon shape="talk" />
                 Ask a question
             </button>
             {/* Always there, so it can slide out as well as in. */}
@@ -171,7 +175,10 @@ export default function Ask({ canChange, draft = null }: { canChange: boolean; d
                 onKeyDown={(event) => event.key === 'Escape' && close()}
             >
                 <header>
-                    <h2>Ask</h2>
+                    <h2>
+                        <Icon shape="talk" />
+                        Ask
+                    </h2>
                     {chat.messages.length > 0 && !http.processing && (
                         <button
                             className="plain"
@@ -180,10 +187,12 @@ export default function Ask({ canChange, draft = null }: { canChange: boolean; d
                                 box.current?.focus();
                             }}
                         >
+                            <Icon shape="newChat" />
                             New chat
                         </button>
                     )}
                     <button className="plain" onClick={close}>
+                        <Icon shape="no" />
                         Close
                     </button>
                 </header>
@@ -220,6 +229,7 @@ export default function Ask({ canChange, draft = null }: { canChange: boolean; d
                         }}
                     />
                     <button className="button" disabled={http.processing || !question.trim()}>
+                        <Icon shape="send" />
                         Ask
                     </button>
                 </form>
@@ -255,9 +265,10 @@ export function Conversation({
                             : 'Ask about your money, trades or prices.'}
                     </p>
                     <ul>
-                        {suggestions.map((suggestion) => (
+                        {suggestions.map(([icon, suggestion]) => (
                             <li key={suggestion}>
                                 <button className="plain" disabled={busy} onClick={() => onAsk(suggestion)}>
+                                    <Icon shape={icon} />
                                     {suggestion}
                                 </button>
                             </li>
@@ -282,7 +293,10 @@ export function Conversation({
             {asked && <p className="mine">{asked}</p>}
             {chat.waiting.map((trade) => (
                 <div key={trade.id} role="alert" className={trade.real ? 'trade real' : 'trade'}>
-                    <b className="kind">{trade.real ? 'Real money' : 'Practice money'}</b>
+                    <b className="kind">
+                        <Icon shape={trade.real ? 'real' : 'practice'} />
+                        {trade.real ? 'Real money' : 'Practice money'}
+                    </b>
                     <p>{trade.text}</p>
                     {trade.id in answers ? (
                         <p className="note">You chose {answers[trade.id] ? 'Yes' : 'No'}. Answer the other one too.</p>
@@ -293,9 +307,11 @@ export function Conversation({
                                 disabled={busy}
                                 onClick={() => onAnswer(trade.id, true)}
                             >
+                                <Icon shape="yes" />
                                 {trade.real ? 'Yes, sell for real' : 'Yes, do it'}
                             </button>
                             <button className="plain keep" disabled={busy} onClick={() => onAnswer(trade.id, false)}>
+                                <Icon shape="no" />
                                 {trade.real ? "No, don't sell" : 'No'}
                             </button>
                             <p className="note">Please press a button. Typing an answer cancels this.</p>
@@ -303,12 +319,13 @@ export function Conversation({
                     )}
                 </div>
             ))}
-            {busy && <p className="note">Working on it. This can take a minute.</p>}
-            {chat.problem && (
-                <p role="alert" className="problem">
-                    {chat.problem}
+            {busy && (
+                <p className="note working">
+                    <Icon shape="busy" />
+                    Working on it. This can take a minute.
                 </p>
             )}
+            {chat.problem && <Problem>{chat.problem}</Problem>}
         </>
     );
 }
@@ -317,9 +334,13 @@ export function Conversation({
 function CheckOnKraken({ text }: { text: string }) {
     return (
         <div role="alert" className="check">
-            <b>Warning</b>
+            <b>
+                <Icon shape="warning" />
+                Warning
+            </b>
             <p>{text}</p>
             <a className="button stop" href="https://pro.kraken.com/" target="_blank" rel="noreferrer">
+                <Icon shape="out" />
                 Open Kraken
             </a>
         </div>

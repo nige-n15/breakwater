@@ -1,7 +1,10 @@
 import { useForm } from '@inertiajs/react';
 
 import { palette } from '../colours';
+import Brand from '../components/Brand';
 import Edition from '../components/Edition';
+import Icon from '../components/Icon';
+import Problem from '../components/Problem';
 
 export default function Login() {
     const form = useForm({ email: '', password: '', remember: true });
@@ -9,7 +12,7 @@ export default function Login() {
     return (
         <main className="page door" style={palette()}>
             <p className="title">
-                <b className="brand">Breakwater</b>
+                <Brand />
                 <Edition />
             </p>
             <h1>Welcome back</h1>
@@ -19,12 +22,9 @@ export default function Login() {
                     form.post('/login', { onFinish: () => form.reset('password') });
                 }}
             >
-                {form.errors.email && (
-                    <p role="alert" className="problem">
-                        {form.errors.email}
-                    </p>
-                )}
+                {form.errors.email && <Problem>{form.errors.email}</Problem>}
                 <label>
+                    <Icon shape="email" />
                     Email
                     <input
                         type="email"
@@ -36,6 +36,7 @@ export default function Login() {
                     />
                 </label>
                 <label>
+                    <Icon shape="locked" />
                     Password
                     <input
                         type="password"
@@ -55,6 +56,7 @@ export default function Login() {
                     Keep me signed in
                 </label>
                 <button className="button" disabled={form.processing}>
+                    <Icon shape="signIn" />
                     {form.processing ? 'Signing in…' : 'Sign in'}
                 </button>
             </form>

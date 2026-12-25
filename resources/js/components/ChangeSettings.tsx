@@ -2,6 +2,8 @@ import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import type { Rules } from '../pages/Home';
+import Icon from './Icon';
+import Problem from './Problem';
 
 // The server checks the same limits in src/http/handlers/settings.rs. `scale` turns a percent into its units.
 const fields = [
@@ -113,7 +115,10 @@ export default function ChangeSettings({ rules, live, done }: { rules: Rules; li
     if (checking) {
         return (
             <section className="wrap decides" role="alert">
-                <h2>Save these changes?</h2>
+                <h2>
+                    <Icon shape="change" />
+                    Save these changes?
+                </h2>
                 <ul className="changes">
                     {changed.map((change) => (
                         <li key={change}>{change}</li>
@@ -125,9 +130,11 @@ export default function ChangeSettings({ rules, live, done }: { rules: Rules; li
                         : 'They will be used from the next check, and when real trading starts.'}
                 </p>
                 <button className="button" disabled={saving} onClick={save}>
+                    <Icon shape="save" />
                     {saving ? 'Saving…' : 'Save changes'}
                 </button>
                 <button className="plain keep" disabled={saving} onClick={() => setChecking(false)}>
+                    <Icon shape="back" />
                     Go back
                 </button>
             </section>
@@ -136,11 +143,12 @@ export default function ChangeSettings({ rules, live, done }: { rules: Rules; li
 
     return (
         <section className="wrap decides">
-            <h2>Change settings</h2>
+            <h2>
+                <Icon shape="change" />
+                Change settings
+            </h2>
             {Object.entries(errors).map(([key, why]) => (
-                <p key={key} role="alert" className="problem">
-                    Not saved. {why}
-                </p>
+                <Problem key={key}>Not saved. {why}</Problem>
             ))}
             <form
                 className="settings"
@@ -178,9 +186,11 @@ export default function ChangeSettings({ rules, live, done }: { rules: Rules; li
                 </p>
                 <div>
                     <button className="button" disabled={!changed.length}>
+                        <Icon shape="yes" />
                         Check changes
                     </button>
                     <button type="button" className="plain keep" onClick={done}>
+                        <Icon shape="no" />
                         Cancel
                     </button>
                 </div>
@@ -191,6 +201,7 @@ export default function ChangeSettings({ rules, live, done }: { rules: Rules; li
                         setTyped(Object.fromEntries(Object.entries(tested).map(([key, value]) => [key, String(value)])))
                     }
                 >
+                    <Icon shape="undo" />
                     Fill in the tested settings
                 </button>
             </form>

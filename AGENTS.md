@@ -6,7 +6,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 
 - `src/app.rs` — Application configuration, including the five-minute timer that runs the pots.
 - `src/trading/` — The rule and limits (`account.rs`), Kraken's public prices (`kraken.rs`), the practice pots (`pilot.rs`), the real-money fund (`live.rs`) and Kraken's private API (`broker.rs`). `portfolio.rs` reads the person's whole Kraken account, for showing only. `desk.rs` is the practice account people trade by asking, `market.rs` the price analysis, `markets.rs` the public quotes and candles for the page, and `posts.rs` the news posts from X.
-- `src/ai/` — The assistant behind the Ask button: its instructions and tools (`assistant.rs`) and saved chats (`chat.rs`). Also its regular comments (`watcher.rs`) and the checks on each idea (`ideas.rs`).
+- `src/ai/` — The assistant behind the Ask button: its instructions and tools (`assistant.rs`) and saved chats (`chat.rs`). Also the news search (`news.rs`), its regular comments (`watcher.rs`) and the checks on each idea (`ideas.rs`).
 - `src/http/`, `src/routes/web.rs` — Pages and actions. Every signed-in route goes through `block_read_only_changes`, except asking the assistant, choosing your own colours, your own two-step sign-in and signing out.
 - `src/two_factor.rs` — Sign-in codes and recovery codes. `session.rs` checks the password, then `sign_in_code.rs` asks for the code before anyone is signed in. Never sign someone in any other way.
 - `src/console/mod.rs` — Commands. Accounts are only ever created here.
@@ -26,9 +26,10 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - After every real order, `chat.rs` adds a warning to check it on Kraken. Add any new real-money tool to `uses_real_money`, or the warning is lost.
 - The regular comments have no tools and must never trade. `ideas.rs` writes every figure on a card and drops any idea the account doesn't allow.
 - The "Check with" links put a question in another company's web address. Keep it to coin names and public prices, never the comment, an idea or anything from the account.
+- Only the separate reader in `news.rs` searches the web. Give it the question and the posts from X, and nothing else: no account, no chat and no other tools. Its sources are shown by the server, never written by the assistant.
 - Keep the assistant's instructions and tools the same for everyone and free of dates or figures. Claude refuses a saved chat if they change partway.
 - Trading settings live in the `settings` table and are edited from the page. Their limits are in `src/http/handlers/settings.rs`; keep `ChangeSettings.tsx` in step.
-- Posts from X are untrusted text, for showing only. Never pass them to the assistant or the regular comments. X charges per post, so tests must use a pretend X.
+- Posts from X are untrusted text, for showing and for the separate reader in `news.rs`. Never pass them to the assistant itself or the regular comments. X charges per post, so tests must use a pretend X.
 - Never run `live:*` commands with a real key. Test against the pretend Kraken in `tests/live.rs`.
 - Never ask for, print or commit a real key. Money is whole numbers scaled by 10^8, never floats.
 

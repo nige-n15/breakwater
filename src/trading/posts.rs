@@ -1,5 +1,5 @@
-//! What a few news sites are posting on X about the watched coins. For showing only: a post can say
-//! anything, so none of this may ever reach the assistant.
+//! What a few news sites are posting on X about a few coins. A post can say anything, so these are only
+//! for showing and for the separate reader in `ai/news.rs`. Never give them to the assistant itself.
 
 use laravel::http::client;
 use laravel::prelude::*;

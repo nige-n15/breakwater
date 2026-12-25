@@ -38,6 +38,19 @@ describe('ask', () => {
         expect(html({}, { canChange: false })).not.toMatch(/practice money|trade with/);
     });
 
+    it('lists where news came from under the answer, as links to the sites', () => {
+        const sources = [
+            { title: 'A <b>story</b>', url: 'https://www.example.com/fund' },
+            { title: '', url: 'https://news.example.org/a' },
+        ];
+        const page = html({ messages: [{ id: 1, mine: false, text: 'A fund opened.', sources }] });
+        expect(page).toContain('Where this came from');
+        expect(page).toContain('href="https://www.example.com/fund" target="_blank" rel="noreferrer">A &lt;b&gt;story');
+        expect(page).toContain('> example.com<');
+        expect(page).toContain('>news.example.org</a></li>');
+        expect(html({ messages })).not.toContain('Where this came from');
+    });
+
     it('stays on the page while closed, out of reach, so it can slide in and out', () => {
         const page = renderToStaticMarkup(<Ask canChange />);
         expect(page).toMatch(/<section[^>]* inert=""[^>]*role="dialog"/);

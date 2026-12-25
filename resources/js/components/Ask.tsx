@@ -1,5 +1,5 @@
 import { router, useHttp } from '@inertiajs/react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import Icon, { type Shape } from './Icon';
 import Problem from './Problem';
@@ -10,10 +10,15 @@ export interface Trade {
     real: boolean;
 }
 
+interface Source {
+    title: string;
+    url: string;
+}
+
 export interface Chat {
     conversation: string | null;
     /** A warning comes from the server after a real order, never from the assistant. */
-    messages: { id: number; mine: boolean; text: string; warning?: boolean }[];
+    messages: { id: number; mine: boolean; text: string; warning?: boolean; sources?: Source[] }[];
     waiting: Trade[];
     problem: string | null;
 }
@@ -28,6 +33,7 @@ const empty: Chat = { conversation: null, messages: [], waiting: [], problem: nu
 const suggestions: [Shape, string][] = [
     ['real', 'How is my money doing?'],
     ['chart', "What has Bitcoin's price been doing?"],
+    ['posts', 'Is there any news about Bitcoin?'],
     ['receipt', 'Explain my latest trade'],
     ['help', 'What can you help me with?'],
 ];
@@ -280,14 +286,17 @@ export function Conversation({
                     </p>
                 </>
             )}
-            {chat.messages.map(({ id, mine, text, warning }) =>
+            {chat.messages.map(({ id, mine, text, warning, sources }) =>
                 warning ? (
                     <CheckOnKraken key={id} text={text} />
                 ) : (
-                    <p key={id} className={mine ? 'mine' : 'reply'}>
-                        <span className="sr-only">{mine ? 'You asked: ' : 'Answer: '}</span>
-                        {text}
-                    </p>
+                    <Fragment key={id}>
+                        <p className={mine ? 'mine' : 'reply'}>
+                            <span className="sr-only">{mine ? 'You asked: ' : 'Answer: '}</span>
+                            {text}
+                        </p>
+                        {!!sources?.length && <Sources list={sources} />}
+                    </Fragment>
                 ),
             )}
             {asked && <p className="mine">{asked}</p>}
@@ -327,6 +336,30 @@ export function Conversation({
             )}
             {chat.problem && <Problem>{chat.problem}</Problem>}
         </>
+    );
+}
+
+function Sources({ list }: { list: Source[] }) {
+    return (
+        <div className="sources">
+            <b>
+                <Icon shape="posts" />
+                Where this came from
+            </b>
+            <ul>
+                {list.map(({ title, url }) => {
+                    const site = new URL(url).hostname.replace(/^www\./, '');
+                    return (
+                        <li key={url}>
+                            <a href={url} target="_blank" rel="noreferrer">
+                                {title || site}
+                            </a>
+                            {title && <span className="note"> {site}</span>}
+                        </li>
+                    );
+                })}
+            </ul>
+        </div>
     );
 }
 

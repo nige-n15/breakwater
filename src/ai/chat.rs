@@ -2,13 +2,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use laravel::ai::{self, Agent, Decision, Decisions, FinishReason, Message, Participant, Response, Role, ToolCall};
+use laravel::ai::{
+    self, Agent, Decision, Decisions, FinishReason, Message, Participant, Response, Role, ToolCall, ToolOutput,
+    ToolResult,
+};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::{cache, db, task};
 use serde::Serialize;
 
 use super::assistant::{Assistant, describe, uses_real_money};
+use super::news::Source;
 use crate::models::User;
 
 /// Seconds a trade waits for Yes. After that the price may have moved too far.
@@ -39,6 +43,8 @@ pub struct Line {
     pub text: String,
     /// Written by the server after a real order, not by the assistant.
     pub warning: bool,
+    /// Where the news in an answer came from, taken from the search and not from the assistant.
+    pub sources: Vec<Source>,
 }
 
 #[derive(Serialize)]
@@ -90,6 +96,7 @@ impl Chat {
         let messages = saved(conversation).await?;
         let mut lines = Vec::new();
         let mut warning = None;
+        let mut sources = Vec::new();
         for Saved { id, message, .. } in &messages {
             // Even a failed order may have reached Kraken. Only one the person refused can't have.
             if message
@@ -101,16 +108,24 @@ impl Chat {
                     mine: false,
                     text: CHECK_KRAKEN.into(),
                     warning: true,
+                    sources: Vec::new(),
                 });
+            }
+            for source in message.tool_results_iter().flat_map(found) {
+                if !sources.contains(&source) {
+                    sources.push(source);
+                }
             }
             let text = message.text();
             if matches!(message.role, Role::User | Role::Assistant) && !text.trim().is_empty() {
                 let mine = message.role == Role::User;
+                let sources = std::mem::take(&mut sources);
                 let line = Line {
                     id: *id,
                     mine,
                     text,
                     warning: false,
+                    sources: if mine { Vec::new() } else { sources },
                 };
                 // After what the assistant says about the order, so it is the last thing read.
                 let order = if mine {
@@ -130,6 +145,15 @@ impl Chat {
             problem: None,
         })
     }
+}
+
+fn found(result: &ToolResult) -> Vec<Source> {
+    let output = match &result.output {
+        ToolOutput::Json(output) if result.name == "search_news" && result.is_ok() => output,
+        _ => return Vec::new(),
+    };
+
+    serde_json::from_value(output["sources"].clone()).unwrap_or_default()
 }
 
 async fn owned(user: &User, conversation: &str) -> laravel::Result<()> {

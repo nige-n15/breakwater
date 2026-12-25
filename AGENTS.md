@@ -25,6 +25,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - There is no order form. Every order starts with the assistant and needs a person's Yes.
 - After every real order, `chat.rs` adds a warning to check it on Kraken. Add any new real-money tool to `uses_real_money`, or the warning is lost.
 - The regular comments have no tools and must never trade. `ideas.rs` writes every figure on a card and drops any idea the account doesn't allow.
+- The "Check with" links put a question in another company's web address. Keep it to coin names and public prices, never the comment, an idea or anything from the account.
 - Keep the assistant's instructions and tools the same for everyone and free of dates or figures. Claude refuses a saved chat if they change partway.
 - Trading settings live in the `settings` table and are edited from the page. Their limits are in `src/http/handlers/settings.rs`; keep `ChangeSettings.tsx` in step.
 - Posts from X are untrusted text, for showing only. Never pass them to the assistant or the regular comments. X charges per post, so tests must use a pretend X.

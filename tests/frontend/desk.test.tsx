@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import type { Fill } from '../../resources/js/components/Account';
-import Briefings, { type Briefing, question } from '../../resources/js/components/Briefing';
+import Briefings, { type Briefing, newsQuestion, question } from '../../resources/js/components/Briefing';
 import { Legend, lineTitle, marks } from '../../resources/js/components/Chart';
 import type { Watch } from '../../resources/js/components/Desk';
 import { type Post, PostList } from '../../resources/js/components/Posts';
@@ -157,11 +157,24 @@ describe('market assistant', () => {
         sentiment: { value: 13, label: 'Extreme Fear' },
         problem: null,
     };
+    const quote = (name: string, change: number | null): Quote => ({
+        code: name,
+        name,
+        available: change !== null,
+        price: 100,
+        open: 100,
+        high: 100,
+        low: 100,
+        change,
+        decimals: 2,
+    });
+    const quotes = [quote('Bitcoin', 2.94), quote('Ethereum', -0.8), quote('Solana', 0.01), quote('Oddcoin', null)];
     const panel = (briefings: Briefing[], more: Partial<Watch> = {}, canChange = true) =>
         renderToStaticMarkup(
             <Briefings
                 watch={{ ...watch, ...more }}
                 briefings={briefings}
+                quotes={quotes}
                 canChange={canChange}
                 onAsk={vi.fn()}
                 now={now}
@@ -185,6 +198,18 @@ describe('market assistant', () => {
         expect(page).not.toContain('Nothing to do');
         expect(question(idea)).toContain('From $43,000.00 to $46,000.00.');
         expect(question({ ...idea, why: 'x'.repeat(2000) })).toHaveLength(1000);
+    });
+
+    it('offers to check with other assistants, without telling them anything about the account', () => {
+        const page = panel([{ ...briefing, headline: 'Your Bitcoin is covered.', ideas: [idea] }]);
+        const sent = [...page.matchAll(/href="(https:\/\/(?:grok|chatgpt)\.com[^"]*)"/g)].map(([, link]) =>
+            new URL(link.replaceAll('&amp;', '&')).searchParams.get('q'),
+        );
+        expect(sent).toEqual([newsQuestion(quotes), newsQuestion(quotes)]);
+        expect(sent[0]).toContain('Bitcoin (up 2.9% today), Ethereum (down 0.8% today) and Solana (level today)?');
+        expect(sent[0]).not.toMatch(/Oddcoin|covered|stop-loss|£|\$/);
+        expect(newsQuestion([])).toContain('the main cryptocurrencies');
+        expect(plain(panel([]))).toContain('Check with Grok');
     });
 
     it('credits the mood figure right beside it', () => {

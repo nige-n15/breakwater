@@ -13,6 +13,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - `resources/js/pages/` — React pages, written for a 68-year-old reader: large text, plain English, problems first.
 - `resources/js/colours.ts` — The starting colours, and what keeps text readable on any others. Each person's choices are on their `users` row and edited at `/settings/appearance`. Green, red and the warnings are fixed.
 - `tests/`, `tests/frontend/` — Behaviour tests.
+- `CHANGELOG.md` — What has changed, shown to people at `/whats-new`.
 - `docs/roadmap.md` — What comes next, and the gates before real money.
 
 ## Trading safety
@@ -41,6 +42,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 
 ## Conventions
 
+- When a change is one people will notice, add it to the top of `CHANGELOG.md` as a new version and put the same number in `Cargo.toml`. Write for the person using the page: a few plain words a line, no code or file names.
 - Check the installed framework docs first. Never guess Laravel for Rust APIs from Laravel PHP or other Rust frameworks—use the `writing-laravel-rust-apps` skill to locate and read the exact Markdown docs for the installed `laravel-rust` version.
 - Check sibling files before adding new code and match the application's existing patterns. Be disciplined about creating new folders—organize cleanly by domain, keep a model's factory and policy in the same file as the model, and group small sets of events or listeners together rather than splitting every type into its own file.
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`index`, `show`, `create`, `store`, `edit`, `update`, `destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler module rather than adding custom verb functions to an existing resource.

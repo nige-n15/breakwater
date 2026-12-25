@@ -5,6 +5,7 @@ import { coinTone, contrast, lighten, original, palette, textOn } from '../../re
 import Settings from '../../resources/js/pages/Settings';
 import SignInCode from '../../resources/js/pages/SignInCode';
 import TwoFactor, { type Props } from '../../resources/js/pages/TwoFactor';
+import WhatsNew from '../../resources/js/pages/WhatsNew';
 
 vi.mock('@inertiajs/react', () => ({
     Link: 'a',
@@ -99,4 +100,16 @@ describe('two-step sign-in', () => {
         expect(html).toContain('autoComplete="one-time-code"');
         expect(html).toContain('inputMode="numeric"');
     });
+});
+
+it('lists what is new', () => {
+    const html = renderToStaticMarkup(
+        <WhatsNew
+            colours={null}
+            releases={[{ version: '9.1.0', day: '2020-06-01', name: 'A name', notes: '<ul><li>A change</li></ul>' }]}
+        />,
+    );
+    expect(html).toContain('<h2>A name</h2>');
+    expect(html).toContain('1 June 2020');
+    expect(html).toContain('<li>A change</li>');
 });

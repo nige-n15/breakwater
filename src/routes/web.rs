@@ -3,8 +3,8 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    appearance, approvals, briefings, buying, home, live, markets, posts, questions, recovery_codes, session, settings,
-    sign_in_code, two_factor, watchlist,
+    appearance, approvals, briefings, buying, home, live, markets, posts, questions, recovery_codes, releases, session,
+    settings, sign_in_code, two_factor, watchlist,
 };
 use crate::http::middleware::block_read_only_changes;
 
@@ -28,6 +28,7 @@ pub fn routes(route: &mut Router) {
             route.get("/markets/{coin}", markets::show);
             route.put("/briefings", briefings::update);
             route.get("/posts", posts::index);
+            route.get("/whats-new", releases::index);
             route.post("/live/stop", live::stop);
             route.post("/questions/{conversation}/approvals", approvals::store);
         });

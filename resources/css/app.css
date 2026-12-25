@@ -384,6 +384,29 @@ figcaption {
     border-color: var(--main-light);
     font-weight: 700;
 }
+.release {
+    max-width: 44rem;
+}
+.release + .release {
+    margin-top: 2.5rem;
+    padding-top: 2.5rem;
+    border-top: 1px solid #c3d2db;
+}
+.release p {
+    color: var(--quiet);
+}
+.release h3 {
+    margin-top: 1.25rem;
+    font-size: 1.1rem;
+}
+.release ul {
+    margin-top: 0.35rem;
+    padding-left: 1.4rem;
+    list-style: disc;
+}
+.release li + li {
+    margin-top: 0.35rem;
+}
 .steps {
     display: grid;
     justify-items: start;
@@ -664,6 +687,10 @@ dd {
     }
     .top .plain {
         order: 1;
+    }
+    /* No room for it here on a phone. The footer has it too. */
+    .top .roomy {
+        display: none;
     }
     .top .brand {
         margin-right: auto;

@@ -1,0 +1,74 @@
+# Changelog
+
+The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
+
+## 0.7.0 - 2026-12-25 - A list of changes
+
+### Added
+
+- This page, so you can see what has changed.
+
+## 0.6.0 - 2026-12-25 - Two-step sign-in
+
+### Added
+
+- Two-step sign-in, under Settings. After your password, you type a code from your phone.
+- Ten recovery codes, in case you lose your phone.
+
+## 0.5.0 - 2026-12-25 - Cards and colours
+
+### Added
+
+- Cards for your coins, waiting orders and trades.
+- Your own colours, under Settings.
+- Labels showing which trades a person made and which happened by themselves.
+- Posts about your coins, once X is connected.
+
+### Changed
+
+- The Ask panel slides in from the right.
+- Shorter wording throughout.
+
+### Fixed
+
+- What you paid for a coin no longer goes missing.
+
+## 0.4.0 - 2026-12-24 - The trading desk
+
+### Added
+
+- A live price chart, from 15 minutes to a week.
+- A list of up to 12 coins to watch, in pounds, dollars or euros.
+- A market assistant that comments about every ten minutes and sometimes suggests an order.
+- A reminder to check Kraken yourself after every real order.
+
+### Changed
+
+- Gains and losses now include trades in dollars and euros.
+
+## 0.3.0 - 2026-12-24 - Your Kraken account
+
+### Added
+
+- Your Kraken account on the page: its value, coins, waiting orders and latest trades.
+
+### Changed
+
+- The assistant knows about fees, gains and losses, and today's prices.
+- It says first when it can't do something.
+
+## 0.2.0 - 2026-12-24 - The assistant
+
+### Added
+
+- The Ask a question button, answered by Claude.
+- Practice trades when you ask for them. Nothing is traded until you press Yes.
+- Trading settings you can change on the page.
+
+## 0.1.0 - 2026-12-23 - The first version
+
+### Added
+
+- Two practice pots that follow Bitcoin's 50-day average.
+- A loss limit that sells everything.
+- A real-money fund, switched off to begin with.

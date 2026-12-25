@@ -1,6 +1,6 @@
 [package]
 name = "breakwater"
-version = "0.1.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -14,7 +14,9 @@ base64 = "0.23"
 getrandom = "0.4"
 hmac = "0.13"
 laravel-rust = { version = "0.5", features = ["ai", "database-sqlite"] }
+markdown = "1.0.0"
 mimalloc = "0.1"
+parse-changelog = { version = "0.6.18", default-features = false }
 qrcodegen = "1.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

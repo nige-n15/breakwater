@@ -92,7 +92,7 @@ pub async fn edit(user: Authenticated<User>) -> laravel::Result<Page> {
             // Pounds. No page can change it.
             cap => broker::limit().ok().map(|cap| cap / SCALE),
             nextCheck => trader.checked_at.map(|at| at + CHECK_MINUTES * 60),
-            made => (trader.started_at.is_some()).then(|| trader.made as f64 / SCALE as f64),
+            made => trader.started_at.map(|_| trader.made as f64 / SCALE as f64),
             orders => orders.into_iter().map(done).collect::<Vec<_>>(),
         },
     ))

@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { original, tone, type Colours } from '../colours';
 import { Coin } from '../components/Account';
 import Icon from '../components/Icon';
+import Problem from '../components/Problem';
 import SettingsPage from '../components/SettingsPage';
 
 const pickers: { name: keyof Colours; label: string; badge: ReactNode }[] = [
@@ -44,11 +45,7 @@ export default function Settings({ colours: saved }: { colours: Colours | null }
     return (
         <SettingsPage colours={colours} current="/settings/appearance">
             <p>Only you see these colours. Green and red always mean up and down.</p>
-            {problem && (
-                <p role="alert" className="problem">
-                    Not saved. {problem}
-                </p>
-            )}
+            {problem && <Problem>Not saved. {problem}</Problem>}
             <div className="pickers">
                 {pickers.map(({ name, label, badge }) => (
                     <label key={name} className="card picker-card" style={tone(name)}>
@@ -68,10 +65,12 @@ export default function Settings({ colours: saved }: { colours: Colours | null }
                 ))}
             </div>
             <button className="button" disabled={saving || !unsaved} onClick={save}>
+                <Icon shape="save" />
                 {saving ? 'Saving…' : unsaved ? 'Save colours' : 'Saved'}
             </button>
             {!same(original) && (
                 <button className="plain keep" disabled={saving} onClick={() => setColours(original)}>
+                    <Icon shape="undo" />
                     Use the original colours
                 </button>
             )}

@@ -2,11 +2,12 @@ import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import type { Colours } from '../colours';
+import Icon, { type Shape } from './Icon';
 import SubPage from './SubPage';
 
-const pages = [
-    { href: '/settings/appearance', name: 'Appearance' },
-    { href: '/settings/two-factor', name: 'Two-step sign-in' },
+const pages: { href: string; name: string; icon: Shape }[] = [
+    { href: '/settings/appearance', name: 'Appearance', icon: 'palette' },
+    { href: '/settings/two-factor', name: 'Two-step sign-in', icon: 'phone' },
 ];
 
 export default function SettingsPage({
@@ -20,8 +21,9 @@ export default function SettingsPage({
 }) {
     const tabs = (
         <nav className="tabs" aria-label="Settings">
-            {pages.map(({ href, name }) => (
+            {pages.map(({ href, name, icon }) => (
                 <Link key={href} href={href} aria-current={href === current ? 'page' : undefined}>
+                    <Icon shape={icon} />
                     {name}
                 </Link>
             ))}
@@ -29,7 +31,7 @@ export default function SettingsPage({
     );
 
     return (
-        <SubPage colours={colours} title="Settings" tabs={tabs}>
+        <SubPage colours={colours} icon="settings" title="Settings" tabs={tabs}>
             {children}
         </SubPage>
     );

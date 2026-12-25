@@ -187,6 +187,27 @@ describe('home', () => {
         expect(text({ account, live })).toContain('part of your Kraken account, not on top of it');
     });
 
+    it('starts on the market, with a switch to the account once there is one', () => {
+        const page = renderToStaticMarkup(<Home {...props} account={account} />);
+        const [market, own] = [...page.matchAll(/<div class="view"([^>]*)>/g)].map(([, attributes]) => attributes);
+        expect(market).not.toContain('hidden');
+        expect(own).toContain('hidden');
+        expect(page).toContain('What to show');
+
+        for (const none of [null, { ...account, checked: null }]) {
+            expect(renderToStaticMarkup(<Home {...props} account={none} />)).not.toContain('What to show');
+        }
+    });
+
+    it('never leaves a button or link with only an icon to explain it', () => {
+        const page = renderToStaticMarkup(<Home {...props} account={account} live={live} canChange />);
+        const pressable = [...page.matchAll(/<(button|a)\b([^>]*)>(.*?)<\/\1>/g)];
+        expect(pressable.length).toBeGreaterThan(10);
+        for (const [all, , attributes, inside] of pressable) {
+            expect(attributes.includes('aria-label=') || inside.replace(/<[^>]*>/g, '').trim(), all).toBeTruthy();
+        }
+    });
+
     it('says which edition it is without claiming to be Kraken', () => {
         const page = text({ account });
         expect(page).toContain('Kraken Edition');

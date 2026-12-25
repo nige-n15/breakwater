@@ -11,6 +11,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - `src/two_factor.rs` — Sign-in codes and recovery codes. `session.rs` checks the password, then `sign_in_code.rs` asks for the code before anyone is signed in. Never sign someone in any other way.
 - `src/console/mod.rs` — Commands. Accounts are only ever created here.
 - `resources/js/pages/` — React pages, written for a 68-year-old reader: large text, plain English, problems first.
+- `resources/js/components/Icon.tsx` — Every icon, from Phosphor's duotone set, named by what it means here. Add new ones here and don't mix in another set. Never leave an icon to explain itself: put words beside it.
 - `resources/js/colours.ts` — The starting colours, and what keeps text readable on any others. Each person's choices are on their `users` row and edited at `/settings/appearance`. Green, red and the warnings are fixed.
 - `tests/`, `tests/frontend/` — Behaviour tests.
 - `CHANGELOG.md` — What has changed, shown to people at `/whats-new`.

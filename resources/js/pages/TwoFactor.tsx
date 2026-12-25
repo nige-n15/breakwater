@@ -3,7 +3,10 @@ import { useState } from 'react';
 
 import type { Colours } from '../colours';
 import CodeInput from '../components/CodeInput';
+import Icon, { type Shape } from '../components/Icon';
+import Problem from '../components/Problem';
 import SettingsPage from '../components/SettingsPage';
+import Summary from '../components/Summary';
 
 export interface Setup {
     key: string;
@@ -51,6 +54,7 @@ function Off() {
                     )
                 }
             >
+                <Icon shape="phone" />
                 Set it up
             </button>
         </>
@@ -62,7 +66,10 @@ function SetUp({ setup: { key, link, path, size } }: { setup: Setup }) {
     const problem = form.errors.password ?? form.errors.code;
     return (
         <>
-            <h2>1. Scan this with your authenticator app</h2>
+            <h2>
+                <Icon shape="scan" />
+                1. Scan this with your authenticator app
+            </h2>
             {/* The white edge is part of the code: apps need it to find the squares. */}
             <svg
                 className="qr"
@@ -74,31 +81,34 @@ function SetUp({ setup: { key, link, path, size } }: { setup: Setup }) {
                 <path d={path} />
             </svg>
             <p>
-                <a href={link}>On your phone now? Open the app</a>
+                <a href={link}>
+                    <Icon shape="out" />
+                    On your phone now? Open the app
+                </a>
             </p>
             <details>
-                <summary>Can&apos;t scan it?</summary>
+                <Summary icon="help">Can&apos;t scan it?</Summary>
                 <p>Type this key into the app:</p>
                 <p className="key">{key.match(/.{1,4}/g)?.join(' ')}</p>
             </details>
-            <h2>2. Check it works</h2>
+            <h2>
+                <Icon shape="done" />
+                2. Check it works
+            </h2>
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
                     form.put('/settings/two-factor', { onError: () => form.reset('code') });
                 }}
             >
-                {problem && (
-                    <p role="alert" className="problem">
-                        {problem}
-                    </p>
-                )}
+                {problem && <Problem>{problem}</Problem>}
                 <CodeInput
                     label="The 6 digits in the app"
                     value={form.data.code}
                     onChange={(code) => form.setData('code', code)}
                 />
                 <label>
+                    <Icon shape="locked" />
                     Your Breakwater password
                     <input
                         type="password"
@@ -110,6 +120,7 @@ function SetUp({ setup: { key, link, path, size } }: { setup: Setup }) {
                     />
                 </label>
                 <button className="button" disabled={form.processing}>
+                    <Icon shape="yes" />
                     {form.processing ? 'Checking…' : 'Turn it on'}
                 </button>
                 <p className="note">Your other devices will need to sign in again.</p>
@@ -121,7 +132,10 @@ function SetUp({ setup: { key, link, path, size } }: { setup: Setup }) {
 function NewCodes({ codes }: { codes: string[] }) {
     return (
         <section className="new-codes" aria-label="Recovery codes">
-            <h2>Write these down now</h2>
+            <h2>
+                <Icon shape="key" />
+                Write these down now
+            </h2>
             <p>Each one signs you in once if you lose your phone. They won&apos;t be shown again.</p>
             <ol>
                 {codes.map((code) => (
@@ -129,6 +143,7 @@ function NewCodes({ codes }: { codes: string[] }) {
                 ))}
             </ol>
             <button className="quiet" onClick={() => window.print()}>
+                <Icon shape="print" />
                 Print
             </button>
         </section>
@@ -138,17 +153,22 @@ function NewCodes({ codes }: { codes: string[] }) {
 function On({ left }: { left: number }) {
     return (
         <>
-            <p className="is-on">✓ Two-step sign-in is on</p>
+            <p className="is-on">
+                <Icon shape="done" />
+                Two-step sign-in is on
+            </p>
             <p>
                 {left} recovery {left === 1 ? 'code' : 'codes'} left.
             </p>
             <WithCode
+                icon="key"
                 title="Get new recovery codes"
                 note="The old ones stop working."
                 button="Get new codes"
                 send={(form) => form.post('/settings/recovery-codes')}
             />
             <WithCode
+                icon="off"
                 title="Turn it off"
                 note="Your password alone will then be enough to sign in."
                 button="Turn it off"
@@ -161,11 +181,13 @@ function On({ left }: { left: number }) {
 type CodeForm = ReturnType<typeof useForm<{ code: string }>>;
 
 function WithCode({
+    icon,
     title,
     note,
     button,
     send,
 }: {
+    icon: Shape;
     title: string;
     note: string;
     button: string;
@@ -174,7 +196,7 @@ function WithCode({
     const form = useForm({ code: '' });
     return (
         <details>
-            <summary>{title}</summary>
+            <Summary icon={icon}>{title}</Summary>
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
@@ -183,11 +205,7 @@ function WithCode({
                 }}
             >
                 <p>{note}</p>
-                {form.errors.code && (
-                    <p role="alert" className="problem">
-                        {form.errors.code}
-                    </p>
-                )}
+                {form.errors.code && <Problem>{form.errors.code}</Problem>}
                 <CodeInput
                     label="The 6 digits in the app, or a recovery code"
                     letters
@@ -195,6 +213,7 @@ function WithCode({
                     onChange={(code) => form.setData('code', code)}
                 />
                 <button className="button" disabled={form.processing}>
+                    <Icon shape={icon} />
                     {button}
                 </button>
             </form>

@@ -1,3 +1,5 @@
+import Icon from './Icon';
+
 /** Phones offer the code by themselves when the box is marked like this. */
 export default function CodeInput({
     label,
@@ -13,6 +15,7 @@ export default function CodeInput({
 }) {
     return (
         <label>
+            <Icon shape={letters ? 'key' : 'phone'} />
             {label}
             <input
                 name="code"

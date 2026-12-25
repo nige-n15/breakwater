@@ -1,6 +1,9 @@
 import { when } from '../format';
 import { useSave } from '../markets';
 import type { Watch } from './Desk';
+import Icon from './Icon';
+import { Hitch } from './Problem';
+import Summary from './Summary';
 
 export interface Idea {
     coin: string;
@@ -25,7 +28,6 @@ export interface Briefing {
 const FRESH = 30 * 60;
 
 const moods = { calm: 'Calm', rising: 'Rising', falling: 'Falling', jumpy: 'Jumpy' };
-const signs = { calm: '≈', rising: '▲', falling: '▼', jumpy: '◆' };
 
 export default function Briefings({
     watch: { commenting, canComment },
@@ -49,10 +51,13 @@ export default function Briefings({
     return (
         <section className="panel assistant" aria-label="Market assistant">
             <header>
-                <h2>Market assistant</h2>
+                <h2>
+                    <Icon shape="robot" />
+                    Market assistant
+                </h2>
                 {latest?.mood && (
                     <p className="mood">
-                        <span aria-hidden="true">{signs[latest.mood]} </span>
+                        <Icon shape={latest.mood} />
                         {moods[latest.mood]}
                     </p>
                 )}
@@ -61,11 +66,7 @@ export default function Briefings({
             {canComment && !latest && !problem && (
                 <p>{commenting ? 'The first comment will appear here in a minute or two.' : 'Comments are paused.'}</p>
             )}
-            {problem && commenting && (
-                <p role="status" className="hitch">
-                    The last check didn&apos;t finish. {problem}
-                </p>
-            )}
+            {problem && commenting && <Hitch role="status">The last check didn&apos;t finish. {problem}</Hitch>}
             {latest && (
                 <>
                     <h3>{latest.headline}</h3>
@@ -73,17 +74,17 @@ export default function Briefings({
                     {fresh ? (
                         <Ideas ideas={latest.ideas} onAsk={onAsk} />
                     ) : (
-                        <p className="hitch">
+                        <Hitch>
                             Written {ago(now - latest.time)}, so any ideas are hidden.
                             {commenting && canComment && ' A new comment is on its way.'}
-                        </p>
+                        </Hitch>
                     )}
                     {latest.sentiment && <Sentiment {...latest.sentiment} />}
                 </>
             )}
             {earlier.length > 0 && (
                 <details>
-                    <summary>Earlier comments</summary>
+                    <Summary icon="history">Earlier comments</Summary>
                     <ol className="earlier">
                         {earlier.map((briefing) => (
                             <li key={briefing.id}>
@@ -101,13 +102,10 @@ export default function Briefings({
                     {latest && `${clock(latest.time)}. `}
                     By Claude, an AI. It can be wrong, and it isn&apos;t financial advice.
                 </p>
-                {unsaved && (
-                    <p role="alert" className="hitch">
-                        {unsaved}
-                    </p>
-                )}
+                {unsaved && <Hitch role="alert">{unsaved}</Hitch>}
                 {canChange && canComment && (
                     <button className="quiet" onClick={() => save({ on: !commenting })}>
+                        <Icon shape={commenting ? 'pause' : 'play'} />
                         {commenting ? 'Pause comments' : 'Start comments'}
                     </button>
                 )}
@@ -120,7 +118,8 @@ function Ideas({ ideas, onAsk }: { ideas: Idea[]; onAsk: (question: string) => v
     if (!ideas.length) {
         return (
             <p className="nothing">
-                <span aria-hidden="true">✓ </span>Nothing to do
+                <Icon shape="done" />
+                Nothing to do
             </p>
         );
     }
@@ -129,15 +128,27 @@ function Ideas({ ideas, onAsk }: { ideas: Idea[]; onAsk: (question: string) => v
             <ul className="ideas">
                 {ideas.map((idea) => (
                     <li key={idea.title + idea.detail}>
-                        <b>{idea.title}</b>
+                        <b>
+                            <Icon shape="idea" />
+                            {idea.title}
+                        </b>
                         <p>{idea.detail}</p>
                         <p>
-                            <b>Why:</b> {idea.why}
+                            <b>
+                                <Icon shape="help" />
+                                Why:
+                            </b>{' '}
+                            {idea.why}
                         </p>
                         <p>
-                            <b>Risk:</b> {idea.risk}
+                            <b>
+                                <Icon shape="warning" />
+                                Risk:
+                            </b>{' '}
+                            {idea.risk}
                         </p>
                         <button className="quiet" onClick={() => onAsk(question(idea))}>
+                            <Icon shape="talk" />
                             Ask about this
                         </button>
                     </li>
@@ -160,6 +171,7 @@ function Sentiment({ value, label }: { value: number; label: string }) {
         <div className="sentiment">
             <p>
                 <a href="https://alternative.me/crypto/fear-and-greed-index/" target="_blank" rel="noreferrer">
+                    <Icon shape="gauge" />
                     Fear &amp; Greed Index
                 </a>
                 <b>

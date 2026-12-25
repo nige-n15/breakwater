@@ -1,5 +1,7 @@
 import { when } from '../format';
 import { usePolled } from '../markets';
+import Icon from './Icon';
+import Summary from './Summary';
 
 export interface Post {
     id: string;
@@ -26,7 +28,10 @@ export function PostList({ posts, connected, failed }: { posts: Post[] | null; c
     return (
         <section className="panel posts" aria-label="Latest posts on X">
             <header>
-                <h2>Latest posts</h2>
+                <h2>
+                    <Icon shape="posts" />
+                    Latest posts
+                </h2>
                 <svg viewBox="0 0 24 24" className="x-logo" role="img" aria-label="X">
                     <path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" />
                 </svg>
@@ -39,7 +44,7 @@ export function PostList({ posts, connected, failed }: { posts: Post[] | null; c
                     <List posts={posts.slice(0, NEWEST)} />
                     {posts.length > NEWEST && (
                         <details>
-                            <summary>More posts</summary>
+                            <Summary icon="posts">More posts</Summary>
                             <List posts={posts.slice(NEWEST)} />
                         </details>
                     )}
@@ -66,7 +71,9 @@ function List({ posts }: { posts: Post[] }) {
                                 referrerPolicy="no-referrer"
                             />
                         ) : (
-                            <span className="no-picture" />
+                            <span className="no-picture">
+                                <Icon shape="person" />
+                            </span>
                         )}
                         <span>
                             <b>{name}</b>

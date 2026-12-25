@@ -61,7 +61,7 @@ describe('settings page', () => {
 
     it('has nothing to save or undo at first', () => {
         const page = renderToStaticMarkup(<Settings colours={null} />);
-        expect(page).toMatch(/<button class="button" disabled="">Saved<\/button>/);
+        expect(page).toMatch(/<button class="button" disabled="">(?:(?!<\/button>).)*Saved<\/button>/);
         expect(page).not.toContain('Use the original colours');
     });
 });
@@ -109,7 +109,7 @@ it('lists what is new', () => {
             releases={[{ version: '9.1.0', day: '2020-06-01', name: 'A name', notes: '<ul><li>A change</li></ul>' }]}
         />,
     );
-    expect(html).toContain('<h2>A name</h2>');
+    expect(html).toContain('A name</h2>');
     expect(html).toContain('1 June 2020');
     expect(html).toContain('<li>A change</li>');
 });

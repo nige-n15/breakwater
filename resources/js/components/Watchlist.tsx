@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { coinTone } from '../colours';
 import { currencyName, price, type Quote, ticker, useSave } from '../markets';
+import { Coin, signs } from './Account';
 import { explain } from './Ask';
 import type { Watch } from './Desk';
+import Icon from './Icon';
+import Problem, { Hitch } from './Problem';
 
 const MOST = 12;
 /** Kraken has hundreds. Anything further down is found by typing. */
@@ -34,7 +38,10 @@ export default function Watchlist({
 
     return (
         <section className="panel markets" aria-label="Markets">
-            <h2>Markets</h2>
+            <h2>
+                <Icon shape="watch" />
+                Markets
+            </h2>
             {canChange ? (
                 <div className="switch" role="group" aria-label="Currency to trade in">
                     {currencies.map((one) => (
@@ -44,6 +51,7 @@ export default function Watchlist({
                             onClick={() => save({ currency: one, coins })}
                         >
                             <span className="sr-only">Prices in {currencyName(one)}</span>
+                            {signs[one] && <Icon shape={signs[one]} />}
                             <span aria-hidden="true">{one}</span>
                         </button>
                     ))}
@@ -51,16 +59,8 @@ export default function Watchlist({
             ) : (
                 <p className="note">Prices in {currencyName(currency)}</p>
             )}
-            {unsaved && (
-                <p role="alert" className="hitch">
-                    {unsaved}
-                </p>
-            )}
-            {problem && (
-                <p role="status" className="hitch">
-                    {problem}
-                </p>
-            )}
+            {unsaved && <Hitch role="alert">{unsaved}</Hitch>}
+            {problem && <Hitch role="status">{problem}</Hitch>}
             {!quotes && !problem && <p className="note">Getting prices…</p>}
             <ul className="quotes">
                 {quotes?.map((quote) => (
@@ -73,6 +73,7 @@ export default function Watchlist({
             </ul>
             {canChange && (
                 <button className="quiet" onClick={() => setChoosing(true)}>
+                    <Icon shape="choose" />
                     Choose markets
                 </button>
             )}
@@ -96,7 +97,8 @@ export default function Watchlist({
 export function Row({ quote, currency }: { quote: Quote; currency: string }) {
     const { name, code, available, high, low, change, decimals } = quote;
     const label = (
-        <span className="coin">
+        <span className="coin" style={coinTone(code)}>
+            <Coin code={code} />
             <b>{name}</b>
             {name !== ticker(code) && <small>{ticker(code)}</small>}
         </span>
@@ -152,7 +154,7 @@ export function Move({ change }: { change: number }) {
     }
     return (
         <span className={`move ${change > 0 ? 'rose' : 'fell'}`}>
-            <span aria-hidden="true">{change > 0 ? '▲' : '▼'} </span>
+            <Icon shape={change > 0 ? 'rising' : 'falling'} />
             <span className="sr-only">{change > 0 ? 'Up ' : 'Down '}</span>
             {size}% today
         </span>
@@ -221,11 +223,17 @@ function Picker({
 
     return (
         <dialog ref={dialog} className="picker" aria-labelledby="picker-title" onClose={() => done()}>
-            <h2 id="picker-title">Choose markets</h2>
+            <h2 id="picker-title">
+                <Icon shape="choose" />
+                Choose markets
+            </h2>
             <p>
                 Pick up to {MOST}. These are sold for {currencyName(currency)}, most traded first.
             </p>
-            <label htmlFor="picker-search">Search by name</label>
+            <label htmlFor="picker-search">
+                <Icon shape="search" />
+                Search by name
+            </label>
             <input
                 id="picker-search"
                 type="search"
@@ -233,11 +241,7 @@ function Picker({
                 value={text}
                 onChange={(event) => setText(event.target.value)}
             />
-            {problem && (
-                <p role="alert" className="problem">
-                    {problem}
-                </p>
-            )}
+            {problem && <Problem>{problem}</Problem>}
             {!markets && !problem && <p className="note">Getting the list…</p>}
             <ul>
                 {found.slice(0, LISTED).map(({ code, name }) => {
@@ -269,9 +273,11 @@ function Picker({
                     {full && '. Take one off to add another'}
                 </p>
                 <button className="plain" onClick={() => done()}>
+                    <Icon shape="no" />
                     Cancel
                 </button>
                 <button className="button" disabled={!picked.length || !markets} onClick={() => done(picked)}>
+                    <Icon shape="yes" />
                     Save
                 </button>
             </footer>

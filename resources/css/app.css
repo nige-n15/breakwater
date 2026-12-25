@@ -32,7 +32,7 @@ button {
     margin-inline: auto;
     padding-inline: 1.5rem;
 }
-/* The desk is deep water: everything about the market sits on dark, everything you own on white. */
+/* Deep water: the headline, and either the market or your account. Everything else sits on white. */
 .deep {
     --quiet: #b3cbd8;
     --line: #28495c;
@@ -116,7 +116,8 @@ h1 {
     font-size: 1.4rem;
 }
 .problem {
-    max-width: 44ch;
+    display: flex;
+    max-width: 46ch;
     margin-bottom: 1rem;
     padding: 0.9rem 1.1rem;
     border-left: 6px solid #a8300b;
@@ -214,7 +215,6 @@ figcaption {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 2.5rem 1.5rem;
-    padding-block: 2.5rem 1rem;
 }
 .ledger h2 {
     margin-bottom: 0.9rem;
@@ -231,6 +231,7 @@ figcaption {
     border: 2px solid color-mix(in srgb, var(--tone) 28%, white);
     border-radius: 14px;
     background: color-mix(in srgb, var(--tone) 6%, white);
+    color: var(--ink);
     font-size: 1.1rem;
 }
 /* What is owned gets the coin's full colour. Orders and trades only borrow it. */
@@ -271,13 +272,28 @@ figcaption {
     color: var(--ink);
 }
 .icon {
-    width: 1.5rem;
-    height: 1.5rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2.2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+    display: inline-block;
+    flex: none;
+    width: 1.35em;
+    height: 1.35em;
+    margin-right: 0.4em;
+    vertical-align: -0.32em;
+}
+.icon svg {
+    display: block;
+}
+/* Each icon has a line and a softer fill. Beside a heading, the fill takes the assistant's colour. */
+.icon [opacity] {
+    opacity: 0.3;
+}
+:is(h1, h2, h3, .brand, .hello) > .icon [opacity] {
+    fill: var(--accent);
+    opacity: 0.85;
+}
+.badge .icon {
+    width: 1.6rem;
+    height: 1.6rem;
+    margin: 0;
 }
 .figure {
     font-size: 1.75rem;
@@ -357,11 +373,7 @@ figcaption {
     color: white;
 }
 .origin .icon {
-    width: 1.15rem;
-    height: 1.15rem;
-}
-.origin.automatic .icon {
-    fill: currentColor;
+    margin: 0;
 }
 .back {
     margin-left: auto;
@@ -652,7 +664,7 @@ dd {
 }
 .story li {
     display: grid;
-    grid-template-columns: 8.5rem 1fr;
+    grid-template-columns: 11rem 1fr;
     gap: 1rem;
     padding-block: 0.75rem;
 }
@@ -674,6 +686,33 @@ dd {
 .page a {
     text-decoration: underline;
 }
+summary {
+    display: flex;
+    align-items: center;
+    list-style: none;
+}
+summary::-webkit-details-marker {
+    display: none;
+}
+summary .icon:last-child {
+    margin: 0 0 0 0.4em;
+}
+[open] > summary .icon:last-child {
+    rotate: 180deg;
+}
+.working .icon {
+    animation: turn 1.2s linear infinite;
+}
+@keyframes turn {
+    to {
+        rotate: 1turn;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .working .icon {
+        animation: none;
+    }
+}
 :is(a, button, input, textarea, summary):focus-visible {
     outline: 4px solid var(--focus);
     outline-offset: 3px;
@@ -688,10 +727,6 @@ dd {
     .top .plain {
         order: 1;
     }
-    /* No room for it here on a phone. The footer has it too. */
-    .top .roomy {
-        display: none;
-    }
     .top .brand {
         margin-right: auto;
     }
@@ -699,6 +734,23 @@ dd {
     .top .edition {
         order: 2;
         margin-right: 0;
+    }
+    /* The icon sits above its word, as it does in a phone's own apps. */
+    .top .plain {
+        display: grid;
+        justify-items: center;
+        font-size: 1rem;
+        line-height: 1.2;
+        text-decoration: none;
+    }
+    .top .plain .icon {
+        width: 1.6rem;
+        height: 1.6rem;
+        margin: 0;
+    }
+    /* No room for it here on a phone. The footer has it too. */
+    .top .roomy {
+        display: none;
     }
     .story li {
         grid-template-columns: 1fr;
@@ -950,6 +1002,7 @@ dd {
     font-variant-numeric: tabular-nums;
 }
 .hitch {
+    display: flex;
     padding: 0.6rem 0.9rem;
     border-left: 5px solid var(--down);
     background: #17384b;
@@ -970,10 +1023,49 @@ dd {
     font-weight: 700;
     white-space: nowrap;
 }
+.switch .icon {
+    width: 1.2em;
+    height: 1.2em;
+    margin-right: 0.2em;
+}
+.markets .switch button {
+    padding-inline: 0.35rem;
+}
 .switch [aria-pressed='true'] {
     border-color: var(--main-light);
     background: var(--main);
     color: var(--on-main);
+}
+/* The big switch between the market and your account. */
+.views {
+    width: fit-content;
+    margin-bottom: 1.75rem;
+    padding: 0.35rem;
+    border: 2px solid var(--line);
+    border-radius: 14px;
+    background: var(--panel);
+}
+.views button {
+    min-height: 56px;
+    padding-inline: 1.5rem;
+    border-color: transparent;
+    font-size: 1.3rem;
+}
+.views .icon {
+    width: 1.35em;
+    height: 1.35em;
+    margin-right: 0.4em;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .view {
+        animation: arrive 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+}
+@keyframes arrive {
+    from {
+        opacity: 0;
+        translate: 0 1.25rem;
+    }
 }
 
 .markets {
@@ -1004,7 +1096,16 @@ dd {
 .coin {
     display: flex;
     gap: 0.5rem;
-    align-items: baseline;
+    align-items: center;
+}
+.coin .badge {
+    width: 1.9rem;
+    height: 1.9rem;
+    font-size: 1.05rem;
+}
+.coin .badge .icon {
+    width: 1.25rem;
+    height: 1.25rem;
 }
 .now {
     display: flex;
@@ -1064,10 +1165,14 @@ dd {
     gap: 0.5rem 1.5rem;
 }
 .chart-tools .switch button {
-    padding-inline: 0.5rem;
+    padding-inline: 0.4rem;
+}
+/* These two are the only icons with no words beside them. */
+.zoom [aria-label] .icon {
+    margin: 0;
 }
 .chart-tools {
-    column-gap: 1rem;
+    column-gap: 0.75rem;
 }
 .chart-top b {
     font-size: 1.6rem;
@@ -1132,10 +1237,10 @@ dd {
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem 1rem;
+    gap: 0.5rem;
 }
 .mood {
-    padding: 0.1rem 0.8rem;
+    padding: 0.1rem 0.6rem;
     border: 2px solid var(--line);
     border-radius: 99px;
     font-weight: 700;
@@ -1152,7 +1257,7 @@ dd {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
-    gap: 0 1rem;
+    gap: 0 0.5rem;
 }
 .ideas {
     display: grid;
@@ -1234,7 +1339,7 @@ dd {
     line-height: 1.25;
     text-decoration: none;
 }
-.author span {
+.author > span {
     display: grid;
 }
 .author :is(img, .no-picture) {
@@ -1243,6 +1348,13 @@ dd {
     height: 44px;
     border-radius: 50%;
     background: var(--line);
+}
+.no-picture {
+    place-items: center;
+    font-size: 1.25rem;
+}
+.no-picture .icon {
+    margin: 0;
 }
 .post .permalink {
     position: static;
@@ -1364,6 +1476,13 @@ dd {
     }
 }
 @media (max-width: 34rem) {
+    .views {
+        width: 100%;
+    }
+    .views button {
+        padding-inline: 0.25rem;
+        font-size: 1.15rem;
+    }
     .desk {
         padding-inline: 0.75rem;
     }
@@ -1376,6 +1495,9 @@ dd {
     }
     .chart-tools .switch {
         display: contents;
+    }
+    .tape .icon {
+        display: none;
     }
     .chart-tools .switch button {
         flex-grow: 0;

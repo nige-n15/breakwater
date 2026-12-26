@@ -29,6 +29,8 @@ export interface Bot {
     /** Names of the coins it has now. */
     holding: string[];
     test: Past;
+    /** What it lost in the test, if it did. */
+    lost: string | null;
     /** Whether its strategy has changed since the test. */
     changed: boolean;
     trades: {
@@ -116,6 +118,11 @@ export function One({ bot, canChange }: { bot: Bot; canChange: boolean }) {
                 {!bot.buying && !bot.lostOut && 'Paused, so it only sells. '}
                 Follows {bot.strategy}, trading {bot.coins.map(({ name }) => name).join(', ')}.
             </p>
+            {bot.lost && (
+                <Problem alert={false}>
+                    This lost {bot.lost} on past prices.
+                </Problem>
+            )}
             {bot.changed && <p className="note">Its strategy has changed since the test below.</p>}
             <div className="actions">
                 <details className="drop">
@@ -180,7 +187,7 @@ export function One({ bot, canChange }: { bot: Bot; canChange: boolean }) {
     );
 }
 
-function Create({ strategies, coins, rules }: Props) {
+export function Create({ strategies, coins, rules }: Props) {
     const { busy, errors, options } = useAction();
     const [simulated, setSimulated] = useState(true);
     const [name, setName] = useState('');
@@ -190,6 +197,11 @@ function Create({ strategies, coins, rules }: Props) {
     const chosen = strategies.find(({ id }) => id === strategy);
     const typed = rulesOf(draft);
     const field = { draft, setDraft, errors, changes: [] };
+    const all = typed && chosen ? { ...withSignals(typed, chosen.signals) } : null;
+    const [refused, setRefused] = useState<string | null>(null);
+    const asking = JSON.stringify([strategy, money, all]);
+    // The warning is about exactly these choices. Any other has to be tried first.
+    const lost = refused === asking;
 
     return (
         <form
@@ -197,9 +209,18 @@ function Create({ strategies, coins, rules }: Props) {
             aria-labelledby="new-bot"
             onSubmit={(event) => {
                 event.preventDefault();
-                if (typed && chosen) {
-                    const all = { ...withSignals(typed, chosen.signals) };
-                    router.post('/settings/bots', { name, strategy, pounds: Number(money), rules: all }, options);
+                if (all) {
+                    router.post(
+                        '/settings/bots',
+                        { name, strategy, pounds: Number(money), rules: all, anyway: lost },
+                        {
+                            ...options,
+                            onError: (errors) => {
+                                options.onError(errors);
+                                setRefused(errors.lost ? asking : null);
+                            },
+                        },
+                    );
                 }
             }}
         >
@@ -260,10 +281,10 @@ function Create({ strategies, coins, rules }: Props) {
                     {Object.entries(errors).map(([key, why]) => (
                         <Problem key={key}>Not started. {why}</Problem>
                     ))}
-                    <p>It is tried on past prices first. If it would have lost money, it isn&apos;t started.</p>
-                    <button className="button" disabled={busy || !typed || !chosen}>
+                    <p>It is tried on past prices first, and you are told if it would have lost money.</p>
+                    <button className="button" disabled={busy || !all}>
                         <Icon shape="play" />
-                        {busy ? 'Trying it on past prices…' : 'Test it, then start'}
+                        {busy ? 'Trying it on past prices…' : lost ? 'Start it anyway' : 'Test it, then start'}
                     </button>
                 </>
             ) : (

@@ -39,6 +39,13 @@ pub struct Past {
     pub kept_worst_fall: i64,
 }
 
+impl Past {
+    /// Whether finished trades lost money overall. One unfinished trade that is a little down says nothing yet.
+    pub fn lost_money(&self) -> bool {
+        self.trades > 0 && self.made < 0
+    }
+}
+
 /// A coin as it is now, with its finished days as (day, price), oldest first.
 pub struct Market {
     pub coin: Coin,

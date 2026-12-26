@@ -412,6 +412,7 @@ describe('practice bots', () => {
         coins: [coins[0]],
         holding: ['Bitcoin'],
         test,
+        lost: null,
         changed: false,
         trades: [],
     };
@@ -423,6 +424,8 @@ describe('practice bots', () => {
         for (const words of ['Practice money', '£195.50', 'Down £4.50', 'Holding Bitcoin', 'Follows Calm', 'Pause']) {
             expect(page).toContain(words);
         }
+        const losing = one({ lost: '£4.33' });
+        expect(losing).toContain('This lost £4.33 on past prices');
         expect(one({ changed: true })).toContain('has changed since the test');
         expect(one({ buying: false })).toContain('Paused, so it only sells');
     });

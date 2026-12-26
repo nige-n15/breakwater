@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::models::{Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::money;
-use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, portfolio};
+use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, portfolio, trader};
 use crate::two_factor;
 
 #[laravel::input]
@@ -24,6 +24,8 @@ pub struct Change {
     /// The strategy to use from now on, if that changed. It is kept the same as these settings.
     #[validate(exists(Strategy::id))]
     strategy: Option<i64>,
+    /// They have seen that these lost money on past prices.
+    anyway: Option<bool>,
 }
 
 #[laravel::query]
@@ -142,6 +144,7 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
         rules: new,
         code,
         strategy,
+        anyway,
     }) = form;
     check(&new).await?;
     let mut trader = Trader::current().await?;
@@ -161,6 +164,7 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
     } else {
         let waited = trader.already_waiting(&new);
         if waited.is_none() {
+            warn_if_lost(&new, anyway).await?;
             confirm(&user, code.as_deref()).await?;
         }
         update!(trader {
@@ -213,6 +217,25 @@ pub(super) fn check_signals(rules: &Rules) -> laravel::Result<()> {
         .all(Option::is_none)
     {
         invalid!("rules.above_average" => "Keep at least one of these on, or it would buy all the time.");
+    }
+
+    Ok(())
+}
+
+/// Says so before real money follows settings that lost money on past prices. Only for switching on and for taking more
+/// risk, so stopping and safer changes never wait for a test.
+pub(super) async fn warn_if_lost(rules: &Rules, anyway: Option<bool>) -> laravel::Result<()> {
+    if anyway == Some(true) {
+        return Ok(());
+    }
+    let past = trader::try_on_past(rules)
+        .await
+        .map_err(super::past_prices::unavailable)?;
+    if let Some(past) = past.filter(|past| past.lost_money()) {
+        invalid!(lost => format!(
+            "On past prices these settings lost {} after fees. A practice bot can try them without risking real money.",
+            money(-past.made, "GBP", 2)
+        ));
     }
 
     Ok(())

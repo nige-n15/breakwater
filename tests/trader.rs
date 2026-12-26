@@ -1889,25 +1889,85 @@ async fn real_trading_and_practice_bots_leave_each_other_alone(app: Application)
     Ok(())
 }
 
-#[laravel::test]
-async fn a_bot_that_would_have_lost_money_is_not_created(app: Application) -> laravel::Result<()> {
-    let _exchange = exchange(&app);
-    let user = owner().await?;
-    // Prices swing 1% and back, so selling at every dip below the average only pays fees.
-    let mut strategy = strategies().await?.remove(0);
-    let churn = Rules {
+/// Prices swing 1% and back, so selling at every dip below the average only pays fees.
+fn churn() -> Rules {
+    Rules {
         above_average: Some(0),
         below_average: Some(0),
         average_days: 5,
         wait_hours: 1,
         ..rules()
-    };
+    }
+}
+
+#[laravel::test]
+async fn a_losing_strategy_can_practise_only_after_a_warning(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    let mut strategy = strategies().await?.remove(0);
     update!(strategy {
-        signals: churn.signals()
+        signals: churn().signals()
     })
     .await?;
-    new_bot(&app, &user, "Churn", &churn).await.assert_invalid(&["test"]);
+    new_bot(&app, &user, "Churn", &churn()).await.assert_invalid(&["lost"]);
     assert_eq!(Bot::query().count().await?, 0);
+
+    app.post("/settings/bots")
+        .acting_as(&user)
+        .json(json!({ "name": "Churn", "strategy": 1, "pounds": 200, "rules": churn(), "anyway": true }))
+        .await
+        .assert_valid(&[]);
+    assert!(bot().await?.test.lost_money());
+    let page = app.get("/settings/bots").acting_as(&user).await.assert_inertia();
+    assert!(page.prop("bots").unwrap()[0]["lost"].as_str().unwrap().starts_with('£'));
+    Ok(())
+}
+
+#[laravel::test]
+async fn real_money_follows_a_losing_strategy_only_after_a_warning(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    let user = owner().await?;
+    // Before it is first switched on, anything may be saved.
+    save(&app, &user, &churn(), None).await.assert_valid(&[]);
+    let start = async |anyway: bool| {
+        app.post("/automatic-trading")
+            .acting_as(&user)
+            .json(json!({ "code": code(&user), "anyway": anyway }))
+            .await
+    };
+    start(false).await.assert_invalid(&["lost"]);
+    assert!(!trader_now().await?.buying);
+    start(true).await.assert_valid(&[]);
+    assert!(trader_now().await?.buying);
+    app.delete("/automatic-trading")
+        .acting_as(&user)
+        .json(json!({ "hand_over": true }))
+        .await
+        .assert_valid(&[]);
+
+    let mut trader = trader_now().await?;
+    update!(trader { rules: Some(rules()) }).await?;
+    app.travel(1.minutes());
+    start(false).await.assert_valid(&[]);
+    assert!(trader_now().await?.buying);
+    app.travel(1.minutes());
+    save(&app, &user, &churn(), Some(&code(&user)))
+        .await
+        .assert_invalid(&["lost"]);
+    assert_eq!(trader_now().await?.rules_now().await?, rules());
+
+    // Safer changes and stopping never wait for a test.
+    let safer = Rules {
+        stop_loss: 5,
+        ..rules()
+    };
+    save(&app, &user, &safer, None).await.assert_valid(&[]);
+    app.delete("/automatic-trading")
+        .acting_as(&user)
+        .json(json!({ "hand_over": false }))
+        .await
+        .assert_valid(&[]);
+    assert!(!trader_now().await?.buying && exchange.sides().iter().all(|side| side == "buy"));
     Ok(())
 }
 

@@ -26,6 +26,8 @@ pub struct NewBot {
     pounds: i64,
     /// Its coins and amounts. The strategy says when to trade.
     rules: Rules,
+    /// They have seen that it lost money on past prices, and want to watch it anyway.
+    anyway: Option<bool>,
 }
 
 #[laravel::input]
@@ -51,6 +53,8 @@ struct BotView {
     coins: Vec<Choice>,
     holding: Vec<String>,
     test: Past,
+    /// What it lost in the test, if it did.
+    lost: Option<String>,
     /// Whether its strategy has changed since the test.
     changed: bool,
     trades: Vec<Done>,
@@ -109,13 +113,15 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
     ))
 }
 
-/// Tries it on past prices first. One that would have lost money isn't created.
+/// Tries it on past prices first. One that would have lost money needs a second, deliberate press. Losses
+/// are part of the market, so it is a warning and not a ban.
 pub async fn store(user: Authenticated<User>, form: Valid<NewBot>) -> laravel::Result<Redirect> {
     let Valid(NewBot {
         name,
         strategy,
         pounds,
         rules,
+        anyway,
     }) = form;
     let strategy = Strategy::find_or_fail(strategy).await?;
     let rules = rules.with_signals(&strategy.signals);
@@ -126,10 +132,9 @@ pub async fn store(user: Authenticated<User>, form: Valid<NewBot>) -> laravel::R
     let Some(test) = bots::try_on_past(&rules, pounds).await.map_err(unavailable)? else {
         invalid!(test => "There aren't enough past prices for those coins to test it.");
     };
-    // One unfinished trade that is a little down says nothing yet.
-    if test.trades > 0 && test.made < 0 {
-        invalid!(test => format!(
-            "On past prices this lost {} after fees. Try another strategy.",
+    if test.lost_money() && anyway != Some(true) {
+        invalid!(lost => format!(
+            "On past prices this lost {} after fees. Another strategy may do better.",
             money(-test.made, "GBP", 2)
         ));
     }
@@ -206,6 +211,7 @@ async fn view(bot: Bot, strategies: &[Strategy]) -> laravel::Result<BotView> {
         checked: bot.checked_at,
         coins: bot.rules.coins.iter().cloned().map(Choice::from).collect(),
         holding: holding.iter().map(|one| portfolio::friendly(&one.coin)).collect(),
+        lost: bot.test.lost_money().then(|| money(-bot.test.made, "GBP", 2)),
         test: bot.test,
         trades: trades
             .into_iter()

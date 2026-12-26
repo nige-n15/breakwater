@@ -140,7 +140,7 @@ function Status({ children, ...props }: Props & { children: ReactNode }) {
 }
 
 function Start({ hasTwoFactor, cap }: Props) {
-    const { busy, problem, options } = useAction();
+    const { busy, problem, errors, options } = useAction();
     const [code, setCode] = useState('');
     if (!hasTwoFactor) {
         return <NeedsPhone>You need two-step sign-in to switch it on.</NeedsPhone>;
@@ -152,7 +152,7 @@ function Start({ hasTwoFactor, cap }: Props) {
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
-                    router.post('/automatic-trading', { code }, options);
+                    router.post('/automatic-trading', { code, anyway: Boolean(errors.lost) }, options);
                     setCode('');
                 }}
             >
@@ -164,7 +164,7 @@ function Start({ hasTwoFactor, cap }: Props) {
                 <CodeInput label="The 6 digits in your authenticator app" value={code} onChange={setCode} />
                 <button className="button" disabled={busy || cap === null}>
                     <Icon shape="play" />
-                    {busy ? 'Checking with Kraken…' : 'Switch it on'}
+                    {busy ? 'Checking with Kraken…' : errors.lost ? 'Switch it on anyway' : 'Switch it on'}
                 </button>
             </form>
         </details>
@@ -246,9 +246,13 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     const seen = useOutlook(canChange && changed ? typed : null, saved);
     const needsCode = changed && ((seen.current && seen.outlook?.needsCode) || errors.code !== undefined);
     const field = { draft, setDraft, errors, changes };
+    // The warning is about exactly these settings. Any others have to be tried first.
+    const [tried, setTried] = useState('');
+    const lost = errors.lost !== undefined && tried === JSON.stringify(typed);
 
     const save = (rules: Rules, strategy: number | null) => {
-        router.put('/settings/trading', { rules: { ...rules }, code: code || null, strategy }, options);
+        router.put('/settings/trading', { rules: { ...rules }, code: code || null, strategy, anyway: lost }, options);
+        setTried(JSON.stringify(rules));
         setCode('');
     };
 
@@ -379,7 +383,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                 disabled={saving || (typed !== null && !unsaved) || (needsCode && !hasTwoFactor)}
                             >
                                 <Icon shape="save" />
-                                {saving ? 'Saving…' : typed && !unsaved ? 'Saved' : 'Save settings'}
+                                {saving ? 'Saving…' : typed && !unsaved ? 'Saved' : lost ? 'Save anyway' : 'Save settings'}
                             </button>
                             {(unsaved || !typed) && (
                                 <button

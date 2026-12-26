@@ -1284,14 +1284,11 @@ fn simple() -> Rules {
 /// 200 days at £100 to work out averages from, then these prices.
 fn past(rules: &Rules, prices: &[i64]) -> Option<Past> {
     let days = std::iter::repeat_n(&100, 200).chain(prices);
-    let market = Market {
-        coin: coin(),
-        days: days
-            .enumerate()
-            .map(|(i, price)| (i as i64 * DAY, price * SCALE))
-            .collect(),
-    };
-    past::run(rules, vec![market], &Default::default(), 400 * SCALE, None, 80).unwrap()
+    let market = Market::from_closes(
+        coin(),
+        days.enumerate().map(|(i, price)| (i as i64 * DAY, price * SCALE)),
+    );
+    past::run(rules, &[market], &Default::default(), 400 * SCALE, None, 80).unwrap()
 }
 
 fn close(amount: i64, pounds: f64) -> bool {
@@ -1301,17 +1298,15 @@ fn close(amount: i64, pounds: f64) -> bool {
 #[laravel::test]
 async fn past_prices_add_up_to_the_penny(_app: Application) -> laravel::Result<()> {
     let result = past(&simple(), &[[100; 30], [120; 30]].concat()).unwrap();
-    // Buys at £100.10, sells at £120, buys again the next day and still has it. 0.8% each way.
+    // Buys at £100.10, sells just under £120, buys again the next day and still has it. 0.8% each way.
+    let sold = 120.0 * 0.998 * 0.992;
     let first = 10.0 / (1.008 * 100.7);
     let second = 10.0 / (1.008 * 120.8);
-    let made = first * (120.0 * 0.992 - 100.1 * 1.008) + second * (120.0 - 120.12 * 1.008);
+    let made = first * (sold - 100.1 * 1.008) + second * (sold - 120.12 * 1.008);
     assert!(close(result.made, made), "{result:?}");
-    assert!(
-        close(result.worst_fall, second * (120.12 * 1.008 - 120.0)),
-        "{result:?}"
-    );
+    assert!(close(result.worst_fall, second * (120.12 * 1.008 - sold)), "{result:?}");
     assert_eq!((result.trades, result.good, result.still_open), (1, 1, 1));
-    assert!(close(result.kept, 10.0 / (100.1 * 1.008) * 120.0 - 10.0), "{result:?}");
+    assert!(close(result.kept, 10.0 / (100.1 * 1.008) * sold - 10.0), "{result:?}");
     assert_eq!((result.from, result.to), (200 * DAY, 260 * DAY));
     assert_eq!((result.start, result.stopped), (400 * SCALE, None));
     Ok(())

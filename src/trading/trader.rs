@@ -72,10 +72,10 @@ pub async fn try_on_past(rules: &Rules) -> laravel::Result<Option<Past>> {
     let mut markets = Vec::new();
     for coin in coins {
         let days = kraken::history(&coin.pair).await?;
-        markets.push(Market {
-            days: days.into_iter().map(|(day, close, _)| (day, close)).collect(),
+        markets.push(Market::from_closes(
             coin,
-        });
+            days.into_iter().map(|(day, close, _)| (day, close)),
+        ));
     }
     let moods = match rules.greed {
         Some(_) => watcher::past_sentiment().await?.into_iter().collect(),
@@ -84,7 +84,7 @@ pub async fn try_on_past(rules: &Rules) -> laravel::Result<Option<Past>> {
 
     past::run(
         rules,
-        markets,
+        &markets,
         &moods,
         account.total,
         money.cap,

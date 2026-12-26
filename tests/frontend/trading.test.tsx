@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import AutomaticProblems, { type AutomaticTrading } from '../../resources/js/components/Automatic';
 import NextCheck, { type Decision } from '../../resources/js/components/NextCheck';
 import { Result, type Past } from '../../resources/js/components/PastPrices';
+import VerdictOnPast, { type Verdict } from '../../resources/js/components/Verdict';
 import Strategies, { One } from '../../resources/js/pages/Strategies';
 import Trading, { type Props } from '../../resources/js/pages/Trading';
 import {
@@ -209,6 +210,7 @@ describe('past prices', () => {
         stopped: null,
         kept: 2.5e8,
         kept_worst_fall: 5.92e8,
+        by_hour: false,
     };
     const shown = (more: Partial<Past> = {}) =>
         renderToStaticMarkup(<Result past={{ ...past, ...more }} rules={rules} />);
@@ -224,6 +226,30 @@ describe('past prices', () => {
     it('says when it stopped, or never bought', () => {
         expect(shown({ stopped: 300 * day })).toContain('reached your loss limit on');
         expect(shown({ trades: 0, still_open: 0 })).toContain('have bought anything');
+    });
+
+    it('gives a verdict in words, with the dates, the luck and the tries', () => {
+        const verdict: Verdict = {
+            answer: 'held_up',
+            summary: 'This held up in our checks. It may still lose money.',
+            reasons: ['It still made money with costs half as high again.'],
+            past: { ...past, made: 12e8, from: 1_517_443_200, to: 1_583_020_800 },
+            likely: [-3e8, 20e8],
+            tries: 4,
+            checks: null,
+        };
+        const result = renderToStaticMarkup(<VerdictOnPast verdict={verdict} />);
+        for (const words of [
+            'It may still lose money.',
+            'from 1 February 2018 to 29 February 2020',
+            'costs half as high again',
+            'Made £12.00',
+            'Anything from losing £3.00 to making £20.00',
+            'Versions you have tried',
+        ]) {
+            expect(result).toContain(words);
+        }
+        expect(result).not.toMatch(/proven|passed|approved|score|badge/i);
     });
 });
 

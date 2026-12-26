@@ -16,8 +16,8 @@ const SELL_SLIP: i64 = 200;
 /// The widest gap between buying and selling prices it will buy at, in hundredths of a percent.
 const WIDEST: i64 = 100;
 /// Days in the recent high, and in a coin's usual move.
-const HIGH_DAYS: usize = 30;
-const USUAL_DAYS: usize = 90;
+pub(super) const HIGH_DAYS: usize = 30;
+pub(super) const USUAL_DAYS: usize = 90;
 /// Seconds before it tries again when Kraken didn't fill a buy.
 const TRY_AGAIN: i64 = 3_600;
 

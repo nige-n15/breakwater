@@ -34,6 +34,22 @@ One container runs everything: the site, the database file and the five-minute t
 | `breakwater fund:restart` | Let the fund buy again after its floor. The floor then counts from the lower value |
 | `breakwater user:add someone@example.com` | Also resets that person's password and signs them out |
 
+## Load past prices
+
+Kraken's public API only goes back two years for days and 30 days for hours. To keep all of its history for Bitcoin, Ethereum, Solana and XRP, in pounds, dollars and euros, run this once in the Coolify terminal:
+
+```sh
+breakwater prices:import
+```
+
+It downloads about 30 MB from the archives on [Kraken's support page](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data) and adds about 50 MB to the database. It is safe to run while the site is trading, and to run again if it stops partway. The site then adds new prices once a day.
+
+- Kraken publishes each quarter a few weeks after it ends. Until then, hours between the last archive and 30 days before your first import are missing. Run it again when the next quarter is out to fill them.
+- `--coins=ADA,DOGE` loads other coins.
+- `--folder=/path` reads files you have already unzipped, such as `XBTGBP_1440.csv`.
+
+The prices are for your own use. Don't publish them or put them in Git.
+
 ## Show your Kraken account
 
 1. In Kraken, make a **new** API key with only these permissions: Query funds, Query open orders & trades, and Query closed orders & trades. It can look but can't trade or move money. Limit it to this server's IP address.

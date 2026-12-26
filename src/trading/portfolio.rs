@@ -165,7 +165,8 @@ pub struct Names {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Pair {
     pub key: String,
-    alt: String,
+    /// Its shorter name, which Kraken's price files use.
+    pub alt: String,
     pub base: String,
     pub quote: String,
     /// Decimal places in its prices.

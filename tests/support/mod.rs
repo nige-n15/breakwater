@@ -63,7 +63,7 @@ impl Market {
                     json!([
                         today - (days - i) * DAY,
                         "1",
-                        "1",
+                        closes[i as usize].to_string(),
                         "1",
                         closes[i as usize].to_string(),
                         "1",

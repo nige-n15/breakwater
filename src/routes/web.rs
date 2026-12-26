@@ -3,9 +3,9 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    appearance, approvals, automatic_trading, briefings, buying, home, live, markets, outlook, past_prices, posts,
-    questions, recovery_codes, releases, session, settings, sign_in_code, strategies, strategy_comparisons,
-    strategy_copies, suggestion, trading, two_factor, watchlist,
+    appearance, approvals, automatic_trading, bots, briefings, buying, home, live, markets, outlook, past_prices,
+    posts, protection, protection_advice, questions, recovery_codes, releases, session, settings, sign_in_code,
+    strategies, strategy_comparisons, strategy_copies, suggestion, trading, two_factor, waiting_settings, watchlist,
 };
 use crate::http::middleware::block_read_only_changes;
 
@@ -37,6 +37,13 @@ pub fn routes(route: &mut Router) {
             route.post("/settings/trading/outlook", outlook::store);
             route.post("/settings/trading/past-prices", past_prices::store);
             route.delete("/settings/trading/suggestion", suggestion::destroy);
+            route.post("/settings/protection", protection::store);
+            route.post("/settings/protection/advice", protection_advice::store);
+            route.get("/settings/bots", bots::index);
+            route.post("/settings/bots", bots::store);
+            route.put("/settings/bots/{bot}", bots::update);
+            route.delete("/settings/bots/{bot}", bots::destroy);
+            route.delete("/settings/trading/waiting", waiting_settings::destroy);
             route.get("/settings/strategies", strategies::index);
             route.post("/settings/strategies", strategies::store);
             route.post("/settings/strategies/comparison", strategy_comparisons::store);

@@ -11,25 +11,12 @@ import ChangeSettings from '../components/ChangeSettings';
 import Desk, { type Watch } from '../components/Desk';
 import Icon, { type Shape } from '../components/Icon';
 import Problem from '../components/Problem';
-import Summary from '../components/Summary';
 import { date, pounds, when } from '../format';
 
 interface Day {
     day: number;
     close: number;
     average: number;
-}
-
-interface Pot {
-    size: number;
-    start: number;
-    value: number;
-    cash: number;
-    bitcoin: number;
-    locked: boolean;
-    maxDrop: number;
-    lockAt: number;
-    since: number;
 }
 
 interface Trade {
@@ -66,12 +53,18 @@ interface Practice {
     trades: Trade[];
 }
 
+interface Bot {
+    id: number;
+    name: string;
+    start: number;
+    value: number;
+    since: number;
+}
+
 export interface Rules {
     averageDays: number;
     checkMinutes: number;
     maxLoss: number;
-    feePercent: number;
-    practiceSlipPercent: number;
     real: {
         size: number;
         limit: number | null;
@@ -93,15 +86,10 @@ export interface Props {
     briefings: Briefing[];
     name: string;
     canChange: boolean;
-    buying: boolean;
-    stopped: boolean;
-    floor: number;
-    updated: number | null;
-    stale: boolean;
     signal: (Day & { rising: boolean }) | null;
     market: Day[];
-    pots: Pot[];
-    trades: Trade[];
+    /** They trade practice money. */
+    bots: Bot[];
 }
 
 const dollars = (amount: number) => '$' + amount.toLocaleString('en-GB', { maximumFractionDigits: 0 });
@@ -116,17 +104,17 @@ function greeting(): [Shape, string] {
     return hour < 18 ? ['afternoon', 'Good afternoon'] : ['evening', 'Good evening'];
 }
 
-function headline({ account, live, pots, buying }: Props) {
+function headline({ account, live, bots }: Props) {
     if (account) {
         return account.checked ? `You have ${pounds(account.total)} on Kraken.` : 'Reading your Kraken account.';
     }
     if (live) {
         return live.bitcoin > 0 ? "You're holding some Bitcoin." : 'Your money is waiting in cash.';
     }
-    if (!pots.length) {
-        return buying ? 'The practice run is about to start.' : 'Nothing is running yet.';
+    if (!bots.length) {
+        return 'Nothing is running yet.';
     }
-    return pots.some((pot) => pot.bitcoin > 0) ? "You're holding some Bitcoin." : 'Your money is waiting in cash.';
+    return bots.length === 1 ? 'Your practice bot is running.' : `You have ${bots.length} practice bots.`;
 }
 
 function liveProblems(live: Live | null) {
@@ -156,67 +144,37 @@ function liveProblems(live: Live | null) {
     return found;
 }
 
-function problems({ stale, updated, pots, buying, stopped }: Props) {
-    const found: string[] = [];
-    if (stopped) {
-        found.push(
-            'The practice pots hit their floor, so they sell everything and stay in cash until it has been reviewed.',
-        );
-    }
-    if (stale && updated) {
-        const last = when(updated, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
-        found.push(`These figures are out of date. They were last updated on ${last}.`);
-    }
-    if (pots.length && !buying && !stopped) {
-        found.push('Buying is paused. Bitcoin already held will still be sold when the rule says so.');
-    }
-    for (const pot of pots.filter((pot) => pot.locked)) {
-        found.push(`The ${pot.size}% pot reached its drop limit. It won't buy again until it has been reviewed.`);
-    }
-    return found;
-}
-
-function reason({ account, live, signal, rules, ...practice }: Props) {
-    const { buying, stopped } = live ?? practice;
-    if (account && !live && !practice.pots.length) {
+function reason({ account, live, signal, rules }: Props) {
+    if (!live) {
+        if (!account) {
+            return 'A practice bot tries a strategy with pretend money.';
+        }
         return account.checked
             ? `Checked at ${when(account.checked, { hour: '2-digit', minute: '2-digit' })}.`
             : 'It will appear here within a minute or two.';
     }
     if (!signal) {
-        if (live) {
-            return "Bitcoin's price will appear here within five minutes.";
-        }
-        return buying
-            ? 'The pots will appear here within five minutes.'
-            : 'Practice is optional. To go straight to real money, run live:start in the Coolify terminal.';
+        return "Bitcoin's price will appear here within five minutes.";
     }
     const gap = Math.abs((signal.close / signal.average - 1) * 100).toFixed(0);
     const finished = `Bitcoin finished ${marketDay(signal.day)} ${gap}% ${signal.rising ? 'above' : 'below'} its ${rules.averageDays}-day average.`;
-    if (stopped) {
+    if (live.stopped) {
         return finished;
     }
     if (signal.rising) {
-        return `${finished} While it stays above, ${live ? 'the fund holds' : 'the pots hold'} some.`;
+        return `${finished} While it stays above, the fund holds some.`;
     }
-    return buying ? `${finished} The ${live ? 'fund' : 'pots'} will buy after a day that finishes above it.` : finished;
+    return live.buying ? `${finished} The fund will buy after a day that finishes above it.` : finished;
 }
 
 export default function Home(props: Props) {
     usePoll(60_000);
     const [draft, setDraft] = useState<Draft | null>(null);
     const [view, setView] = useState<View>('market');
-    const { name, canChange, account, live, buying, stopped, floor, updated, signal, market, pots, trades } = props;
+    const { name, canChange, account, live, signal, market, bots } = props;
     const mine = account?.checked ? account : null;
     const real = live !== null || account !== null;
     const [sky, hello] = greeting();
-    const started = live !== null || pots.length > 0 || buying;
-    const start = canChange && !started && (
-        <button className="button" onClick={() => setBuying(true)}>
-            <Icon shape="play" />
-            Start the practice run
-        </button>
-    );
 
     return (
         <div className="page" style={palette(props.colours)}>
@@ -242,7 +200,7 @@ export default function Home(props: Props) {
                     </button>
                 </header>
                 <AutomaticProblems automatic={props.automatic} canChange={canChange} />
-                {[...accountProblems(account), ...liveProblems(live), ...problems(props)].map((problem) => (
+                {[...accountProblems(account), ...liveProblems(live)].map((problem) => (
                     <Problem key={problem} alert={false}>
                         {problem}
                     </Problem>
@@ -255,7 +213,10 @@ export default function Home(props: Props) {
                         </p>
                         <h1>{headline(props)}</h1>
                         <p className="why">{reason(props)}</p>
-                        {!account && start}
+                        <Link className="plain" href="/settings/bots">
+                            <Icon shape="robot" />
+                            Bots
+                        </Link>
                         <Link className={props.automatic.on ? 'plain automatic' : 'plain'} href="/settings/trading">
                             <Icon shape="auto" />
                             Automatic trading is {props.automatic.halted ? 'halted' : props.automatic.on ? 'on' : 'off'}
@@ -280,44 +241,11 @@ export default function Home(props: Props) {
             </div>
 
             <main className="sheet">
-                {signal && <Sea market={market} signal={signal} averageDays={props.rules.averageDays} />}
+                {bots.length > 0 && <PracticeBots bots={bots} />}
+                {live && signal && <Sea market={market} signal={signal} averageDays={props.rules.averageDays} />}
                 {live && <LiveFund live={live} canChange={canChange} inAccount={account !== null} />}
                 {props.desk && <OwnTrades desk={props.desk} />}
-                {pots.length > 0 && (
-                    <section className="pots practice">
-                        <header className="panel">
-                            {(real || props.desk) && (
-                                <h2>
-                                    <Icon shape="pot" />
-                                    Practice pots
-                                </h2>
-                            )}
-                            <p>
-                                The pots sell everything if together they fall to <b>{pounds(floor)}</b>.
-                            </p>
-                        </header>
-                        {pots.map((pot) => (
-                            <PotCard key={pot.size} pot={pot} />
-                        ))}
-                        <div className="panel">
-                            <h2>
-                                <Icon shape="history" />
-                                What has happened
-                            </h2>
-                            <Story trades={trades} practice />
-                        </div>
-                    </section>
-                )}
-                {account && !started ? (
-                    <details className="panel rule">
-                        <Summary icon="auto">The {props.rules.averageDays}-day rule (not running)</Summary>
-                        <p>Optional. You can try it with practice money.</p>
-                        {start}
-                        <Decides {...props} />
-                    </details>
-                ) : (
-                    <Decides {...props} />
-                )}
+                {live && <Decides {...props} />}
             </main>
 
             <footer>
@@ -327,11 +255,7 @@ export default function Home(props: Props) {
                         What&apos;s new in Breakwater
                     </Link>
                 </p>
-                <p>
-                    {!real && 'No real money is being used. '}Prices come from Kraken
-                    {pots.length > 0 && ', and each practice trade includes an estimated fee'}.
-                    {updated && ` Last updated at ${when(updated, { hour: '2-digit', minute: '2-digit' })}.`}
-                </p>
+                <p>{!real && 'No real money is being used. '}Prices come from Kraken.</p>
                 <p>Breakwater is independent. Kraken doesn&apos;t make, run or endorse it.</p>
                 <p>
                     TradingView Lightweight Charts™ Copyright (c) 2025{' '}
@@ -339,12 +263,6 @@ export default function Home(props: Props) {
                         TradingView, Inc.
                     </a>
                 </p>
-                {canChange && pots.length > 0 && !stopped && (
-                    <button className="plain" onClick={() => setBuying(!buying)}>
-                        <Icon shape={buying ? 'pause' : 'play'} />
-                        {`${buying ? 'Pause' : 'Resume'} ${live ? 'practice ' : ''}buying`}
-                    </button>
-                )}
             </footer>
             <Ask canChange={canChange} draft={draft} />
         </div>
@@ -369,10 +287,6 @@ function Switch({ view, onSwitch }: { view: View; onSwitch: (view: View) => void
             ))}
         </div>
     );
-}
-
-function setBuying(on: boolean) {
-    router.put('/buying', { on }, { preserveScroll: true });
 }
 
 // The average is drawn as the water's surface.
@@ -415,9 +329,9 @@ function Sea({ market, signal, averageDays }: { market: Day[]; signal: Day; aver
     );
 }
 
-function Decides({ rules, signal, live, pots, floor, canChange }: Props) {
+function Decides({ rules, signal, live, canChange }: Props) {
     const [changing, setChanging] = useState(false);
-    const { averageDays, checkMinutes, maxLoss, feePercent, practiceSlipPercent, real } = rules;
+    const { averageDays, checkMinutes, maxLoss, real } = rules;
     const average = `its ${averageDays}-day average`;
 
     if (changing) {
@@ -490,31 +404,6 @@ function Decides({ rules, signal, live, pots, floor, canChange }: Props) {
                     </Setting>
                 </dl>
             </div>
-
-            {pots.length > 0 && (
-                <div>
-                    <h3>
-                        <Icon shape="practice" />
-                        Practice limits
-                    </h3>
-                    <dl>
-                        {pots.map((pot) => (
-                            <Setting key={pot.size} icon="pot" name={`${pot.size}% pot`}>
-                                Stops buying after a {pot.maxDrop}% drop from its highest value
-                            </Setting>
-                        ))}
-                        <Setting icon="shield" name="Sells everything if the pots lose">
-                            {maxLoss}%, at {pounds(floor)}
-                        </Setting>
-                        <Setting icon="receipt" name="Fee added to each trade">
-                            {feePercent}%
-                        </Setting>
-                        <Setting icon="falling" name="Worse price added to each trade">
-                            {practiceSlipPercent}%
-                        </Setting>
-                    </dl>
-                </div>
-            )}
         </section>
     );
 }
@@ -660,30 +549,32 @@ function Split({
     );
 }
 
-function PotCard({ pot }: { pot: Pot }) {
+function PracticeBots({ bots }: { bots: Bot[] }) {
     return (
-        <article className="panel">
+        <section className="panel practice-bot">
             <h2>
-                <Icon shape="pot" />
-                {pot.size}% pot
+                <Icon shape="robot" />
+                Practice bots
             </h2>
-            <p className="note">Puts {pot.size}% of its money into Bitcoin each time it buys.</p>
-            <p className="value">{pounds(pot.value)}</p>
-            <Change now={pot.value} start={pot.start} since={pot.since} />
-            <Split bitcoin={pot.bitcoin} cash={pot.cash} value={pot.value}>
-                <div>
-                    <dt>
-                        <Icon shape="stop" />
-                        Stops buying if it falls to
-                    </dt>
-                    <dd>{pounds(pot.lockAt)}</dd>
-                </div>
-            </Split>
-        </article>
+            <dl>
+                {bots.map((bot) => (
+                    <div key={bot.id}>
+                        <dt>{bot.name}</dt>
+                        <dd>
+                            <b>{pounds(bot.value)}</b>
+                            <Change now={bot.value} start={bot.start} since={bot.since} />
+                        </dd>
+                    </div>
+                ))}
+            </dl>
+            <Link className="plain" href="/settings/bots">
+                See what they are doing
+            </Link>
+        </section>
     );
 }
 
-function Story({ trades, practice = false }: { trades: Trade[]; practice?: boolean }) {
+function Story({ trades }: { trades: Trade[] }) {
     if (!trades.length) {
         return <p>No trades yet. Sitting in cash is part of the plan, and some waits are long.</p>;
     }
@@ -696,7 +587,7 @@ function Story({ trades, practice = false }: { trades: Trade[]; practice?: boole
                         {date(trade.time)}
                     </time>
                     <span>
-                        {`${trade.side === 'Buy' ? 'Bought' : 'Sold'} ${pounds(trade.amount)} of Bitcoin${practice ? ` in the ${trade.size}% pot` : ''}. The fee was ${pounds(trade.fee)}.`}
+                        {`${trade.side === 'Buy' ? 'Bought' : 'Sold'} ${pounds(trade.amount)} of Bitcoin. The fee was ${pounds(trade.fee)}.`}
                     </span>
                 </li>
             ))}

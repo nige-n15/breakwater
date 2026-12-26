@@ -10,9 +10,10 @@ use laravel::prelude::*;
 use laravel::{Error, cache, db, str};
 
 use super::account::{ceil, scaled};
+use super::bench::Bench;
 use super::broker::{self, Done, Found, Placed, Ticket};
 use super::markets::{STEADY, money};
-use super::past::{self, Market, Past};
+use super::past::Past;
 use super::plan::{self, Action, Coin, Decision, Held, Money, Size, in_pounds};
 use super::portfolio::{self, Account, Names};
 use super::{DAY, SCALE, kraken, live, pilot};
@@ -61,35 +62,21 @@ pub async fn outlook(rules: &Rules) -> laravel::Result<Vec<Decision>> {
     plan::decide(rules, &money, &coins)
 }
 
-/// What these rules would have done on past prices, or `None` without enough of them. Never trades.
-pub async fn try_on_past(rules: &Rules) -> laravel::Result<Option<Past>> {
+/// Past prices for the coins in these rules, to try any settings for the same coins on. Never trades.
+pub async fn bench(rules: &Rules, moods: bool) -> laravel::Result<Bench> {
     let account = account().await?;
     let (money, mut coins) = look(rules, &account, Prices::Recent).await?;
     // Any other coin it still holds has nothing to do with these rules.
     coins.retain(|coin| rules.coins.contains(&coin.code));
     // When two could be bought, the first one chosen is.
     coins.sort_by_key(|coin| rules.coins.iter().position(|code| *code == coin.code));
-    let mut markets = Vec::new();
-    for coin in coins {
-        let days = kraken::history(&coin.pair).await?;
-        markets.push(Market {
-            days: days.into_iter().map(|(day, close, _)| (day, close)).collect(),
-            coin,
-        });
-    }
-    let moods = match rules.greed {
-        Some(_) => watcher::past_sentiment().await?.into_iter().collect(),
-        None => HashMap::new(),
-    };
 
-    past::run(
-        rules,
-        markets,
-        &moods,
-        account.total,
-        money.cap,
-        pilot::settings()?.fee_bps,
-    )
+    Bench::new(coins, moods, account.total, money.cap).await
+}
+
+/// What these rules would have done on past prices, or `None` without enough of them. Never trades.
+pub async fn try_on_past(rules: &Rules) -> laravel::Result<Option<Past>> {
+    bench(rules, rules.greed.is_some()).await?.replay(rules).await
 }
 
 /// Everything that must be true before it is switched on. Never trades.
@@ -339,24 +326,11 @@ async fn look(rules: &Rules, account: &Account, prices: Prices) -> laravel::Resu
         }
     }
 
-    let mut pairs: Vec<String> = wanted
-        .iter()
-        .filter_map(|(coin, currency)| names.market(coin, currency))
-        .chain(
-            ["USD", "EUR"]
-                .into_iter()
-                .filter_map(|currency| exchange(&names, currency))
-                .map(|(pair, _)| pair),
-        )
-        .map(|pair| pair.key.clone())
-        .collect();
-    pairs.sort_unstable();
-    pairs.dedup();
     let prices = match prices {
-        Prices::Now => kraken::prices(&pairs).await?,
+        Prices::Now => self::prices(&names, &wanted).await?,
         Prices::Recent => {
-            let key = format!("trader:prices:{}", pairs.join(","));
-            cache::remember(&key, 10.seconds(), async || kraken::prices(&pairs).await).await?
+            let key = format!("trader:prices:{}", pairs(&names, &wanted).join(","));
+            cache::remember(&key, 10.seconds(), async || self::prices(&names, &wanted).await).await?
         }
     };
 
@@ -419,11 +393,61 @@ async fn look(rules: &Rules, account: &Account, prices: Prices) -> laravel::Resu
     ))
 }
 
+/// Kraken's prices for some coins, and the exchange rates to turn them into pounds.
+pub(super) async fn prices(names: &Names, wanted: &[(&str, &str)]) -> laravel::Result<HashMap<String, (i64, i64)>> {
+    kraken::prices(&pairs(names, wanted)).await
+}
+
+fn pairs(names: &Names, wanted: &[(&str, &str)]) -> Vec<String> {
+    let mut pairs: Vec<String> = wanted
+        .iter()
+        .filter_map(|(coin, currency)| names.market(coin, currency))
+        .chain(
+            ["USD", "EUR"]
+                .into_iter()
+                .filter_map(|currency| exchange(names, currency))
+                .map(|(pair, _)| pair),
+        )
+        .map(|pair| pair.key.clone())
+        .collect();
+    pairs.sort_unstable();
+    pairs.dedup();
+
+    pairs
+}
+
 async fn coin(
     code: &str,
     currency: &str,
     position: Option<&Position>,
     account: &Account,
+    names: &Names,
+    prices: &HashMap<String, (i64, i64)>,
+) -> laravel::Result<Coin> {
+    let market = market_now(code, currency, names, prices).await?;
+
+    Ok(Coin {
+        worth: account
+            .assets
+            .iter()
+            .find(|asset| asset.code == code)
+            .and_then(|asset| asset.value)
+            .unwrap_or_default(),
+        free: free(account, code),
+        held: position.map(|one| Held {
+            units: one.units,
+            price: one.price,
+            peak: one.peak.max(market.bid),
+        }),
+        held_back: cache::get(&held_back(code)).await?,
+        ..market
+    })
+}
+
+/// A coin's market, with none of it owned. Practice bots start from the same one.
+pub(super) async fn market_now(
+    code: &str,
+    currency: &str,
     names: &Names,
     prices: &HashMap<String, (i64, i64)>,
 ) -> laravel::Result<Coin> {
@@ -453,19 +477,10 @@ async fn coin(
         ask,
         rate: rate(names, currency, prices)?,
         closes: closes.into_iter().map(|(_, close, _)| close).collect(),
-        worth: account
-            .assets
-            .iter()
-            .find(|asset| asset.code == code)
-            .and_then(|asset| asset.value)
-            .unwrap_or_default(),
-        free: free(account, code),
-        held: position.map(|one| Held {
-            units: one.units,
-            price: one.price,
-            peak: one.peak.max(bid),
-        }),
-        held_back: cache::get(&held_back(code)).await?,
+        worth: 0,
+        free: 0,
+        held: None,
+        held_back: None,
     })
 }
 

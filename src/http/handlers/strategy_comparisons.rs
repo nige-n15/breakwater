@@ -18,11 +18,12 @@ pub struct Tried {
 /// Nothing is kept.
 pub async fn store() -> laravel::Result<Json<Vec<Tried>>> {
     let rules = Trader::current().await?.asked().await?;
+    let strategies = Strategy::query().order_by(Strategy::id).get().await?;
+    let moods = strategies.iter().any(|one| one.signals.greed.is_some());
+    let bench = trader::bench(&rules, moods).await.map_err(unavailable)?;
     let mut tried = Vec::new();
-    for Strategy { id, signals, .. } in Strategy::query().order_by(Strategy::id).get().await? {
-        let past = trader::try_on_past(&rules.with_signals(&signals))
-            .await
-            .map_err(unavailable)?;
+    for Strategy { id, signals, .. } in strategies {
+        let past = bench.replay(&rules.with_signals(&signals)).await.map_err(unavailable)?;
         tried.push(Tried { id, past });
     }
 

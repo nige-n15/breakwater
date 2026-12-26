@@ -3,13 +3,10 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::ai::watcher;
-use crate::models::{
-    Briefing, Control, Desk, DeskTrade, Fund, Order, Pot, Settings, Trade, Trader, TraderOrder, User, Watch,
-};
-use crate::trading::account::SLIPPAGE;
+use crate::models::{Bot, Briefing, Desk, DeskTrade, Fund, Order, Settings, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::{self, CURRENCIES};
 use crate::trading::portfolio::{self, Asset, Fill, OpenOrder, Origin};
-use crate::trading::{CHECK_MINUTES, broker, kraken, pilot, posts};
+use crate::trading::{CHECK_MINUTES, broker, kraken, posts};
 
 const SCALE: f64 = crate::trading::SCALE as f64;
 
@@ -28,16 +25,11 @@ struct Signal {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PotView {
-    size: i64,
+struct BotView {
+    id: i64,
+    name: String,
     start: f64,
     value: f64,
-    cash: f64,
-    bitcoin: f64,
-    locked: bool,
-    max_drop: i64,
-    lock_at: f64,
     since: i64,
 }
 
@@ -58,8 +50,6 @@ struct Rules {
     average_days: i64,
     check_minutes: i64,
     max_loss: i64,
-    fee_percent: f64,
-    practice_slip_percent: f64,
     real: RealRules,
 }
 
@@ -199,19 +189,10 @@ struct FillView {
 
 #[laravel::auth::page(home)]
 pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
-    let pots = Pot::query().order_by(Pot::size).get().await?;
-    let trades = Trade::query()
-        .with(Trade::pot)
-        .order_by(Trade::time.desc())
-        .order_by(Trade::id)
-        .limit(20)
-        .get()
-        .await?;
-    let updated = pots.iter().map(|pot| pot.marked_at).max();
     let now = laravel::now().timestamp().as_second();
     let settings = Settings::current().await?;
     let (signal, market) = market(settings.average_days as usize).await?;
-    let control = Control::find_or_fail(1).await?;
+    let bots = Bot::query().order_by(Bot::id).get().await?;
 
     Ok(inertia::render(
         "Home",
@@ -226,15 +207,18 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
             desk => desk_view().await?,
             rules => rules(&settings)?,
             canChange => !user.read_only,
-            buying => control.buying,
-            stopped => control.stopped,
-            floor => money(settings.floor(control.fund_start)),
-            updated => updated,
-            stale => updated.is_some_and(|updated| now - updated > 900),
             signal => signal,
             market => market,
-            pots => pots.iter().map(pot_view).collect::<Vec<_>>(),
-            trades => trades.iter().map(trade_view).collect::<Vec<_>>(),
+            bots => bots
+                .into_iter()
+                .map(|bot| BotView {
+                    id: bot.id,
+                    start: money(bot.capital),
+                    value: money(bot.value),
+                    since: bot.started_at,
+                    name: bot.name,
+                })
+                .collect::<Vec<_>>(),
         },
     ))
 }
@@ -246,8 +230,6 @@ fn rules(settings: &Settings) -> laravel::Result<Rules> {
         average_days: settings.average_days,
         check_minutes: CHECK_MINUTES,
         max_loss: settings.max_loss,
-        fee_percent: percent(pilot::settings()?.fee_bps.into()),
-        practice_slip_percent: percent(SLIPPAGE),
         real: RealRules {
             size: settings.size,
             limit: broker::limit().ok().map(money),
@@ -429,31 +411,6 @@ async fn desk_view() -> laravel::Result<Option<DeskView>> {
         since: desk.started_at,
         trades: trades.collect(),
     }))
-}
-
-fn pot_view(pot: &Pot) -> PotView {
-    PotView {
-        size: pot.size,
-        start: money(pot.capital),
-        value: money(pot.value),
-        cash: money(pot.cash),
-        bitcoin: money(pot.value - pot.cash),
-        locked: pot.locked,
-        max_drop: pot.max_drop,
-        lock_at: money(pot.peak) * (100 - pot.max_drop) as f64 / 100.0,
-        since: pot.started_at,
-    }
-}
-
-fn trade_view(trade: &Trade) -> TradeView {
-    TradeView {
-        id: trade.id,
-        size: trade.pot.size,
-        time: trade.time,
-        side: trade.side.clone(),
-        amount: money(trade.price) * money(trade.quantity),
-        fee: money(trade.fee),
-    }
 }
 
 /// What the timer last fetched. Opening the page never calls Kraken.

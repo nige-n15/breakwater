@@ -1,3 +1,4 @@
+mod bot;
 mod briefing;
 mod desk;
 mod fund;
@@ -9,6 +10,7 @@ mod trader;
 mod user;
 mod watch;
 
+pub use bot::{Bot, BotPosition, BotTrade};
 pub use briefing::{Briefing, Idea, Sentiment};
 pub use desk::{Desk, DeskTrade};
 pub use fund::{Fund, Order};

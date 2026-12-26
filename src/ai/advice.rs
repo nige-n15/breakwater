@@ -13,7 +13,7 @@ use crate::http::handlers::trading::check;
 use crate::models::{Rules, Suggestion, Trader, Watch};
 use crate::trading::markets::STEADY;
 use crate::trading::past::Past;
-use crate::trading::{broker, portfolio, trader};
+use crate::trading::{broker, pilot, portfolio, sense, trader};
 
 /// What the assistant is told about a setting that is a number. `trader.rs` in `models` enforces the same range.
 pub struct Setting {
@@ -228,7 +228,7 @@ pub async fn try_trading_settings(
 ) -> laravel::Result<Value> {
     let trader = Trader::current().await?;
     let now = trader.asked().await?;
-    let new = change(&now, changes.into_iter().map(|one| (one.setting, one.to))).await?;
+    let new = change(&now, changes.into_iter().map(|one| (one.setting, one.to)), &trader).await?;
     let unavailable = |error: laravel::Error| {
         let why = error.to_string();
         laravel::report(error);
@@ -246,13 +246,15 @@ pub async fn try_trading_settings(
             "coin": one.name, "do": one.action, "amount": one.amount, "because": one.reason,
         })).collect::<Vec<_>>(),
         "takes_more_risk_than_now": now.is_riskier_as(&new),
-        "would_need_a_code_and_wait_a_day": trader.delays(&trader.rules_now().await?, &new),
+        "would_need_a_code_and_wait_a_day": trader.delays(&trader.settled().await?, &new),
+        "warnings": warnings(&new)?,
         "on_past_prices": {
             "with_these": past.map(tried),
             "with_the_settings_now": before.map(tried),
             "null_means": "there aren't enough past prices",
-            "leaves_out": "It looked once a day at the finishing price, and started with the whole account as cash. \
-                           The real thing looks every five minutes, so it trades at other times and prices.",
+            "leaves_out": "It started with the whole account as cash, and looked every hour, or once a day where there were \
+                           no hourly prices. The real thing looks every five minutes, so it trades at other times and \
+                           prices.",
         },
     }))
 }
@@ -271,24 +273,36 @@ pub async fn suggest_trading_settings(
             "This person has view-only access, so they can't change settings",
         ));
     }
-    let now = Trader::current().await?.asked().await?;
-    let new = change(&now, changes.iter().map(|one| (one.setting.clone(), one.to.clone()))).await?;
+    let trader = Trader::current().await?;
+    let now = trader.asked().await?;
+    let new = change(
+        &now,
+        changes.iter().map(|one| (one.setting.clone(), one.to.clone())),
+        &trader,
+    )
+    .await?;
     if new == now {
         return Err(laravel::abort_with(422, "Those are the settings already"));
     }
     let reasons: BTreeMap<String, String> = changes.into_iter().map(|one| (one.setting, one.why)).collect();
+    let warnings = warnings(&new)?;
     Suggestion::put(assistant.user, now, new, reasons).await?;
 
     Ok(json!({
         "on_their_trading_page": true,
         "saved": false,
+        "warnings": warnings,
         "next": "They look at them under Settings, Trading, and press Save if they agree. There is a link to it under \
                  your answer.",
     }))
 }
 
 /// The settings with some changed, or why they can't be. They pass every check the Trading page makes.
-async fn change(rules: &Rules, changes: impl Iterator<Item = (String, String)>) -> laravel::Result<Rules> {
+async fn change(
+    rules: &Rules,
+    changes: impl Iterator<Item = (String, String)>,
+    trader: &Trader,
+) -> laravel::Result<Rules> {
     let refuse = |why: String| laravel::abort_with(422, why);
     let mut all = serde_json::to_value(rules)?;
     for (name, to) in changes {
@@ -340,9 +354,23 @@ async fn change(rules: &Rules, changes: impl Iterator<Item = (String, String)>) 
     }
     let rules: Rules = serde_json::from_value(all)?;
     rules.validate().await?;
-    check(&rules).await?;
+    check(&rules, trader).await?;
 
     Ok(rules)
+}
+
+/// The same warnings the page shows beside Save.
+fn warnings(rules: &Rules) -> laravel::Result<Value> {
+    let fee = pilot::settings()?.fee_bps;
+
+    Ok(json!({
+        "about_these_settings": sense::review(rules, fee)
+            .into_iter()
+            .map(|one| json!({ "setting": one.field, "why": one.message }))
+            .collect::<Vec<_>>(),
+        "rise_needed_to_cover_the_fees": sense::percent(sense::break_even_bps(fee)),
+        "none_means": "nothing here is known to stop them working. It doesn't mean they will make money",
+    }))
 }
 
 /// `calm` is saved in tenths.

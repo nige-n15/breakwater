@@ -17,4 +17,8 @@
 /public/hot
 /storage/framework/sessions/
 /target
+# Kraken's prices may not be passed on, so they never go in this public repository.
+*_60.csv
+*_1440.csv
+Kraken_OHLCVT_*
 Thumbs.db

@@ -3,12 +3,13 @@
 use laravel::prelude::*;
 
 use super::trading::{Change, check};
+use crate::models::Trader;
 use crate::trading::past::Past;
 use crate::trading::trader;
 
 /// Nothing is kept. `null` without enough past prices.
 pub async fn store(form: Valid<Change>) -> laravel::Result<Json<Option<Past>>> {
-    check(&form.rules).await?;
+    check(&form.rules, &Trader::current().await?).await?;
     let past = trader::try_on_past(&form.rules).await.map_err(unavailable)?;
 
     Ok(Json(past))

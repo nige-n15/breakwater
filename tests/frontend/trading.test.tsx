@@ -4,7 +4,11 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 
 import AutomaticProblems, { type AutomaticTrading } from '../../resources/js/components/Automatic';
 import NextCheck, { type Decision } from '../../resources/js/components/NextCheck';
+import Protection, { Advised, type Plan } from '../../resources/js/components/Protection';
 import { Result, type Past } from '../../resources/js/components/PastPrices';
+import Bots, { One as OneBot, type Bot } from '../../resources/js/pages/Bots';
+import Warnings from '../../resources/js/components/Warnings';
+import VerdictOnPast, { type Verdict } from '../../resources/js/components/Verdict';
 import Strategies, { One } from '../../resources/js/pages/Strategies';
 import Trading, { type Props } from '../../resources/js/pages/Trading';
 import {
@@ -16,6 +20,7 @@ import {
     limits,
     rulesOf,
     selling,
+    twin,
     withSignals,
     type Rules,
     type Strategy,
@@ -158,6 +163,15 @@ describe('the Trading page', () => {
         const waiting = page({ waiting: { rules: { ...rules, biggest_buy: 15 }, at: 1_800_000_000 } });
         expect(waiting).toContain('Biggest single buy: £10 to £15');
         expect(waiting).toContain('Cancel these');
+        expect(waiting).not.toContain('it buys nothing');
+    });
+
+    it('says it buys nothing while its only coin is being swapped', () => {
+        const next = { rules: { ...rules, coins: ['ETH'] }, at: 1_800_000_000 };
+        const waiting = page({ rules: { ...rules, coins: [] }, waiting: next });
+        expect(waiting).toContain('Coins: none to Ethereum');
+        expect(waiting).toContain('Until then it buys nothing.');
+        expect(waiting).toContain('Cancel these');
     });
 
     it('fills in what the assistant suggests, with its reasons, but saves nothing', () => {
@@ -209,6 +223,7 @@ describe('past prices', () => {
         stopped: null,
         kept: 2.5e8,
         kept_worst_fall: 5.92e8,
+        by_hour: false,
     };
     const shown = (more: Partial<Past> = {}) =>
         renderToStaticMarkup(<Result past={{ ...past, ...more }} rules={rules} />);
@@ -224,6 +239,30 @@ describe('past prices', () => {
     it('says when it stopped, or never bought', () => {
         expect(shown({ stopped: 300 * day })).toContain('reached your loss limit on');
         expect(shown({ trades: 0, still_open: 0 })).toContain('have bought anything');
+    });
+
+    it('gives a verdict in words, with the dates, the luck and the tries', () => {
+        const verdict: Verdict = {
+            answer: 'held_up',
+            summary: 'This held up in our checks. It may still lose money.',
+            reasons: ['It still made money with costs half as high again.'],
+            past: { ...past, made: 12e8, from: 1_517_443_200, to: 1_583_020_800 },
+            likely: [-3e8, 20e8],
+            tries: 4,
+            checks: null,
+        };
+        const result = renderToStaticMarkup(<VerdictOnPast verdict={verdict} />);
+        for (const words of [
+            'It may still lose money.',
+            'from 1 February 2018 to 29 February 2020',
+            'costs half as high again',
+            'Made £12.00',
+            'Anything from losing £3.00 to making £20.00',
+            'Versions you have tried',
+        ]) {
+            expect(result).toContain(words);
+        }
+        expect(result).not.toMatch(/proven|passed|approved|score|badge/i);
     });
 });
 
@@ -244,7 +283,13 @@ describe('the next check-in', () => {
             <NextCheck
                 seen={{
                     key: '',
-                    outlook: { decisions: [decision(action)], delayed: false, needsCode: false },
+                    outlook: {
+                        decisions: [decision(action)],
+                        delayed: false,
+                        needsCode: false,
+                        findings: [],
+                        breakEven: '1.6%',
+                    },
                     problem: null,
                     current: true,
                 }}
@@ -270,7 +315,16 @@ describe('the next check-in', () => {
     it('never passes off an old answer as a new one', () => {
         const seen = { key: '', outlook: null, problem: 'Kraken is busy.', current: true };
         expect(next('buy', { seen })).toContain('Kraken is busy.');
-        const old = { ...seen, outlook: { decisions: [decision('buy')], delayed: false, needsCode: false } };
+        const old = {
+            ...seen,
+            outlook: {
+                decisions: [decision('buy')],
+                delayed: false,
+                needsCode: false,
+                findings: [],
+                breakEven: '1.6%',
+            },
+        };
         expect(next('buy', { seen: { ...old, problem: null, current: false } })).toContain('class="cards old"');
     });
 });
@@ -357,9 +411,13 @@ describe('strategies', () => {
                     using={1}
                     rules={rules}
                     waiting={null}
+                    findings={{ 2: [{ level: 'warn', field: 'dip', message: 'It may hardly ever buy.' }] }}
+                    breakEven="1.6%"
                 />,
             );
         expect(view(false)).toContain('Dips');
+        expect(view(false)).toContain('It may hardly ever buy.');
+        expect(view(false)).toContain('must rise about 1.6%');
         for (const words of ['Compare on past prices', 'Copy', 'Rename', 'Delete', 'Use or change it']) {
             expect(view(true)).toContain(words);
             expect(view(false)).not.toContain(words);
@@ -374,10 +432,149 @@ describe('strategies', () => {
         expect(one(false)).toContain('Delete');
     });
 
+    it('are named when another one is exactly the same', () => {
+        const copy = { ...calm, id: 3, name: 'Calm (2)' };
+        expect(twin(rules, [...strategies, copy], 1)).toBe('Calm (2)');
+        expect(twin(rules, strategies, 1)).toBeUndefined();
+        expect(renderToStaticMarkup(<Warnings findings={[]} same="Calm (2)" />)).toContain('“Calm (2)”');
+    });
+
+    it('never say that no warnings means a gain', () => {
+        const shown = renderToStaticMarkup(<Warnings findings={[]} breakEven="1.6%" />);
+        expect(shown).toContain('must rise about 1.6%');
+        expect(shown).toContain('Nothing here can tell you');
+    });
+
     it('list only what is switched on', () => {
         const { buys, sells } = describeStrategy(dips);
         expect(buys).toContain('At least this far below its 30-day high: 7%');
         expect(buys.join()).not.toContain('above its average');
         expect(sells).toEqual(['Falls this far below what it paid: 8%', 'Falls this far below its average: 1%']);
+    });
+});
+
+describe('practice bots', () => {
+    const past: Past = {
+        from: 1735689600,
+        to: 1780000000,
+        start: 2e10,
+        made: 3e8,
+        worst_fall: 1e8,
+        trades: 9,
+        good: 5,
+        still_open: 0,
+        stopped: null,
+        kept: 2e8,
+        kept_worst_fall: 3e8,
+        by_hour: true,
+    };
+    const test: Verdict = {
+        answer: 'not_enough_evidence',
+        summary: 'Not enough evidence.',
+        reasons: [],
+        past,
+        likely: null,
+        tries: 1,
+        checks: null,
+    };
+    const bot: Bot = {
+        id: 1,
+        name: 'Dips',
+        strategy: 'Calm',
+        strategyId: 1,
+        buying: true,
+        lostOut: false,
+        problem: null,
+        start: 200,
+        value: 195.5,
+        since: 1780000000,
+        checked: null,
+        coins: [coins[0]],
+        holding: ['Bitcoin'],
+        test,
+        changed: false,
+        trades: [],
+    };
+    const one = (more: Partial<Bot> = {}, canChange = true) =>
+        renderToStaticMarkup(<OneBot bot={{ ...bot, ...more }} canChange={canChange} />);
+
+    it('always say it is practice money, and how they are doing', () => {
+        const page = one();
+        for (const words of ['Practice money', '£195.50', 'Down £4.50', 'Holding Bitcoin', 'Follows Calm', 'Pause']) {
+            expect(page).toContain(words);
+        }
+        const losing = one({ test: { ...test, answer: 'lost_money', summary: 'This lost £4.33.' } });
+        expect(losing).toContain('This lost £4.33.');
+        expect(one({ changed: true })).toContain('has changed since the test');
+        expect(one({ buying: false })).toContain('Paused, so it only sells');
+    });
+
+    it('cannot be resumed past the loss limit, or changed by a view-only person', () => {
+        const stopped = one({ buying: false, lostOut: true });
+        expect(stopped).toContain('reached its loss limit');
+        expect(stopped).not.toContain('Resume');
+        expect(one({}, false)).not.toMatch(/Pause|Delete|with real money/);
+    });
+
+    it('start with practice money unless someone chooses otherwise', () => {
+        const page = (canChange: boolean) =>
+            renderToStaticMarkup(
+                <Bots
+                    colours={null}
+                    canChange={canChange}
+                    bots={[bot]}
+                    real={{ on: false, halted: false, strategy: 'Calm' }}
+                    coins={coins}
+                    strategies={[{ id: 1, name: 'Calm', signals: rules }]}
+                    rules={rules}
+                />,
+            );
+        expect(page(true)).toMatch(/<input type="radio"[^>]*checked=""[^>]*\/>\s*Practice money/);
+        expect(page(true)).toContain('Check protection');
+        expect(page(false)).not.toContain('New bot');
+    });
+});
+
+describe('the protection check', () => {
+    const plan: Plan = {
+        code: 'XBT',
+        name: 'Bitcoin',
+        amount: '£10.00',
+        price: '£38,309.0',
+        loss: { at: '£35,244.2', amount: '£0.95' },
+        profit: { at: '£42,139.9', amount: '£0.83' },
+        trail: null,
+        breakEven: '£38,929.6',
+    };
+    const card = (more: Partial<Plan> = {}) =>
+        renderToStaticMarkup(<Protection plan={{ ...plan, ...more }} />).replace(/<[^>]*>/g, '');
+
+    it('says profit, loss and break even in words, in pounds', () => {
+        expect(card()).toContain('Profit£0.83 if it rises to £42,139.9');
+        expect(card()).toContain('Loss£0.95 if it falls to £35,244.2');
+        expect(card()).toContain('Break evenAt £38,929.6');
+        expect(card()).toContain('Fees are included');
+        expect(card({ profit: null })).toContain('ProfitNot set.');
+        expect(card({ profit: null, trail: 15 })).toContain('sells after a fall of 15%');
+    });
+
+    it('shows what the assistant would change and why, and says when it could not be asked', () => {
+        const found = {
+            summary: 'Nothing takes a gain yet.',
+            rules: { ...rules, take_profit: 15 },
+            reasons: { take_profit: 'So a rise is not given back.' },
+        };
+        const say = (advice: { found: typeof found | null; problem: string | null }) =>
+            renderToStaticMarkup(<Advised advice={advice} rules={rules} coins={coins} onFill={() => {}} />);
+        const page = say({ found, problem: null });
+        for (const words of [
+            'Nothing takes a gain yet.',
+            'off to 15%',
+            'So a rise is not given back.',
+            'Fill these in',
+        ]) {
+            expect(page).toContain(words);
+        }
+        expect(say({ found: null, problem: "The assistant couldn't be asked." })).toContain('Check the figures above');
     });
 });

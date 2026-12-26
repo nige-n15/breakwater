@@ -4,8 +4,8 @@ use laravel::prelude::*;
 use laravel::task;
 use laravel::validation::invalid;
 
-use super::trading::confirm;
-use crate::models::User;
+use super::trading::{confirm, needs_a_gain, warn_if_lost};
+use crate::models::{Trader, User};
 use crate::trading::trader;
 
 #[laravel::input]
@@ -13,6 +13,8 @@ use crate::trading::trader;
 pub struct Start {
     #[validate(max_length(40))]
     code: Option<String>,
+    /// They have seen that its settings lost money on past prices.
+    anyway: Option<bool>,
 }
 
 #[laravel::input]
@@ -29,6 +31,9 @@ pub async fn store(Authenticated(user): Authenticated<User>, form: Valid<Start>)
         laravel::report(error);
         invalid!(start => format!("Not switched on. {}.", why.trim_end_matches('.')));
     }
+    let rules = Trader::current().await?.rules_now().await?;
+    needs_a_gain(&rules)?;
+    warn_if_lost(&rules, form.anyway).await?;
     confirm(&user, form.code.as_deref()).await?;
     trader::start().await?;
     tracing::info!(user = user.id, "Automatic trading switched on");

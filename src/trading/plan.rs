@@ -16,8 +16,8 @@ const SELL_SLIP: i64 = 200;
 /// The widest gap between buying and selling prices it will buy at, in hundredths of a percent.
 const WIDEST: i64 = 100;
 /// Days in the recent high, and in a coin's usual move.
-const HIGH_DAYS: usize = 30;
-const USUAL_DAYS: usize = 90;
+pub(super) const HIGH_DAYS: usize = 30;
+pub(super) const USUAL_DAYS: usize = 90;
 /// Seconds before it tries again when Kraken didn't fill a buy.
 const TRY_AGAIN: i64 = 3_600;
 
@@ -551,7 +551,7 @@ fn average(closes: &[i64], days: i64) -> Option<i64> {
 }
 
 /// How far the coin moves on an ordinary day, in hundredths of a percent.
-fn usual_move(closes: &[i64]) -> Option<i64> {
+pub fn usual_move(closes: &[i64]) -> Option<i64> {
     let recent = &closes[closes.len().checked_sub(USUAL_DAYS + 1)?..];
     let mut moves: Vec<i64> = recent.windows(2).map(|pair| gap(pair[1], pair[0]).abs()).collect();
     moves.sort_unstable();

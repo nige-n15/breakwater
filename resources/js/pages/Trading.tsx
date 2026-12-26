@@ -11,9 +11,11 @@ import Icon, { type Shape } from '../components/Icon';
 import NextCheck, { useOutlook } from '../components/NextCheck';
 import PastPrices from '../components/PastPrices';
 import Problem from '../components/Problem';
+import { ProtectionCheck, useProtection } from '../components/Protection';
 import SettingsPage from '../components/SettingsPage';
 import StrategyBar from '../components/StrategyBar';
 import Summary from '../components/Summary';
+import Warnings from '../components/Warnings';
 import { date, pounds, when } from '../format';
 import { currencyName } from '../markets';
 import {
@@ -26,6 +28,7 @@ import {
     rulesOf,
     withSignals,
     selling,
+    twin,
     type Choice,
     type Difference,
     type Draft,
@@ -139,8 +142,9 @@ function Status({ children, ...props }: Props & { children: ReactNode }) {
     );
 }
 
-function Start({ hasTwoFactor, cap }: Props) {
-    const { busy, problem, options } = useAction();
+function Start({ hasTwoFactor, cap, rules, coins }: Props) {
+    const protection = useProtection(rules);
+    const { busy, problem, errors, options } = useAction();
     const [code, setCode] = useState('');
     if (!hasTwoFactor) {
         return <NeedsPhone>You need two-step sign-in to switch it on.</NeedsPhone>;
@@ -152,7 +156,7 @@ function Start({ hasTwoFactor, cap }: Props) {
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
-                    router.post('/automatic-trading', { code }, options);
+                    router.post('/automatic-trading', { code, anyway: Boolean(errors.lost) }, options);
                     setCode('');
                 }}
             >
@@ -160,11 +164,13 @@ function Start({ hasTwoFactor, cap }: Props) {
                     It will buy and sell with <b>real money</b>, without asking you each time
                     {cap !== null && `, using up to ${pounds(cap)} in total`}. You could lose it.
                 </p>
+                <ProtectionCheck seen={protection} rules={rules} coins={coins} />
                 {problem && <Problem>{problem}</Problem>}
                 <CodeInput label="The 6 digits in your authenticator app" value={code} onChange={setCode} />
-                <button className="button" disabled={busy || cap === null}>
+                {!protection.checked && <p className="note">Check your protection first.</p>}
+                <button className="button" disabled={busy || cap === null || !protection.checked}>
                     <Icon shape="play" />
-                    {busy ? 'Checking with Kraken…' : 'Switch it on'}
+                    {busy ? 'Checking with Kraken…' : errors.lost ? 'Switch it on anyway' : 'Switch it on'}
                 </button>
             </form>
         </details>
@@ -243,12 +249,17 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     const unsaved = changed || strategy !== using;
     const picked = strategies.find(({ id }) => id === strategy);
     const edited = picked !== undefined && typed !== null && !follows(typed, picked);
+    const protection = useProtection(canChange ? typed : null);
     const seen = useOutlook(canChange && changed ? typed : null, saved);
     const needsCode = changed && ((seen.current && seen.outlook?.needsCode) || errors.code !== undefined);
     const field = { draft, setDraft, errors, changes };
+    // The warning is about exactly these settings. Any others have to be tried first.
+    const [tried, setTried] = useState('');
+    const lost = errors.lost !== undefined && tried === JSON.stringify(typed);
 
     const save = (rules: Rules, strategy: number | null) => {
-        router.put('/settings/trading', { rules: { ...rules }, code: code || null, strategy }, options);
+        router.put('/settings/trading', { rules: { ...rules }, code: code || null, strategy, anyway: lost }, options);
+        setTried(JSON.stringify(rules));
         setCode('');
     };
 
@@ -308,12 +319,16 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                         type="button"
                                         className="plain"
                                         disabled={saving}
-                                        onClick={() => save(rules, using)}
+                                        onClick={() => router.delete('/settings/trading/waiting', options)}
                                     >
                                         <Icon shape="undo" />
                                         Cancel these
                                     </button>
                                 )}
+                                <p className="note">
+                                    Cancelling keeps anything that is safer already.
+                                    {!rules.coins.length && ' Until then it buys nothing.'}
+                                </p>
                             </section>
                         </div>
                     )}
@@ -361,6 +376,21 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                     {edited && ', and your changes are saved to it'}.
                                 </p>
                             )}
+                            {typed && (
+                                <ProtectionCheck
+                                    seen={protection}
+                                    rules={typed}
+                                    coins={coins}
+                                    onFill={(rules) => setDraft(draftOf(rules))}
+                                />
+                            )}
+                            {typed && seen.outlook && (
+                                <Warnings
+                                    findings={seen.outlook.findings}
+                                    same={twin(typed, strategies, strategy)}
+                                    breakEven={seen.outlook.breakEven}
+                                />
+                            )}
                             {needsCode &&
                                 (hasTwoFactor ? (
                                     <>
@@ -379,7 +409,13 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                 disabled={saving || (typed !== null && !unsaved) || (needsCode && !hasTwoFactor)}
                             >
                                 <Icon shape="save" />
-                                {saving ? 'Saving…' : typed && !unsaved ? 'Saved' : 'Save settings'}
+                                {saving
+                                    ? 'Saving…'
+                                    : typed && !unsaved
+                                      ? 'Saved'
+                                      : lost
+                                        ? 'Save anyway'
+                                        : 'Save settings'}
                             </button>
                             {(unsaved || !typed) && (
                                 <button
@@ -496,7 +532,7 @@ function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange:
     );
 }
 
-function Level({ field, draft, setDraft, errors, changes }: Editing & { field: Field }) {
+export function Level({ field, draft, setDraft, errors, changes }: Editing & { field: Field }) {
     const { key, label, unit, min, max, start, help } = field;
     const on = draft.on[key];
     const problem = errors[`rules.${key}`];
@@ -549,7 +585,7 @@ function Level({ field, draft, setDraft, errors, changes }: Editing & { field: F
     );
 }
 
-function Coins({ draft, setDraft, errors, coins }: Editing & { coins: Choice[] }) {
+export function Coins({ draft, setDraft, errors, coins }: Editing & { coins: Choice[] }) {
     const choose = (code: string, on: boolean) => {
         const chosen = coins.map((coin) => coin.code).filter((one) => (one === code ? on : draft.coins.includes(one)));
         setDraft({ ...draft, coins: chosen });

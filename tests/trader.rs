@@ -5,12 +5,15 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use app::ai::advice::{NewValue, SETTINGS, look_at_trading_settings, try_trading_settings};
+use app::ai::protection::{self, Look, Setting};
 use app::ai::second_look::Opinion;
-use app::ai::{Assistant, SecondLook};
-use app::models::{Fund, Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User};
+use app::ai::{Assistant, Protection, SecondLook};
+use app::models::{Bot, BotPosition, BotTrade, Fund, Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User};
 use app::trading::past::{self, Market, Past};
 use app::trading::plan::{self, Action, Coin, Decision, Held, Money};
-use app::trading::{DAY, SCALE, live, trader};
+use app::trading::sense::{self, Level};
+use app::trading::verdict::Answer;
+use app::trading::{DAY, SCALE, bots, live, trader};
 use app::two_factor;
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, FakeResponse, HttpFake, Request};
@@ -309,10 +312,11 @@ fn exchange(app: &Application) -> Exchange {
     exchange
 }
 
-/// The settings the page starts with, but without asking Claude.
+/// The settings the page starts with, but without asking Claude, and with a way to take a gain.
 fn rules() -> Rules {
     Rules {
         second_look: false,
+        trail: Some(15),
         ..Rules::cautious("GBP".into())
     }
 }
@@ -649,6 +653,8 @@ async fn does_nothing_until_a_person_switches_it_on_with_a_code(app: Application
             .form([("code", code)])
             .await
     };
+    let mut settings = trader_now().await?;
+    update!(settings { rules: Some(rules()) }).await?;
     let mut viewer = owner().await?;
     update!(viewer { read_only: true }).await?;
     start(&viewer, &code(&viewer)).await.assert_forbidden();
@@ -660,8 +666,6 @@ async fn does_nothing_until_a_person_switches_it_on_with_a_code(app: Application
     start(&owner, "000000").await.assert_invalid(&["code"]);
     assert!(!trader_now().await?.buying);
 
-    let mut settings = trader_now().await?;
-    update!(settings { rules: Some(rules()) }).await?;
     start(&owner, &code(&owner)).await.assert_redirect().assert_valid(&[]);
     assert!(trader_now().await?.buying);
     assert!(
@@ -943,6 +947,7 @@ async fn reaching_the_loss_limit_stops_buying_until_someone_starts_it_again(app:
             max_loss: 1,
             stop_loss: 50,
             below_average: None,
+            trail: None,
             ..rules()
         },
     )
@@ -1071,6 +1076,102 @@ async fn safer_changes_start_at_once_and_riskier_ones_the_next_day(app: Applicat
     assert!(trader_now().await?.waiting().is_none());
     app.travel(2.days());
     assert_eq!(trader_now().await?.rules_now().await?, mixed);
+    Ok(())
+}
+
+#[laravel::test]
+async fn swapping_the_only_coin_can_be_cancelled_and_looks_after_what_it_holds(
+    app: Application,
+) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let user = owner().await?;
+    let swapped = Rules {
+        coins: vec!["ETH".into()],
+        stop_loss: 5,
+        ..rules()
+    };
+    save(&app, &user, &swapped, None).await.assert_invalid(&["code"]);
+    save(&app, &user, &swapped, Some(&code(&user))).await.assert_valid(&[]);
+
+    // Neither coin is bought during the wait, and the stop-loss has moved already.
+    let now = trader_now().await?.rules_now().await?;
+    assert_eq!((now.coins.len(), now.stop_loss), (0, 5));
+    app.get("/settings/trading").acting_as(&user).await.assert_ok();
+    let seen = app
+        .get("/settings/trading/outlook")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(seen["decisions"].as_array().unwrap().len(), 1);
+    assert_eq!(seen["decisions"][0]["action"], "hold");
+
+    let viewer = User::factory().create().await?;
+    let cancel = async |user: &User| app.delete("/settings/trading/waiting").acting_as(user).await;
+    cancel(&viewer).await.assert_forbidden();
+    assert!(trader_now().await?.waiting().is_some());
+    cancel(&user).await.assert_valid(&[]).assert_redirect();
+    let trader = trader_now().await?;
+    assert!(trader.waiting().is_none());
+    // The old coin is back. The tighter stop-loss stays, because loosening it takes a code and a day.
+    let tighter = Rules {
+        stop_loss: 5,
+        ..rules()
+    };
+    assert_eq!(trader.rules_now().await?, tighter);
+    assert_eq!(strategies().await?[0].signals, tighter.signals());
+    save(&app, &user, &rules(), None).await.assert_invalid(&["code"]);
+    app.travel(2.days());
+    assert_eq!(trader_now().await?.rules_now().await?, tighter);
+
+    save(&app, &user, &swapped, Some(&code(&user))).await.assert_valid(&[]);
+    exchange.price(38_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    app.travel(23.hours());
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    app.travel(1.hours());
+    assert_eq!(trader_now().await?.rules_now().await?, swapped);
+    // Nothing is left to cancel, so what has started stays.
+    cancel(&user).await.assert_valid(&[]);
+    assert_eq!(trader_now().await?.rules_now().await?, swapped);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn cancelling_a_riskier_strategy_goes_back_to_the_one_before(app: Application) -> laravel::Result<()> {
+    let _exchange = started(&app, Rules::cautious("GBP".into())).await?;
+    let user = owner().await?;
+    let before = trader_now().await?;
+    let bold = Rules {
+        stop_loss: 30,
+        take_profit: Some(20),
+        greed: Some(50),
+        ..before.rules_now().await?
+    };
+    app.post("/settings/strategies")
+        .acting_as(&user)
+        .json(json!({ "name": "Bold", "rules": bold }))
+        .await
+        .assert_valid(&[]);
+    app.put("/settings/trading")
+        .acting_as(&user)
+        .json(json!({ "rules": bold, "code": code(&user), "strategy": strategies().await?[1].id }))
+        .await
+        .assert_valid(&[]);
+    app.delete("/settings/trading/waiting").acting_as(&user).await;
+
+    let trader = trader_now().await?;
+    assert_eq!(trader.strategy_id, before.strategy_id);
+    let kept = Rules {
+        greed: Some(50),
+        take_profit: Some(20),
+        ..before.rules_now().await?
+    };
+    assert_eq!(trader.rules_now().await?, kept);
+    let all = strategies().await?;
+    assert_eq!((&all[0].signals, &all[1].signals), (&kept.signals(), &bold.signals()));
     Ok(())
 }
 
@@ -1284,14 +1385,11 @@ fn simple() -> Rules {
 /// 200 days at £100 to work out averages from, then these prices.
 fn past(rules: &Rules, prices: &[i64]) -> Option<Past> {
     let days = std::iter::repeat_n(&100, 200).chain(prices);
-    let market = Market {
-        coin: coin(),
-        days: days
-            .enumerate()
-            .map(|(i, price)| (i as i64 * DAY, price * SCALE))
-            .collect(),
-    };
-    past::run(rules, vec![market], &Default::default(), 400 * SCALE, None, 80).unwrap()
+    let market = Market::from_closes(
+        coin(),
+        days.enumerate().map(|(i, price)| (i as i64 * DAY, price * SCALE)),
+    );
+    past::run(rules, &[market], &Default::default(), 400 * SCALE, None, 80).unwrap()
 }
 
 fn close(amount: i64, pounds: f64) -> bool {
@@ -1301,17 +1399,15 @@ fn close(amount: i64, pounds: f64) -> bool {
 #[laravel::test]
 async fn past_prices_add_up_to_the_penny(_app: Application) -> laravel::Result<()> {
     let result = past(&simple(), &[[100; 30], [120; 30]].concat()).unwrap();
-    // Buys at £100.10, sells at £120, buys again the next day and still has it. 0.8% each way.
+    // Buys at £100.10, sells just under £120, buys again the next day and still has it. 0.8% each way.
+    let sold = 120.0 * 0.998 * 0.992;
     let first = 10.0 / (1.008 * 100.7);
     let second = 10.0 / (1.008 * 120.8);
-    let made = first * (120.0 * 0.992 - 100.1 * 1.008) + second * (120.0 - 120.12 * 1.008);
+    let made = first * (sold - 100.1 * 1.008) + second * (sold - 120.12 * 1.008);
     assert!(close(result.made, made), "{result:?}");
-    assert!(
-        close(result.worst_fall, second * (120.12 * 1.008 - 120.0)),
-        "{result:?}"
-    );
+    assert!(close(result.worst_fall, second * (120.12 * 1.008 - sold)), "{result:?}");
     assert_eq!((result.trades, result.good, result.still_open), (1, 1, 1));
-    assert!(close(result.kept, 10.0 / (100.1 * 1.008) * 120.0 - 10.0), "{result:?}");
+    assert!(close(result.kept, 10.0 / (100.1 * 1.008) * sold - 10.0), "{result:?}");
     assert_eq!((result.from, result.to), (200 * DAY, 260 * DAY));
     assert_eq!((result.start, result.stopped), (400 * SCALE, None));
     Ok(())
@@ -1599,6 +1695,311 @@ async fn comparing_strategies_uses_the_same_amounts_and_places_nothing(app: Appl
     Ok(())
 }
 
+// Settings that can't work, or probably don't do what the person thinks.
+
+/// The settings it refuses, and the ones it warns about.
+fn noticed(rules: &Rules) -> (Vec<&'static str>, Vec<&'static str>) {
+    let (refused, warned): (Vec<_>, Vec<_>) = sense::review(rules, 80)
+        .into_iter()
+        .partition(|one| one.level == Level::Refuse);
+    let fields = |all: Vec<sense::Finding>| all.into_iter().map(|one| one.field).collect();
+    (fields(refused), fields(warned))
+}
+
+#[laravel::test]
+async fn notices_settings_that_cannot_do_what_they_say(_app: Application) -> laravel::Result<()> {
+    type Change = fn(&mut Rules);
+    let cases: [(Change, &[&str], &[&str]); 24] = [
+        (|_| {}, &[], &[]),
+        (|one| one.take_profit = Some(1), &["take_profit"], &[]),
+        (|one| one.take_profit = Some(2), &[], &["take_profit"]),
+        (|one| one.take_profit = Some(5), &[], &["take_profit"]),
+        (|one| one.take_profit = Some(6), &[], &[]),
+        (
+            |one| (one.above_average, one.calm, one.greed) = (None, None, None),
+            &["above_average"],
+            &[],
+        ),
+        (
+            |one| (one.above_average, one.calm, one.greed) = (None, None, Some(100)),
+            &["greed"],
+            &[],
+        ),
+        (
+            |one| (one.above_average, one.calm, one.greed) = (None, None, Some(99)),
+            &[],
+            &[],
+        ),
+        (|one| one.greed = Some(100), &[], &["greed"]),
+        (|one| one.calm = Some(50), &[], &["calm"]),
+        (|one| one.calm = Some(49), &[], &[]),
+        (|one| one.stop_loss = 4, &[], &["stop_loss"]),
+        (|one| one.stop_loss = 5, &[], &[]),
+        (|one| one.below_average = None, &[], &["stop_loss"]),
+        (|one| (one.below_average, one.trail) = (None, Some(10)), &[], &[]),
+        // The same fall as the stop-loss, but from a price that is never lower.
+        (|one| one.trail = Some(8), &[], &["stop_loss"]),
+        (|one| one.trail = Some(4), &[], &["stop_loss", "trail"]),
+        // At 15%, just under a 10% gain, it would sell at 6.5% below what it paid. At 17%, 8.7%.
+        (|one| (one.take_profit, one.trail) = (Some(10), Some(15)), &[], &[]),
+        (
+            |one| (one.take_profit, one.trail) = (Some(10), Some(17)),
+            &[],
+            &["trail"],
+        ),
+        (|one| one.average_days = 19, &[], &["average_days"]),
+        (|one| one.average_days = 20, &[], &[]),
+        (
+            |one| (one.average_days, one.above_average, one.below_average, one.trail) = (5, None, None, Some(9)),
+            &[],
+            &[],
+        ),
+        (|one| one.above_average = Some(0), &[], &["below_average"]),
+        (|one| one.dip = Some(5), &[], &["dip"]),
+    ];
+    for (at, (change, refused, warned)) in cases.into_iter().enumerate() {
+        let mut changed = Rules { trail: None, ..rules() };
+        change(&mut changed);
+        assert_eq!(noticed(&changed), (refused.to_vec(), warned.to_vec()), "case {at}");
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_it_calls_unused_really_never_sells(_app: Application) -> laravel::Result<()> {
+    for (gain, trail, stop) in (6..40).step_by(3).flat_map(|gain| {
+        (5..50)
+            .step_by(2)
+            .flat_map(move |trail| (5..40).step_by(3).map(move |stop| (gain, trail, stop)))
+    }) {
+        let with = Rules {
+            take_profit: Some(gain),
+            trail: Some(trail),
+            stop_loss: stop,
+            below_average: None,
+            ..rules()
+        };
+        let without_trail = Rules {
+            trail: None,
+            ..with.clone()
+        };
+        let without_stop = Rules {
+            stop_loss: 99,
+            ..with.clone()
+        };
+        let price = 1_000 * SCALE;
+        let sells = |rules: &Rules, peak: i64, bid: i64| {
+            let held = Held {
+                units: SCALE,
+                price,
+                peak,
+            };
+            let coin = Coin {
+                bid,
+                held: Some(held),
+                ..coin()
+            };
+            decide(rules, &money(), &coin).action == Action::Sell
+        };
+        // Its best price is from what it paid to just under the gain. Only these two falls can make a difference.
+        let differs = |other: &Rules| {
+            [price, price / 100 * (100 + gain) - 1].into_iter().any(|peak| {
+                [peak / 100 * (100 - trail), price / 100 * (100 - stop)]
+                    .into_iter()
+                    .any(|bid| sells(&with, peak, bid) != sells(other, peak, bid))
+            })
+        };
+        let warned = noticed(&with).1;
+        assert_eq!(
+            warned.contains(&"trail"),
+            !differs(&without_trail),
+            "{gain} {trail} {stop}"
+        );
+        assert_eq!(
+            warned.contains(&"stop_loss"),
+            !differs(&without_stop),
+            "{gain} {trail} {stop}"
+        );
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn warnings_do_the_sums_with_the_fee_and_their_own_numbers(_app: Application) -> laravel::Result<()> {
+    assert_eq!(sense::break_even_bps(80), 162);
+    assert_eq!(sense::break_even_bps(0), 0);
+    assert_eq!(sense::percent(162), "1.6%");
+    let small = Rules {
+        take_profit: Some(2),
+        ..rules()
+    };
+    // Each gain keeps 0.38% and each loss costs 9.46%, so 96.2 gains in 100 break even.
+    let said = sense::review(&small, 80).remove(0).message;
+    for words in ["2% rise", "about 0.4% after fees", "fall 8%", "97 in every 100"] {
+        assert!(said.contains(words), "{said}");
+    }
+    // Dearer trading makes the same gain hopeless, and says what would be enough.
+    let refused = sense::review(&small, 100).remove(0);
+    assert_eq!(refused.level, Level::Refuse);
+    assert!(refused.message.contains("Choose 3% or more"), "{}", refused.message);
+    Ok(())
+}
+
+#[laravel::test]
+async fn nonsense_is_refused_wherever_it_could_be_saved_or_tried(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    let tiny = Rules {
+        take_profit: Some(1),
+        ..rules()
+    };
+    let open = Rules {
+        above_average: None,
+        calm: None,
+        greed: Some(100),
+        ..rules()
+    };
+    app.post("/settings/strategies/1/copy")
+        .acting_as(&user)
+        .await
+        .assert_valid(&[]);
+    let mut copy = strategies().await?.remove(1);
+    let url = format!("/settings/strategies/{}", copy.id);
+    for (bad, field) in [(&tiny, "rules.take_profit"), (&open, "rules.greed")] {
+        save(&app, &user, bad, None).await.assert_invalid(&[field]);
+        let body = json!({ "name": "Nonsense", "rules": bad });
+        for address in [
+            "/settings/strategies",
+            "/settings/trading/outlook",
+            "/settings/trading/past-prices",
+        ] {
+            app.post(address)
+                .acting_as(&user)
+                .json(body.clone())
+                .await
+                .assert_invalid(&[field]);
+        }
+        app.put(url.clone())
+            .acting_as(&user)
+            .json(body)
+            .await
+            .assert_invalid(&[field]);
+    }
+    let error = try_trading_settings(vec![to("take_profit", "1")]).await.unwrap_err();
+    assert!(error.to_string().contains("lose money"), "{error}");
+
+    // One from before these checks can't be copied, but can be renamed and made safer.
+    update!(copy {
+        signals: tiny.signals()
+    })
+    .await?;
+    app.post(format!("{url}/copy"))
+        .acting_as(&user)
+        .await
+        .assert_invalid(&["rules.take_profit"]);
+    let safer = Rules {
+        stop_loss: 6,
+        ..tiny.clone()
+    };
+    app.put(url)
+        .acting_as(&user)
+        .json(json!({ "name": "Old", "rules": safer }))
+        .await
+        .assert_valid(&[]);
+    assert_eq!(strategies().await?[1].signals, safer.signals());
+    assert_eq!(strategies().await?.len(), 2);
+    assert!(trader_now().await?.rules.is_none());
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_running_strategy_with_an_old_problem_keeps_running_and_can_be_made_safer(
+    app: Application,
+) -> laravel::Result<()> {
+    let old = Rules {
+        take_profit: Some(1),
+        ..rules()
+    };
+    let exchange = started(&app, old.clone()).await?;
+    let user = owner().await?;
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy"]);
+
+    let safer = Rules {
+        stop_loss: 6,
+        biggest_buy: 8,
+        ..old.clone()
+    };
+    save(&app, &user, &safer, None).await.assert_valid(&[]);
+    assert_eq!(trader_now().await?.rules_now().await?, safer);
+    // An old problem doesn't excuse a new one.
+    let worse = Rules {
+        above_average: None,
+        calm: None,
+        greed: Some(100),
+        ..safer.clone()
+    };
+    save(&app, &user, &worse, Some(&code(&user)))
+        .await
+        .assert_invalid(&["rules.greed"]);
+
+    exchange.price(41_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    app.delete("/automatic-trading")
+        .acting_as(&user)
+        .json(json!({ "hand_over": false }))
+        .await
+        .assert_valid(&[]);
+    assert!(!trader_now().await?.buying);
+
+    // Once put right, it can't come back.
+    let fixed = Rules {
+        take_profit: Some(20),
+        ..safer.clone()
+    };
+    save(&app, &user, &fixed, Some(&code(&user))).await.assert_valid(&[]);
+    app.travel(1.days());
+    save(&app, &user, &safer, None)
+        .await
+        .assert_invalid(&["rules.take_profit"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn warnings_are_shown_before_saving_and_told_to_the_assistant(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    let small = Rules {
+        take_profit: Some(3),
+        ..rules()
+    };
+    let seen = app
+        .post("/settings/trading/outlook")
+        .acting_as(&user)
+        .json(json!({ "rules": small }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(seen["breakEven"], "1.6%");
+    assert_eq!(seen["findings"][0]["level"], "warn");
+    assert_eq!(seen["findings"][0]["field"], "take_profit");
+    save(&app, &user, &small, None).await.assert_valid(&[]);
+    app.get("/settings/strategies")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("breakEven", "1.6%")
+        .equals("findings.1.0.field", "take_profit");
+
+    let tried = try_trading_settings(vec![to("take_profit", "4")]).await?;
+    let warning = &tried["warnings"]["about_these_settings"][0];
+    assert_eq!(warning["setting"], "take_profit");
+    assert!(warning["why"].as_str().unwrap().contains("4% rise"));
+    Ok(())
+}
+
 // What the assistant may suggest.
 
 fn to(setting: &str, to: &str) -> NewValue {
@@ -1784,5 +2185,381 @@ async fn the_assistant_knows_every_setting_and_its_real_range(app: Application) 
         .find(|one| one["setting"] == "calm");
     assert_eq!(calm.unwrap()["now"], 1.5);
     assert_eq!(seen["most_it_may_ever_have_in_open_trades_pounds"], 200.0);
+    Ok(())
+}
+
+// Practice bots: the same decisions with pretend money.
+
+/// A strategy that buys at once in the pretend market, and did nothing worse than nothing on its past prices.
+async fn eager() -> laravel::Result<Rules> {
+    let mut strategy = strategies().await?.remove(0);
+    let eager = Rules {
+        above_average: Some(0),
+        ..rules()
+    };
+    update!(strategy {
+        signals: eager.signals()
+    })
+    .await?;
+    Ok(eager)
+}
+
+async fn new_bot(app: &Application, user: &User, name: &str, rules: &Rules) -> laravel::testing::TestResponse {
+    app.post("/settings/bots")
+        .acting_as(user)
+        .json(json!({ "name": name, "strategy": 1, "pounds": 200, "rules": rules }))
+        .await
+}
+
+async fn bot() -> laravel::Result<Bot> {
+    Ok(Bot::query().order_by(Bot::id).first().await?.expect("there is a bot"))
+}
+
+/// Its cash is what it started with, less every buy and plus every sale.
+async fn assert_bot_adds_up() -> laravel::Result<()> {
+    let bot = bot().await?;
+    let trades = BotTrade::query().filter(BotTrade::bot_id.eq(bot.id)).get().await?;
+    let moved: i64 = trades
+        .iter()
+        .map(|one| if one.side == "buy" { -one.pounds } else { one.pounds })
+        .sum();
+    assert_eq!(bot.cash, bot.capital + moved);
+    assert_eq!(bot.fees, trades.iter().map(|one| one.fee).sum::<i64>());
+    let paid: i64 = BotPosition::query().get().await?.iter().map(|one| one.paid).sum();
+    assert_eq!(bot.cash + paid, bot.capital + bot.made);
+    Ok(())
+}
+
+/// Starting one also checks it straight away, on its own. This waits for that, or does it.
+async fn check_bots(app: &Application) -> laravel::Result<()> {
+    app.travel(5.minutes());
+    bots::tick().await
+}
+
+#[laravel::test]
+async fn a_practice_bot_trades_pretend_money_and_never_sends_an_order(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    let user = owner().await?;
+    let rules = eager().await?;
+    new_bot(&app, &user, "Eager", &rules).await.assert_valid(&[]);
+    check_bots(&app).await?;
+
+    let trades = BotTrade::query().get().await?;
+    assert_eq!((trades.len(), &*trades[0].side), (1, "buy"));
+    assert!(trades[0].pounds <= 10 * SCALE && trades[0].pounds > 9 * SCALE);
+    assert_bot_adds_up().await?;
+
+    exchange.price(30_000);
+    check_bots(&app).await?;
+    let bot = bot().await?;
+    assert_eq!(BotTrade::query().count().await?, 2);
+    assert!(bot.made < -2 * SCALE && bot.value == bot.cash);
+    assert_bot_adds_up().await?;
+    // Nothing real was asked for, bought or counted.
+    assert!(exchange.sides().is_empty());
+    assert_eq!(exchange.with(|kraken| kraken.rehearsed), 0);
+    assert_eq!(TraderOrder::query().count().await?, 0);
+    assert_eq!(Position::query().count().await?, 0);
+    assert_eq!(trader_now().await?.made, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn real_trading_and_practice_bots_leave_each_other_alone(app: Application) -> laravel::Result<()> {
+    let rules = Rules {
+        above_average: Some(0),
+        ..rules()
+    };
+    let exchange = started(&app, rules.clone()).await?;
+    eager().await?;
+    let user = owner().await?;
+    new_bot(&app, &user, "Eager", &rules).await.assert_valid(&[]);
+    check_bots(&app).await?;
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy"]);
+    let real = Position::query().get().await?;
+    assert_eq!((real.len(), BotPosition::query().count().await?), (1, 1));
+
+    app.delete(format!("/settings/bots/{}", bot().await?.id))
+        .acting_as(&user)
+        .await
+        .assert_valid(&[]);
+    assert_eq!(BotPosition::query().count().await?, 0);
+    assert_eq!(BotTrade::query().count().await?, 0);
+    assert_eq!(Position::query().get().await?, real);
+    Ok(())
+}
+
+/// Prices swing 1% and back, so selling at every dip below the average only pays fees.
+fn churn() -> Rules {
+    Rules {
+        above_average: Some(0),
+        below_average: Some(0),
+        average_days: 5,
+        wait_hours: 1,
+        ..rules()
+    }
+}
+
+#[laravel::test]
+async fn a_losing_strategy_can_practise_only_after_a_warning(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    let mut strategy = strategies().await?.remove(0);
+    update!(strategy {
+        signals: churn().signals()
+    })
+    .await?;
+    new_bot(&app, &user, "Churn", &churn()).await.assert_invalid(&["lost"]);
+    assert_eq!(Bot::query().count().await?, 0);
+
+    app.post("/settings/bots")
+        .acting_as(&user)
+        .json(json!({ "name": "Churn", "strategy": 1, "pounds": 200, "rules": churn(), "anyway": true }))
+        .await
+        .assert_valid(&[]);
+    assert_eq!(bot().await?.test.answer, Answer::LostMoney);
+    let page = app.get("/settings/bots").acting_as(&user).await.assert_inertia();
+    assert_eq!(page.prop("bots").unwrap()[0]["test"]["answer"], "lost_money");
+    Ok(())
+}
+
+#[laravel::test]
+async fn real_money_follows_a_losing_strategy_only_after_a_warning(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    let user = owner().await?;
+    // Before it is first switched on, anything may be saved.
+    save(&app, &user, &churn(), None).await.assert_valid(&[]);
+    let start = async |anyway: bool| {
+        app.post("/automatic-trading")
+            .acting_as(&user)
+            .json(json!({ "code": code(&user), "anyway": anyway }))
+            .await
+    };
+    start(false).await.assert_invalid(&["lost"]);
+    assert!(!trader_now().await?.buying);
+    start(true).await.assert_valid(&[]);
+    assert!(trader_now().await?.buying);
+    app.delete("/automatic-trading")
+        .acting_as(&user)
+        .json(json!({ "hand_over": true }))
+        .await
+        .assert_valid(&[]);
+
+    let mut trader = trader_now().await?;
+    update!(trader { rules: Some(rules()) }).await?;
+    app.travel(1.minutes());
+    start(false).await.assert_valid(&[]);
+    assert!(trader_now().await?.buying);
+    app.travel(1.minutes());
+    save(&app, &user, &churn(), Some(&code(&user)))
+        .await
+        .assert_invalid(&["lost"]);
+    assert_eq!(trader_now().await?.rules_now().await?, rules());
+
+    // Safer changes and stopping never wait for a test.
+    let safer = Rules {
+        stop_loss: 5,
+        ..rules()
+    };
+    save(&app, &user, &safer, None).await.assert_valid(&[]);
+    app.delete("/automatic-trading")
+        .acting_as(&user)
+        .json(json!({ "hand_over": false }))
+        .await
+        .assert_valid(&[]);
+    assert!(!trader_now().await?.buying && exchange.sides().iter().all(|side| side == "buy"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_bot_follows_its_strategy_and_says_its_test_is_old(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    let rules = eager().await?;
+    app.post("/settings/strategies/1/copy").acting_as(&user).await;
+    app.post("/settings/bots")
+        .acting_as(&user)
+        .json(json!({ "name": "Copy", "strategy": 2, "pounds": 200, "rules": rules }))
+        .await
+        .assert_valid(&[]);
+    let page = async || {
+        app.get("/settings/bots")
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+    };
+    page().await.component("Bots").equals("bots.0.changed", false);
+
+    let careful = Rules {
+        stop_loss: 3,
+        ..rules.clone()
+    };
+    app.put("/settings/strategies/2")
+        .acting_as(&user)
+        .json(json!({ "rules": careful }))
+        .await
+        .assert_valid(&[]);
+    page().await.equals("bots.0.changed", true);
+    let strategy = strategies().await?.remove(1);
+    assert_eq!(bot().await?.rules_with(&strategy).stop_loss, 3);
+
+    app.put("/settings/trading")
+        .acting_as(&user)
+        .json(json!({ "rules": rules, "strategy": 1 }))
+        .await;
+    app.delete("/settings/strategies/2")
+        .acting_as(&user)
+        .await
+        .assert_invalid(&["strategy"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_bot_stops_at_its_loss_limit_and_a_paused_one_still_sells(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    let user = owner().await?;
+    let rules = Rules {
+        max_loss: 1,
+        ..eager().await?
+    };
+    new_bot(&app, &user, "Short leash", &rules).await.assert_valid(&[]);
+    check_bots(&app).await?;
+    let url = format!("/settings/bots/{}", bot().await?.id);
+    let pause = async |buying: bool| app.put(&url).acting_as(&user).json(json!({ "buying": buying })).await;
+    pause(false).await.assert_valid(&[]);
+    exchange.price(30_000);
+    check_bots(&app).await?;
+    assert_eq!(BotPosition::query().count().await?, 0);
+
+    pause(true).await.assert_valid(&[]);
+    check_bots(&app).await?;
+    let stopped = bot().await?;
+    assert!(!stopped.buying && stopped.lost_out);
+    pause(true).await.assert_invalid(&["bot"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_full_access_people_can_run_bots(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let viewer = User::factory().create().await?;
+    app.get("/settings/bots")
+        .acting_as(&viewer)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("canChange", false);
+    new_bot(&app, &viewer, "Mine", &rules()).await.assert_forbidden();
+    Ok(())
+}
+
+// The protection check.
+
+#[laravel::test]
+async fn shows_what_one_buy_could_lose_or_make_without_a_kraken_key(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    let seen = async |rules: &Rules| {
+        app.post("/settings/protection")
+            .acting_as(&user)
+            .json(json!({ "rules": rules }))
+            .await
+            .assert_ok()
+            .json()
+    };
+    let mut target = Rules {
+        take_profit: Some(10),
+        ..rules()
+    };
+    let plan = &seen(&target).await["plans"][0];
+    // £10 at £40,400: 8% down costs 95p and 10% up makes 83p, with both fees.
+    assert_eq!(
+        (&plan["loss"]["amount"], &plan["profit"]["amount"]),
+        (&json!("£0.95"), &json!("£0.83"))
+    );
+    assert!(plan["loss"]["at"].as_str().unwrap().starts_with("£37,168"));
+    assert!(plan["profit"]["at"].as_str().unwrap().starts_with("£44,440"));
+
+    // A closer trailing stop sells first.
+    target.trail = Some(5);
+    assert!(
+        seen(&target).await["plans"][0]["loss"]["at"]
+            .as_str()
+            .unwrap()
+            .starts_with("£38,380")
+    );
+    (target.trail, target.take_profit) = (None, None);
+    assert_eq!(seen(&target).await["takesGains"], false);
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_assistant_suggests_protection_but_saves_nothing(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    let change = |setting, to, why: &str| protection::Change {
+        setting,
+        to,
+        why: why.into(),
+    };
+    let _fake = Protection::fake().reply(Look {
+        summary: "Nothing takes a gain yet.".into(),
+        changes: vec![
+            change(Setting::TakeProfit, Some(15), "So a rise isn't given back."),
+            // Too small to cover the fees, out of range, and never allowed to be off.
+            change(Setting::TakeProfit, Some(1), "Quick wins."),
+            change(Setting::StopLoss, Some(90), "Room to breathe."),
+            change(Setting::MaxLoss, None, "No limit."),
+        ],
+    });
+    let bare = Rules { trail: None, ..rules() };
+    let advice = app
+        .post("/settings/protection/advice")
+        .acting_as(&user)
+        .json(json!({ "rules": bare }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(advice["rules"]["take_profit"], 15);
+    assert_eq!(advice["rules"]["stop_loss"], 8);
+    assert_eq!(
+        advice["reasons"],
+        json!({ "take_profit": "So a rise isn't given back." })
+    );
+    assert!(trader_now().await?.rules.is_none());
+
+    let viewer = User::factory().create().await?;
+    app.post("/settings/protection/advice")
+        .acting_as(&viewer)
+        .json(json!({ "rules": bare }))
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test]
+async fn real_money_needs_a_way_to_take_a_gain(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    let bare = Rules { trail: None, ..rules() };
+    save(&app, &user, &bare, None).await.assert_valid(&[]);
+    let start = async || {
+        app.post("/automatic-trading")
+            .acting_as(&user)
+            .json(json!({ "code": code(&user) }))
+            .await
+    };
+    start().await.assert_invalid(&["rules.take_profit"]);
+    assert!(!trader_now().await?.buying);
+
+    save(&app, &user, &rules(), None).await.assert_valid(&[]);
+    start().await.assert_valid(&[]);
+    app.travel(1.minutes());
+    // Taking it away again is riskier, so it is refused even with a code.
+    save(&app, &user, &bare, Some(&code(&user)))
+        .await
+        .assert_invalid(&["rules.take_profit"]);
     Ok(())
 }

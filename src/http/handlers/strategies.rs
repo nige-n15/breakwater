@@ -1,13 +1,17 @@
 //! Named strategies. Nothing here changes automatic trading. Using one, or changing the one in use, is an ordinary
 //! save in `trading.rs`, so taking more risk always needs its code and its wait.
 
+use std::collections::HashMap;
+
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use super::trading::check_signals;
-use crate::models::{Rules, Strategy, Trader, User};
+use crate::models::{Bot, Rules, Strategy, Trader, User};
+use crate::trading::sense::Finding;
+use crate::trading::{pilot, sense};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -28,15 +32,24 @@ pub struct Change {
 
 pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
     let trader = Trader::current().await?;
+    let rules = trader.asked().await?;
+    let strategies = Strategy::query().order_by(Strategy::id).get().await?;
+    let fee = pilot::settings()?.fee_bps;
+    let findings: HashMap<i64, Vec<Finding>> = strategies
+        .iter()
+        .map(|one| (one.id, sense::review(&rules.with_signals(&one.signals), fee)))
+        .collect();
 
     Ok(inertia::render(
         "Strategies",
         props! {
             colours => &user.colours,
             canChange => !user.read_only,
-            strategies => Strategy::query().order_by(Strategy::id).get().await?,
+            strategies => strategies,
+            findings => findings,
+            breakEven => sense::percent(sense::break_even_bps(fee)),
             using => trader.strategy_id,
-            rules => trader.asked().await?,
+            rules => &rules,
             // When the riskier part of the one in use starts.
             waiting => trader.waiting().map(|(_, at)| at),
         },
@@ -45,7 +58,7 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
 
 pub async fn store(user: Authenticated<User>, form: Valid<NewStrategy>) -> laravel::Result<Redirect> {
     let Valid(NewStrategy { name, rules }) = form;
-    check_signals(&rules)?;
+    check_signals(&rules, &[])?;
     check_room().await?;
     let strategy = create!(Strategy {
         name: name,
@@ -64,7 +77,7 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     let Valid(Change { name, rules }) = form;
     if let Some(rules) = &rules {
-        check_signals(rules)?;
+        check_signals(rules, &[rules.with_signals(&strategy.signals)])?;
         if Trader::current().await?.strategy_id == Some(strategy.id) {
             invalid!(strategy => "Automatic trading uses this one. Change it with Save settings.");
         }
@@ -86,6 +99,9 @@ pub async fn update(
 pub async fn destroy(user: Authenticated<User>, strategy: Strategy) -> laravel::Result<Redirect> {
     if Trader::current().await?.strategy_id == Some(strategy.id) {
         invalid!(strategy => "Automatic trading uses this one. Choose another for it first.");
+    }
+    if let Some(bot) = Bot::query().filter(Bot::strategy_id.eq(strategy.id)).first().await? {
+        invalid!(strategy => format!("The practice bot “{}” uses this one. Delete the bot first.", bot.name));
     }
     tracing::info!(user = user.id, strategy = strategy.id, "Strategy deleted");
     strategy.delete().await?;

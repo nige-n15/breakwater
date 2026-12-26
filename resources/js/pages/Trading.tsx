@@ -14,6 +14,7 @@ import Problem from '../components/Problem';
 import SettingsPage from '../components/SettingsPage';
 import StrategyBar from '../components/StrategyBar';
 import Summary from '../components/Summary';
+import Warnings from '../components/Warnings';
 import { date, pounds, when } from '../format';
 import { currencyName } from '../markets';
 import {
@@ -26,6 +27,7 @@ import {
     rulesOf,
     withSignals,
     selling,
+    twin,
     type Choice,
     type Difference,
     type Draft,
@@ -308,12 +310,16 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                         type="button"
                                         className="plain"
                                         disabled={saving}
-                                        onClick={() => save(rules, using)}
+                                        onClick={() => router.delete('/settings/trading/waiting', options)}
                                     >
                                         <Icon shape="undo" />
                                         Cancel these
                                     </button>
                                 )}
+                                <p className="note">
+                                    Cancelling puts back all your settings from before this change.
+                                    {!rules.coins.length && ' Until then it buys nothing.'}
+                                </p>
                             </section>
                         </div>
                     )}
@@ -360,6 +366,13 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                     Automatic trading will use the strategy “{picked.name}”
                                     {edited && ', and your changes are saved to it'}.
                                 </p>
+                            )}
+                            {typed && seen.outlook && (
+                                <Warnings
+                                    findings={seen.outlook.findings}
+                                    same={twin(typed, strategies, strategy)}
+                                    breakEven={seen.outlook.breakEven}
+                                />
                             )}
                             {needsCode &&
                                 (hasTwoFactor ? (

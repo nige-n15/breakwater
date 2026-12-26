@@ -1,8 +1,8 @@
 use laravel::db;
-use laravel::model::model;
+use laravel::model::{model, update};
 use serde::Serialize;
 
-use super::Watch;
+use super::{Strategy, Watch};
 
 /// Automatic trading with real money. One row, off until a person starts it with a two-step code.
 #[model]
@@ -14,7 +14,7 @@ pub struct Trader {
     pub lost_out: bool,
     /// A person took over what it had bought, so nothing more is its to sell.
     pub hands_off: bool,
-    /// `None` until someone saves some.
+    /// `None` until someone saves some. While `next_rules` waits, the ones from before that change.
     pub rules: Option<Rules>,
     /// Riskier rules, waiting for `next_at`.
     pub next_rules: Option<Rules>,
@@ -149,8 +149,19 @@ impl Trader {
         Trader::find_or_fail(1).await
     }
 
-    /// The rules in force now.
+    /// The rules in force now. While riskier ones wait, their safer parts have started already.
     pub async fn rules_now(&self) -> laravel::Result<Rules> {
+        let rules = self.settled().await?;
+
+        Ok(match self.waiting() {
+            Some((next, _)) => rules.with_safer_parts_of(next),
+            None => rules,
+        })
+    }
+
+    /// The last rules that started in full: what cancelling a waiting change goes back to, and what any other
+    /// change is compared with.
+    pub async fn settled(&self) -> laravel::Result<Rules> {
         if let (Some(next), Some(at)) = (&self.next_rules, self.next_at)
             && at <= laravel::now().timestamp().as_second()
         {
@@ -177,10 +188,42 @@ impl Trader {
         }
     }
 
+    /// Drops riskier rules that haven't started. The strategy goes back too, so it still has the same signals.
+    pub async fn cancel_waiting(mut self) -> laravel::Result<Trader> {
+        if self.waiting().is_none() {
+            return Ok(self);
+        }
+        let signals = self.settled().await?.signals();
+        let strategies = Strategy::query().order_by(Strategy::id).get().await?;
+        let same = |id: Option<i64>| {
+            strategies
+                .iter()
+                .find(|one| one.signals == signals && id.is_none_or(|id| one.id == id))
+                .map(|one| one.id)
+        };
+        // If that change edited the strategy in place, none has the old signals, so it gets them back.
+        let id = self
+            .strategy_id
+            .and_then(|id| same(Some(id)))
+            .or_else(|| same(None))
+            .or(self.strategy_id);
+        update!(self {
+            next_rules: None::<Rules>,
+            next_at: None::<i64>,
+            strategy_id: id
+        })
+        .await?;
+        if let Some(mut strategy) = strategies.into_iter().find(|one| Some(one.id) == id) {
+            update!(strategy { signals: signals }).await?;
+        }
+
+        Ok(self)
+    }
+
     /// Whether part of a change takes on more risk, and so starts later. Nothing can cost anything until it is
     /// first switched on, which needs a code.
-    pub fn delays(&self, current: &Rules, new: &Rules) -> bool {
-        self.started_at.is_some() && current.is_riskier_as(new)
+    pub fn delays(&self, settled: &Rules, new: &Rules) -> bool {
+        self.started_at.is_some() && settled.is_riskier_as(new)
     }
 
     /// When a change starts, if one at least as risky is waiting already. That one has had its code.
@@ -226,6 +269,7 @@ impl Rules {
             // Neither way is safer for these two, so they always wait.
             currency: self.currency.clone(),
             average_days: self.average_days,
+            // Empty when every coin is swapped. It then buys nothing, and still looks after what it holds.
             coins: new
                 .coins
                 .iter()

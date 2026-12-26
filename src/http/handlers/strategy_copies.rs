@@ -4,10 +4,13 @@ use laravel::model::create;
 use laravel::prelude::*;
 
 use super::strategies::check_room;
-use crate::models::Strategy;
+use super::trading::check_signals;
+use crate::models::{Strategy, Trader};
 
 pub async fn store(strategy: Strategy) -> laravel::Result<Redirect> {
     check_room().await?;
+    let rules = Trader::current().await?.asked().await?;
+    check_signals(&rules.with_signals(&strategy.signals), &[])?;
     let taken: Vec<String> = Strategy::query().get().await?.into_iter().map(|one| one.name).collect();
     let mut number = 2;
     let name = loop {

@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 
 import { coinTone } from '../colours';
 import { when } from '../format';
-import type { Rules } from '../trading';
+import type { Finding, Rules } from '../trading';
 import { Coin } from './Account';
 import { explain } from './Ask';
 import Icon, { type Shape } from './Icon';
@@ -23,6 +23,8 @@ export interface Outlook {
     decisions: Decision[];
     delayed: boolean;
     needsCode: boolean;
+    findings: Finding[];
+    breakEven: string;
 }
 
 interface Seen {

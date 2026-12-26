@@ -1109,10 +1109,16 @@ async fn swapping_the_only_coin_can_be_cancelled_and_looks_after_what_it_holds(
     cancel(&user).await.assert_valid(&[]).assert_redirect();
     let trader = trader_now().await?;
     assert!(trader.waiting().is_none());
-    assert_eq!(trader.rules_now().await?, rules());
-    assert_eq!(strategies().await?[0].signals, rules().signals());
+    // The old coin is back. The tighter stop-loss stays, because loosening it takes a code and a day.
+    let tighter = Rules {
+        stop_loss: 5,
+        ..rules()
+    };
+    assert_eq!(trader.rules_now().await?, tighter);
+    assert_eq!(strategies().await?[0].signals, tighter.signals());
+    save(&app, &user, &rules(), None).await.assert_invalid(&["code"]);
     app.travel(2.days());
-    assert_eq!(trader_now().await?.rules_now().await?, rules());
+    assert_eq!(trader_now().await?.rules_now().await?, tighter);
 
     save(&app, &user, &swapped, Some(&code(&user))).await.assert_valid(&[]);
     exchange.price(38_000);
@@ -1136,6 +1142,7 @@ async fn cancelling_a_riskier_strategy_goes_back_to_the_one_before(app: Applicat
     let before = trader_now().await?;
     let bold = Rules {
         stop_loss: 30,
+        greed: Some(50),
         ..before.rules_now().await?
     };
     app.post("/settings/strategies")
@@ -1152,9 +1159,13 @@ async fn cancelling_a_riskier_strategy_goes_back_to_the_one_before(app: Applicat
 
     let trader = trader_now().await?;
     assert_eq!(trader.strategy_id, before.strategy_id);
-    assert_eq!(trader.rules_now().await?, before.rules_now().await?);
+    let kept = Rules {
+        greed: Some(50),
+        ..before.rules_now().await?
+    };
+    assert_eq!(trader.rules_now().await?, kept);
     let all = strategies().await?;
-    assert_eq!((all[0].signals.stop_loss, all[1].signals.stop_loss), (8, 30));
+    assert_eq!((&all[0].signals, &all[1].signals), (&kept.signals(), &bold.signals()));
     Ok(())
 }
 

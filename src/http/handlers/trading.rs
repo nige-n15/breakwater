@@ -141,13 +141,16 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
     let current = trader.settled().await?;
     let strategy_id = strategy.or(trader.strategy_id);
     let signals = new.signals();
+    // The first change to wait has the one to go back to.
+    let previous = trader.waiting().and(trader.previous_strategy_id).or(trader.strategy_id);
 
     if !trader.delays(&current, &new) {
         update!(trader {
             rules: Some(new),
             next_rules: None::<Rules>,
             next_at: None::<i64>,
-            strategy_id: strategy_id
+            strategy_id: strategy_id,
+            previous_strategy_id: None::<i64>
         })
         .await?;
     } else {
@@ -156,10 +159,11 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
             confirm(&user, code.as_deref()).await?;
         }
         update!(trader {
-            rules: Some(current),
+            rules: Some(current.while_waiting_for(&new)),
             next_rules: Some(new),
             next_at: Some(waited.unwrap_or(now + DAY)),
-            strategy_id: strategy_id
+            strategy_id: strategy_id,
+            previous_strategy_id: previous
         })
         .await?;
     }

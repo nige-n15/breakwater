@@ -317,7 +317,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                     </button>
                                 )}
                                 <p className="note">
-                                    Cancelling puts back all your settings from before this change.
+                                    Cancelling keeps anything that is safer already.
                                     {!rules.coins.length && ' Until then it buys nothing.'}
                                 </p>
                             </section>

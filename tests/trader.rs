@@ -1879,7 +1879,7 @@ async fn real_trading_and_practice_bots_leave_each_other_alone(app: Application)
     let real = Position::query().get().await?;
     assert_eq!((real.len(), BotPosition::query().count().await?), (1, 1));
 
-    app.delete(&format!("/settings/bots/{}", bot().await?.id))
+    app.delete(format!("/settings/bots/{}", bot().await?.id))
         .acting_as(&user)
         .await
         .assert_valid(&[]);

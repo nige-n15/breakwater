@@ -11,6 +11,7 @@ import Icon, { type Shape } from '../components/Icon';
 import NextCheck, { useOutlook } from '../components/NextCheck';
 import PastPrices from '../components/PastPrices';
 import Problem from '../components/Problem';
+import { ProtectionCheck, useProtection } from '../components/Protection';
 import SettingsPage from '../components/SettingsPage';
 import StrategyBar from '../components/StrategyBar';
 import Summary from '../components/Summary';
@@ -141,7 +142,8 @@ function Status({ children, ...props }: Props & { children: ReactNode }) {
     );
 }
 
-function Start({ hasTwoFactor, cap }: Props) {
+function Start({ hasTwoFactor, cap, rules, coins }: Props) {
+    const protection = useProtection(rules);
     const { busy, problem, errors, options } = useAction();
     const [code, setCode] = useState('');
     if (!hasTwoFactor) {
@@ -162,9 +164,11 @@ function Start({ hasTwoFactor, cap }: Props) {
                     It will buy and sell with <b>real money</b>, without asking you each time
                     {cap !== null && `, using up to ${pounds(cap)} in total`}. You could lose it.
                 </p>
+                <ProtectionCheck seen={protection} rules={rules} coins={coins} />
                 {problem && <Problem>{problem}</Problem>}
                 <CodeInput label="The 6 digits in your authenticator app" value={code} onChange={setCode} />
-                <button className="button" disabled={busy || cap === null}>
+                {!protection.checked && <p className="note">Check your protection first.</p>}
+                <button className="button" disabled={busy || cap === null || !protection.checked}>
                     <Icon shape="play" />
                     {busy ? 'Checking with Kraken…' : errors.lost ? 'Switch it on anyway' : 'Switch it on'}
                 </button>
@@ -245,6 +249,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     const unsaved = changed || strategy !== using;
     const picked = strategies.find(({ id }) => id === strategy);
     const edited = picked !== undefined && typed !== null && !follows(typed, picked);
+    const protection = useProtection(canChange ? typed : null);
     const seen = useOutlook(canChange && changed ? typed : null, saved);
     const needsCode = changed && ((seen.current && seen.outlook?.needsCode) || errors.code !== undefined);
     const field = { draft, setDraft, errors, changes };
@@ -370,6 +375,14 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                     Automatic trading will use the strategy “{picked.name}”
                                     {edited && ', and your changes are saved to it'}.
                                 </p>
+                            )}
+                            {typed && (
+                                <ProtectionCheck
+                                    seen={protection}
+                                    rules={typed}
+                                    coins={coins}
+                                    onFill={(rules) => setDraft(draftOf(rules))}
+                                />
                             )}
                             {typed && seen.outlook && (
                                 <Warnings

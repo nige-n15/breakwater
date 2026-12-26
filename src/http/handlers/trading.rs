@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::models::{Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::money;
-use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, pilot, portfolio, sense, trader};
+use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, pilot, portfolio, protect, sense, trader};
 use crate::two_factor;
 
 #[laravel::input]
@@ -167,6 +167,7 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
     } else {
         let waited = trader.already_waiting(&new);
         if waited.is_none() {
+            needs_a_gain(&new)?;
             warn_if_lost(&new, anyway).await?;
             confirm(&user, code.as_deref()).await?;
         }
@@ -218,6 +219,16 @@ pub(crate) async fn check(rules: &Rules, trader: &Trader) -> laravel::Result<()>
 pub(super) fn check_signals(rules: &Rules, saved: &[Rules]) -> laravel::Result<()> {
     if let Some(problem) = sense::refusal(rules, saved, pilot::settings()?.fee_bps) {
         invalid!(format!("rules.{}", problem.field) => problem.message);
+    }
+
+    Ok(())
+}
+
+/// Real money always has a stop-loss. It also needs something that takes a gain. Only for switching on and for taking
+/// more risk, so a bot that is running already is never stuck.
+pub(super) fn needs_a_gain(rules: &Rules) -> laravel::Result<()> {
+    if !protect::takes_gains(rules) {
+        invalid!("rules.take_profit" => "Real money needs a way to take a profit. Switch this on, or “Falls this far from its best price”.");
     }
 
     Ok(())

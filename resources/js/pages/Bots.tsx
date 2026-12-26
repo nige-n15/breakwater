@@ -7,10 +7,21 @@ import { Coin } from '../components/Account';
 import Icon from '../components/Icon';
 import { Result, type Past } from '../components/PastPrices';
 import Problem from '../components/Problem';
+import { ProtectionCheck, useProtection } from '../components/Protection';
 import SettingsPage from '../components/SettingsPage';
 import Summary from '../components/Summary';
 import { date, pounds, when } from '../format';
-import { draftOf, limits, rulesOf, withSignals, type Choice, type Draft, type Rules, type Strategy } from '../trading';
+import {
+    draftOf,
+    follows,
+    limits,
+    rulesOf,
+    withSignals,
+    type Choice,
+    type Draft,
+    type Rules,
+    type Strategy,
+} from '../trading';
 import { Coins, Level } from './Trading';
 
 export interface Bot {
@@ -194,6 +205,34 @@ export function Create({ strategies, coins, rules }: Props) {
     const typed = rulesOf(draft);
     const field = { draft, setDraft, errors, changes: [] };
     const all = typed && chosen ? { ...withSignals(typed, chosen.signals) } : null;
+    const protection = useProtection(simulated ? all : null);
+    // Stop-losses and take-profits belong to a strategy, so better ones become a new strategy. The first is untouched.
+    const use = (better: Rules) => {
+        setDraft(draftOf(better));
+        if (!chosen || follows(better, chosen)) {
+            return;
+        }
+        const taken = strategies.map(({ name }) => name);
+        const base = `${chosen.name.slice(0, 25)}, protected`;
+        let title = base;
+        for (let number = 2; taken.includes(title); number++) {
+            title = `${base} ${number}`;
+        }
+        router.post(
+            '/settings/strategies',
+            { name: title, rules: { ...better } },
+            {
+                ...options,
+                preserveState: true,
+                onSuccess: (page) => {
+                    const made = (page.props.strategies as Strategy[]).find(({ name }) => name === title);
+                    if (made) {
+                        setStrategy(made.id);
+                    }
+                },
+            },
+        );
+    };
     const [refused, setRefused] = useState<string | null>(null);
     const asking = JSON.stringify([strategy, money, all]);
     // The warning is about exactly these choices. Any other has to be tried first.
@@ -205,7 +244,9 @@ export function Create({ strategies, coins, rules }: Props) {
             aria-labelledby="new-bot"
             onSubmit={(event) => {
                 event.preventDefault();
-                if (all) {
+                if (all && !protection.checked) {
+                    protection.ask();
+                } else if (all) {
                     router.post(
                         '/settings/bots',
                         { name, strategy, pounds: Number(money), rules: all, anyway: lost },
@@ -274,13 +315,30 @@ export function Create({ strategies, coins, rules }: Props) {
                             <Level key={one.key} field={one} {...field} />
                         ))}
                     </div>
+                    {all && (
+                        <ProtectionCheck
+                            seen={protection}
+                            rules={all}
+                            coins={coins}
+                            onFill={use}
+                            fill="Save as a new strategy and use it"
+                        />
+                    )}
                     {Object.entries(errors).map(([key, why]) => (
                         <Problem key={key}>Not started. {why}</Problem>
                     ))}
                     <p>It is tried on past prices first, and you are told if it would have lost money.</p>
-                    <button className="button" disabled={busy || !all}>
+                    <button className="button" disabled={busy || protection.asking || !all}>
                         <Icon shape="play" />
-                        {busy ? 'Trying it on past prices…' : lost ? 'Start it anyway' : 'Test it, then start'}
+                        {protection.asking
+                            ? 'The assistant is checking…'
+                            : !protection.checked
+                              ? 'Check protection'
+                              : busy
+                                ? 'Trying it on past prices…'
+                                : lost
+                                  ? 'Start it anyway'
+                                  : 'Test it, then start'}
                     </button>
                 </>
             ) : (

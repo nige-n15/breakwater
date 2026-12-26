@@ -2145,6 +2145,22 @@ figcaption .note {
     font-size: 0.9375rem;
 }
 
+/* What one buy could lose or make */
+.protections {
+    display: grid;
+    justify-items: start;
+    gap: 0.6rem;
+}
+.protection dl > div {
+    display: grid;
+    grid-template-columns: 8rem minmax(0, 1fr);
+    padding-block: 0.3rem;
+    border-top: 1px solid var(--line);
+}
+.protection dt {
+    font-weight: 500;
+}
+
 /* Practice bots */
 .practice-bot {
     background: var(--sand);

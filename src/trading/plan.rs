@@ -551,7 +551,7 @@ fn average(closes: &[i64], days: i64) -> Option<i64> {
 }
 
 /// How far the coin moves on an ordinary day, in hundredths of a percent.
-fn usual_move(closes: &[i64]) -> Option<i64> {
+pub fn usual_move(closes: &[i64]) -> Option<i64> {
     let recent = &closes[closes.len().checked_sub(USUAL_DAYS + 1)?..];
     let mut moves: Vec<i64> = recent.windows(2).map(|pair| gap(pair[1], pair[0]).abs()).collect();
     moves.sort_unstable();

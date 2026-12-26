@@ -10,6 +10,8 @@ pub mod markets;
 pub mod outlook;
 pub mod past_prices;
 pub mod posts;
+pub mod protection;
+pub mod protection_advice;
 pub mod questions;
 pub mod recovery_codes;
 pub mod releases;

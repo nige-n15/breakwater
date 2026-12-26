@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::task;
 use laravel::validation::invalid;
 
-use super::trading::{confirm, warn_if_lost};
+use super::trading::{confirm, needs_a_gain, warn_if_lost};
 use crate::models::{Trader, User};
 use crate::trading::trader;
 
@@ -31,7 +31,9 @@ pub async fn store(Authenticated(user): Authenticated<User>, form: Valid<Start>)
         laravel::report(error);
         invalid!(start => format!("Not switched on. {}.", why.trim_end_matches('.')));
     }
-    warn_if_lost(&Trader::current().await?.rules_now().await?, form.anyway).await?;
+    let rules = Trader::current().await?.rules_now().await?;
+    needs_a_gain(&rules)?;
+    warn_if_lost(&rules, form.anyway).await?;
     confirm(&user, form.code.as_deref()).await?;
     trader::start().await?;
     tracing::info!(user = user.id, "Automatic trading switched on");

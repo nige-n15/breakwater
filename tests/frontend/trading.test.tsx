@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 
 import AutomaticProblems, { type AutomaticTrading } from '../../resources/js/components/Automatic';
 import NextCheck, { type Decision } from '../../resources/js/components/NextCheck';
+import Protection, { Advised, type Plan } from '../../resources/js/components/Protection';
 import { Result, type Past } from '../../resources/js/components/PastPrices';
 import Bots, { One as OneBot, type Bot } from '../../resources/js/pages/Bots';
 import Warnings from '../../resources/js/components/Warnings';
@@ -494,7 +495,51 @@ describe('practice bots', () => {
                 />,
             );
         expect(page(true)).toMatch(/<input type="radio"[^>]*checked=""[^>]*\/>\s*Practice money/);
-        expect(page(true)).toContain('Test it, then start');
+        expect(page(true)).toContain('Check protection');
         expect(page(false)).not.toContain('New bot');
+    });
+});
+
+describe('the protection check', () => {
+    const plan: Plan = {
+        code: 'XBT',
+        name: 'Bitcoin',
+        amount: '£10.00',
+        price: '£38,309.0',
+        loss: { at: '£35,244.2', amount: '£0.95' },
+        profit: { at: '£42,139.9', amount: '£0.83' },
+        trail: null,
+        breakEven: '£38,929.6',
+    };
+    const card = (more: Partial<Plan> = {}) =>
+        renderToStaticMarkup(<Protection plan={{ ...plan, ...more }} />).replace(/<[^>]*>/g, '');
+
+    it('says profit, loss and break even in words, in pounds', () => {
+        expect(card()).toContain('Profit£0.83 if it rises to £42,139.9');
+        expect(card()).toContain('Loss£0.95 if it falls to £35,244.2');
+        expect(card()).toContain('Break evenAt £38,929.6');
+        expect(card()).toContain('Fees are included');
+        expect(card({ profit: null })).toContain('ProfitNot set.');
+        expect(card({ profit: null, trail: 15 })).toContain('sells after a fall of 15%');
+    });
+
+    it('shows what the assistant would change and why, and says when it could not be asked', () => {
+        const found = {
+            summary: 'Nothing takes a gain yet.',
+            rules: { ...rules, take_profit: 15 },
+            reasons: { take_profit: 'So a rise is not given back.' },
+        };
+        const say = (advice: { found: typeof found | null; problem: string | null }) =>
+            renderToStaticMarkup(<Advised advice={advice} rules={rules} coins={coins} onFill={() => {}} />);
+        const page = say({ found, problem: null });
+        for (const words of [
+            'Nothing takes a gain yet.',
+            'off to 15%',
+            'So a rise is not given back.',
+            'Fill these in',
+        ]) {
+            expect(page).toContain(words);
+        }
+        expect(say({ found: null, problem: "The assistant couldn't be asked." })).toContain('Check the figures above');
     });
 });

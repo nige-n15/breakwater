@@ -11,6 +11,7 @@ pub mod pilot;
 pub mod plan;
 pub mod portfolio;
 pub mod posts;
+pub mod protect;
 pub mod sense;
 pub mod trader;
 

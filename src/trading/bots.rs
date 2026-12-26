@@ -40,6 +40,18 @@ pub async fn tick() -> laravel::Result<()> {
     Ok(())
 }
 
+/// The chosen coins at Kraken's prices now, with none of them owned.
+pub async fn coins_now(rules: &Rules) -> laravel::Result<Vec<Coin>> {
+    let names = portfolio::names().await?;
+    let prices = prices(&names, rules, &[]).await?;
+    let mut coins = Vec::new();
+    for code in &rules.coins {
+        coins.push(coin(code, &rules.currency, None, &names, &prices).await?);
+    }
+
+    Ok(coins)
+}
+
 /// What these rules would have done on past prices with this much money. `None` without enough of them.
 pub async fn try_on_past(rules: &Rules, pounds: i64) -> laravel::Result<Option<Past>> {
     let names = portfolio::names().await?;

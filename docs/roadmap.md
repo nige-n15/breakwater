@@ -22,7 +22,7 @@ Build each step when the one before it is in use. Each is small enough for one p
 5. **More markets.** Read tick size and precision from Kraken for each pair instead of assuming BTC/GBP's.
 6. **Alerts.** Email when a bot trades, reaches its drop limit or stops updating.
 7. **Real money.** Built early, for one fund using the 50-day rule at 25%. See `src/trading/live.rs`. More real bots come after the steps above.
-8. **Ask.** Built. The assistant explains, analyses, and trades a separate practice account after a person presses Yes. It can sell real Bitcoin and stop. Buying with real money from the chat waits for [step 3](kraken-account.md).
+8. **Ask.** Built. The assistant explains, analyses, and trades a separate practice account after a person presses Yes. It can sell the fund's Bitcoin and stop, and place a [stop-loss or take-profit](kraken-account.md#built-stop-losses-and-take-profits) on coins you hold. Buying with real money from the chat waits for the rest of [step 3](kraken-account.md).
 9. **Automatic trading.** Built. It opens and closes real trades by itself, inside the limits on the Trading settings page. See [how it works](kraken-account.md#automatic-trading).
 10. **Help choosing the settings.** The first step is built: the assistant tries settings on past prices and suggests some, and a person saves them. Next is a connector, so people can do this from their own Claude or ChatGPT. See [the plan](settings-help.md).
 

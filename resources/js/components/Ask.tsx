@@ -342,11 +342,11 @@ export function Conversation({
                                 onClick={() => onAnswer(trade.id, true)}
                             >
                                 <Icon shape="yes" />
-                                {trade.real ? 'Yes, sell for real' : 'Yes, do it'}
+                                {trade.real ? 'Yes, for real' : 'Yes, do it'}
                             </button>
                             <button className="plain keep" disabled={busy} onClick={() => onAnswer(trade.id, false)}>
                                 <Icon shape="no" />
-                                {trade.real ? "No, don't sell" : 'No'}
+                                {trade.real ? 'No, leave it' : 'No'}
                             </button>
                             <p className="note">Please press a button. Typing an answer cancels this.</p>
                         </>

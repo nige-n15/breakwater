@@ -6,8 +6,8 @@ use laravel::model::{create, update};
 use laravel::{Error, db, str};
 
 use super::account::{Quote, ceil, rising, scaled};
-use super::broker::{self, Balance, Done, Found, Placed, Ticket};
-use super::{DAY, SCALE, kraken, pilot, trader};
+use super::broker::{self, Balance, Done, Found, Instruction, Placed, Ticket};
+use super::{DAY, SCALE, exits, kraken, pilot, trader};
 use crate::models::{Fund, Order, Settings};
 
 /// Seconds to keep looking for an order before a person has to check.
@@ -54,6 +54,11 @@ pub async fn rehearse() -> laravel::Result<()> {
 pub async fn start() -> laravel::Result<()> {
     if trader::is_busy().await? {
         return Err(Error::msg("Automatic trading is in use. Stop it on the website first"));
+    }
+    if exits::any_waiting().await? {
+        return Err(Error::msg(
+            "A stop-loss or take-profit placed from the chat is still waiting. Cancel it on Kraken first",
+        ));
     }
     let before = Fund::find(1).await?;
     if let Some(fund) = &before {
@@ -154,7 +159,7 @@ pub async fn clear() -> laravel::Result<()> {
     if let Some(mut order) = in_flight().await? {
         match broker::find(&order.client_id).await? {
             Found::Done(done) => settle(order.id, done).await?,
-            Found::Working => {
+            Found::Working(_) => {
                 return Err(Error::msg(
                     "The last order is still open on Kraken. Cancel it there first",
                 ));
@@ -235,7 +240,7 @@ async fn check() -> laravel::Result<()> {
             sent_at: order.sent_at,
             ..ticket(&order.side, order.volume, order.limit_price)
         };
-        if let Placed::Refused(why) = broker::place(&ticket).await? {
+        if let Placed::Refused(why) = broker::place(Instruction::Now(&ticket)).await? {
             let mut order = order;
             update!(order { state: "refused" }).await?;
 

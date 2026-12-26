@@ -1,12 +1,13 @@
 //! What the assistant is told, and everything it can do.
 //!
-//! Tools that trade are marked `approve`, so a person must press Yes before they run. None can buy
-//! with real money. Only automatic trading does that, and only `plan.rs` decides when.
+//! Tools that trade are marked `approve`, so a person must press Yes before they run. With real money they can
+//! only sell: the fund's Bitcoin now, or coins the person holds once a price is reached. None can buy. Only
+//! automatic trading does that, and only `plan.rs` decides when.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use laravel::Error;
-use laravel::ai::{self, Agent, Approval, Keep, PendingStep, Prune, Role, Tools};
+use laravel::ai::{self, Agent, Approval, Keep, PendingApproval, PendingStep, Prune, Role, ToolContext, Tools};
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
@@ -15,9 +16,10 @@ use serde_json::{Value, json};
 
 use super::advice::{look_at_trading_settings, suggest_trading_settings, try_trading_settings};
 use super::news;
-use crate::models::{Control, Desk, DeskTrade, Fund, Order, Position, Pot, Settings, Trade, Trader, User};
+use crate::models::{Control, Desk, DeskTrade, Exit, Fund, Order, Position, Pot, Settings, Trade, Trader, User};
+use crate::trading::exits::Wish;
 use crate::trading::portfolio::Origin;
-use crate::trading::{CHECK_MINUTES, SCALE, broker, desk, kraken, live, market, pilot, portfolio, trader};
+use crate::trading::{CHECK_MINUTES, SCALE, broker, desk, exits, kraken, live, market, pilot, portfolio, trader};
 
 const INSTRUCTIONS: &str = "\
 You are the assistant inside Breakwater, a small private website for looking after one Kraken account in \
@@ -65,13 +67,33 @@ is possible.
 - Use a trading tool only when they clearly ask for that trade. If the amount is missing, or it isn't clear \
 which money or coin they mean, ask first.
 - Calling a trading tool doesn't trade. It shows them exactly what will happen, with Yes and No buttons, and \
-it trades only if they press Yes. So don't ask them to confirm in words.
+it trades only if they press Yes. So don't ask them to confirm in words. If it can't be done, they aren't asked, \
+and you are told why. Pass that on in plain words, with what would have to change.
 - Only the button counts. If they type an answer instead, the trade is dropped and marked as rejected, though \
 they may have meant yes. If they did, call the tool again, and tell them nothing has been traded yet and to \
 press the Yes button.
 - Never say a trade has happened unless a tool's result says so. If a trading tool fails, look at the account \
 and orders before saying what happened.
 - If this person can only look, the money may be someone else's, so don't call it theirs.
+- Never ask for a password, a code or a key, and tell them never to type one into this chat.
+
+Stop-losses and take-profits, with real money:
+- A stop-loss sells a coin if its price falls to a level they choose. A take-profit sells if it rises to one. You \
+can place either, or both, on coins already in the Kraken account. They wait on Kraken, which sells even when this \
+website is down.
+- You need the coin, how much of it, the price and which currency that price is in. Ask for whatever is missing. \
+Never choose the price for them. If they want help, say what they would get at the prices they have in mind, and \
+how much the coin usually moves in a day.
+- A stop-loss doesn't promise its price. In a fast fall it can sell for less. Say so if they seem to rely on it.
+- If they want both on the same coins, give both prices in one call. Kraken then lets only one of them sell. If they \
+ask for one, mention that the other can't be added to the same coins later without cancelling the first.
+- Coins already in a waiting order can't go in another one. Nor can coins that automatic trading is looking after.
+- Neither can be added to a buy that is still waiting. Kraken only allows that at the moment the buy is placed. Say \
+so, and that you can do it once the buy has gone through.
+- You can't change or cancel an order. They do that on Kraken. If they cancel a stop-loss, those coins have no \
+protection until a new one is placed. If it was placed together with a take-profit, cancelling one cancels both.
+- If Kraken's answer isn't known, say so first and plainly, and don't offer to place it again until they have looked \
+on Kraken.
 
 Helping someone decide:
 - When asked whether a result is good, compare it with what the coin's price did over the same time, and say \
@@ -108,9 +130,15 @@ there. Never say it is saved or switched on.
 If a question has nothing to do with this website, Kraken, money or cryptocurrency, say briefly that you can't \
 help with it.";
 
+const PLACE_EXIT: &str = "place_stop_loss_or_take_profit";
+
+#[derive(Clone)]
 pub struct Assistant {
     pub(super) user: u64,
     pub(super) can_trade: bool,
+    has_two_factor: bool,
+    /// Whether this person typed a code on this device in the last 12 hours.
+    recent_code: bool,
 }
 
 impl Assistant {
@@ -118,7 +146,13 @@ impl Assistant {
         Assistant {
             user: user.id,
             can_trade: !user.read_only,
+            has_two_factor: user.has_two_factor(),
+            recent_code: false,
         }
+    }
+
+    pub fn with_code(self, recent_code: bool) -> Assistant {
+        Assistant { recent_code, ..self }
     }
 
     /// Checked again when the tool runs, whatever the page or the model did.
@@ -131,6 +165,52 @@ impl Assistant {
             403,
             "This person has view-only access, so they can't trade",
         ))
+    }
+
+    /// Every real order from the chat needs this too, except the fund's stop.
+    fn check_code(&self) -> laravel::Result<()> {
+        if self.has_two_factor && self.recent_code {
+            return Ok(());
+        }
+
+        Err(laravel::abort_with(
+            403,
+            if self.has_two_factor {
+                "A real order needs a sign-in code from the last 12 hours. They should press Sign out, sign in again \
+                 with the code from their phone, then ask again. They mustn't type the code into this chat."
+            } else {
+                "A real order needs two-step sign-in, which they haven't set up. They can do it under Settings, \
+                 Two-step sign-in. It takes an app on their phone and a few minutes. Then they can ask again."
+            },
+        ))
+    }
+
+    /// Why any trade about to be offered can't work, by the request's ID. Those are turned down without asking, so
+    /// nobody presses Yes to something that would fail.
+    pub async fn turn_down(&self, requests: &[PendingApproval]) -> HashMap<String, String> {
+        let mut coins = HashSet::new();
+        let mut reasons = HashMap::new();
+        for request in requests.iter().filter(|request| request.tool == PLACE_EXIT) {
+            let reason = match self.offer(&request.arguments).await {
+                Err(error) => exits::reason(error),
+                Ok(_) if !coins.insert(portfolio::code(request.arguments["coin"].as_str().unwrap_or_default())) => {
+                    "Two for the same coin were asked for at once. For a stop-loss and a take-profit on the same coins, \
+                     give both prices in one call. Otherwise do them one at a time."
+                        .into()
+                }
+                Ok(_) => continue,
+            };
+            reasons.insert(request.id.clone(), reason);
+        }
+
+        reasons
+    }
+
+    async fn offer(&self, arguments: &Value) -> laravel::Result<exits::Offer> {
+        self.check_can_trade()?;
+        self.check_code()?;
+
+        exits::offer(&wish(arguments)).await
     }
 
     /// Someone who can't trade is refused at once instead of being asked to approve.
@@ -169,6 +249,7 @@ impl Agent for Assistant {
             buy_with_practice_money,
             sell_practice_bitcoin,
             sell_real_bitcoin_and_stop,
+            place_stop_loss_or_take_profit,
         ]
     }
 
@@ -493,7 +574,10 @@ pub(super) async fn kraken_orders(coin: Option<&str>, since: i64, limit: usize) 
             "percent_from_price_now": order.price.zip(order.now)
                 .map(|(price, now)| ((price as f64 / now as f64 - 1.0) * 10_000.0).round() / 100.0),
             "uses_borrowed_money": order.borrowed, "in_krakens_words": order.text,
+            "one_of_pair": order.one_of,
         })).collect::<Vec<_>>(),
+        "open_orders_with_the_same_one_of_pair": "A stop-loss and a take-profit on the same coins. Only one can sell. \
+            When it does, or if either is cancelled, Kraken cancels the other.",
         "trades": trades.iter().take(limit).map(|trade| json!({
             "id": trade.id, "order_id": trade.order_id, "time": time(trade.time), "side": trade.side,
             "coin": trade.name, "amount": bitcoin(trade.amount), "priced_in": trade.quote,
@@ -644,6 +728,79 @@ async fn sell_real_bitcoin_and_stop(assistant: &Assistant) -> laravel::Result<Va
     }))
 }
 
+/// Place a stop-loss, a take-profit, or both together, on coins already in the Kraken account. This is REAL money.
+/// It never buys, and never sells at once: it waits on Kraken until the price gets there, then sells for the best
+/// price it can get. Every price and the amount must come from what they asked for. For "all of it", use
+/// free_to_sell_now from look_at_accounts, less whatever automatic trading is looking after.
+#[ai::tool(sequential, approve)]
+async fn place_stop_loss_or_take_profit(
+    assistant: &Assistant,
+    context: ToolContext,
+    /// The coin's code, such as BTC, ETH or SOL.
+    coin: String,
+    /// The code of the currency both prices are in, such as GBP or USD. It sells for this currency. If they gave a
+    /// price without saying, ask.
+    currency: String,
+    /// How much of the coin to sell, as a plain number such as 0.0015.
+    amount: String,
+    /// Sell if the price falls to this. A plain number such as 45000, below the price now.
+    stop_loss_price: Option<String>,
+    /// Sell if the price rises to this. A plain number such as 60000, above the price now.
+    take_profit_price: Option<String>,
+) -> laravel::Result<Value> {
+    let (user, call) = (assistant.user, context.tool_call_id.to_string());
+    // One already sent is only looked up, which anyone who sent it may do.
+    if !exits::was_sent(user, &call).await? {
+        assistant.check_can_trade()?;
+        assistant.check_code()?;
+    }
+    let wish = Wish {
+        coin,
+        currency,
+        amount,
+        stop_loss_price,
+        take_profit_price,
+    };
+    // Runs on its own, so nothing can interrupt it between saving the order and sending it.
+    let exit = task::spawn(async move { exits::place(user, &call, &wish).await }).await??;
+
+    Ok(placed(&exit))
+}
+
+fn placed(exit: &Exit) -> Value {
+    json!({
+        "traded_with": "real money",
+        "what_happened": match exit.state.as_str() {
+            "waiting" => "Kraken has it, and it is waiting for the price. Nothing has been sold yet.",
+            "done" if exit.sold > 0 => "It has already sold. The price got there first.",
+            "done" => "Kraken cancelled it, so nothing is waiting and these coins are not protected.",
+            "refused" => "Kraken refused it, so nothing was placed.",
+            "not_placed" => "It never reached Kraken, so nothing was placed.",
+            _ => "NOT KNOWN. Kraken gave no clear answer, so it may or may not be there. It won't be sent again. Tell \
+                  them to look at their open orders on Kraken now, before anything else.",
+        },
+        "coin": portfolio::friendly(&exit.coin),
+        "amount": bitcoin(exit.volume),
+        "amount_sold": bitcoin(exit.sold),
+        "priced_in": exit.currency,
+        "stop_loss_price": exit.stop_price.map(market::price),
+        "take_profit_price": exit.take_price.map(market::price),
+        "sent_at": time(exit.sent_at),
+    })
+}
+
+fn wish(arguments: &Value) -> Wish {
+    let text = |name: &str| arguments[name].as_str().map(str::to_owned);
+
+    Wish {
+        coin: text("coin").unwrap_or_default(),
+        currency: text("currency").unwrap_or_default(),
+        amount: text("amount").unwrap_or_default(),
+        stop_loss_price: text("stop_loss_price"),
+        take_profit_price: text("take_profit_price"),
+    }
+}
+
 fn approve_buy(assistant: &Assistant, _pounds: &i64) -> Option<Approval> {
     assistant.approval()
 }
@@ -697,12 +854,21 @@ pub async fn describe(tool: &str, arguments: &Value) -> laravel::Result<Option<S
                 )
             }
         },
+        // Checked before it was offered, but the price may have moved since.
+        PLACE_EXIT => match exits::offer(&wish(arguments)).await {
+            Ok(offer) => offer.words(),
+            Err(error) => format!(
+                "This can't be done any more, so pressing Yes will NOT place anything. {}",
+                exits::reason(error)
+            ),
+        },
         _ => return Ok(None),
     }))
 }
 
+/// Every tool that can place a real order. The server warns the person to check Kraken after each one.
 pub fn uses_real_money(tool: &str) -> bool {
-    tool == "sell_real_bitcoin_and_stop"
+    ["sell_real_bitcoin_and_stop", PLACE_EXIT].contains(&tool)
 }
 
 fn traded(trade: &DeskTrade) -> Value {

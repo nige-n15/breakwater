@@ -2,6 +2,7 @@
 //! when the phone is lost.
 
 use hmac::{Hmac, KeyInit, Mac};
+use laravel::cookie::Cookie;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::{Error, cache};
@@ -19,6 +20,10 @@ const DRIFT: i64 = 1;
 /// Wrong codes allowed before a wait, and how long that is in minutes.
 const TRIES: u32 = 5;
 const WAIT: i64 = 15;
+/// Hours a code counts for when someone trades with real money. Staying signed in can last far longer.
+const RECENT: i64 = 12;
+/// Kept by the browser, encrypted, because a session can end long before that.
+const TYPED: &str = "code_typed";
 const RECOVERY_CODES: usize = 10;
 const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -97,6 +102,24 @@ pub fn new_recovery_codes() -> laravel::Result<(Vec<String>, Vec<String>)> {
     let hashes = codes.iter().map(|code| hash(&tidy(code))).collect();
 
     Ok((codes, hashes))
+}
+
+/// Goes with the answer when this person has just typed a code that works.
+pub fn note_code(user: &User) -> Cookie {
+    let now = laravel::now().timestamp().as_second();
+
+    Cookie::new(TYPED, format!("{} {now}", user.id)).max_age(RECENT.hours())
+}
+
+/// Whether this person typed a code on this device in the last 12 hours. Real trades from the chat need one.
+pub fn has_recent_code(request: &Request, user: &User) -> bool {
+    let typed = request.cookie(TYPED).and_then(|typed| {
+        let (id, at) = typed.split_once(' ')?;
+        Some((id.parse::<u64>().ok()?, at.parse::<i64>().ok()?))
+    });
+    let age = |at: i64| laravel::now().timestamp().as_second() - at;
+
+    user.has_two_factor() && typed.is_some_and(|(id, at)| id == user.id && age(at) <= RECENT * 3_600)
 }
 
 /// Checks a code from the app, or a recovery code, and uses it up.

@@ -76,6 +76,8 @@ pub struct OpenOrder {
     /// What it could trade at now: the asking price for a buy, the bid for a sale.
     pub now: Option<i64>,
     pub borrowed: bool,
+    /// Kraken's name for a pair where only one can trade. It cancels the other.
+    pub one_of: Option<String>,
     pub placed_at: i64,
     /// Kraken's own description, for kinds this website has no words for.
     pub text: String,
@@ -170,6 +172,8 @@ pub struct Pair {
     pub quote: String,
     /// Decimal places in its prices.
     pub decimals: u32,
+    /// The smallest step between two prices. Usually the last decimal place, but not always.
+    pub tick: i64,
     /// Decimal places in its amounts.
     pub lot_decimals: u32,
     /// The smallest order, in the coin and in the currency. Zero when Kraken doesn't say.
@@ -187,10 +191,19 @@ pub async fn tick() -> laravel::Result<()> {
 
 /// The account, fetched again if the last try is more than a few seconds old. `None` without a key.
 pub async fn latest() -> laravel::Result<Option<Snapshot>> {
+    within(FRESH).await
+}
+
+/// The account, always fetched again. For just after something in it has changed.
+pub async fn newest() -> laravel::Result<Option<Snapshot>> {
+    within(0).await
+}
+
+async fn within(seconds: i64) -> laravel::Result<Option<Snapshot>> {
     let Some(key) = broker::key_name() else {
         return Ok(None);
     };
-    let fresh = |snapshot: &Snapshot| now() - snapshot.tried_at < FRESH;
+    let fresh = |snapshot: &Snapshot| now() - snapshot.tried_at < seconds;
     let before = load(&key).await?;
     if fresh(&before) {
         return Ok(Some(before));
@@ -303,7 +316,7 @@ async fn fetch(key: &str, before: Option<&Account>) -> laravel::Result<Account> 
 
 pub async fn names() -> laravel::Result<Names> {
     // The number changes whenever `Pair` does, because saved copies outlive a deploy.
-    cache::remember("kraken:names:3", 1.day(), fetch_names).await
+    cache::remember("kraken:names:4", 1.day(), fetch_names).await
 }
 
 async fn fetch_names() -> laravel::Result<Names> {
@@ -323,6 +336,12 @@ async fn fetch_names() -> laravel::Result<Names> {
             base: alt(&pair["base"]),
             quote: alt(&pair["quote"]),
             decimals: pair["pair_decimals"].as_u64().unwrap_or(2).min(12) as u32,
+            tick: broker::held(&pair["tick_size"])
+                .ok()
+                .filter(|tick| *tick > 0)
+                .unwrap_or_else(|| {
+                    10_i64.pow(8_u64.saturating_sub(pair["pair_decimals"].as_u64().unwrap_or(2)) as u32)
+                }),
             lot_decimals: pair["lot_decimals"].as_u64().unwrap_or(8).min(8) as u32,
             min_amount: broker::held(&pair["ordermin"]).unwrap_or(0),
             min_cost: broker::held(&pair["costmin"]).unwrap_or(0),
@@ -423,6 +442,7 @@ fn orders(result: &Value, names: &Names) -> laravel::Result<Vec<OpenOrder>> {
                 price: price("price"),
                 limit: price("price2"),
                 borrowed: !matches!(about["leverage"].as_str(), None | Some("none")),
+                one_of: (order["group_type"] == "oco").then(|| text(&order["group_id"])),
                 placed_at: seconds(&order["opentm"]),
                 text: text(&about["order"]),
             })

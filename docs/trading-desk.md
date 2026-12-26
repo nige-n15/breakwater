@@ -1,6 +1,6 @@
 # Spec: the trading desk
 
-Turns the home page into a trading assistant: live candles, a chosen set of markets, and an assistant that comments every ten minutes and suggests changes to orders. It only reads and suggests. Real orders are placed by [automatic trading](kraken-account.md#automatic-trading), and by step 3 of the Kraken spec.
+Turns the home page into a trading assistant: live candles, a chosen set of markets, and an assistant that comments every ten minutes and suggests changes to orders. It only reads and suggests. Real orders are placed by [automatic trading](kraken-account.md#automatic-trading), and by [asking in the chat](kraken-account.md#step-3-change-trades).
 
 The point of Breakwater is to stop people losing money through emotional decisions. When a feature could excite or calm, it calms. "Nothing to do" is a normal, good answer and looks like one.
 

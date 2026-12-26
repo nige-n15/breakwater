@@ -14,6 +14,7 @@ use serde::Serialize;
 use super::assistant::{Assistant, describe, uses_real_money};
 use super::news::Source;
 use crate::models::User;
+use crate::trading::exits;
 
 /// Seconds a trade waits for Yes. After that the price may have moved too far.
 const APPROVE_WITHIN: i64 = 600;
@@ -25,6 +26,10 @@ CHECK THIS YOURSELF ON KRAKEN NOW. This was a real order with real money, and th
 it wrong. Sign in to Kraken and look at your orders and trades. Make sure the coin, the amount and the price are what \
 you agreed to, and that nothing else was traded. If anything is different, or the order isn't there, deal with it on \
 Kraken straight away. Don't rely on this page.";
+
+const ALREADY_SENT: &str = "\
+You already said Yes to this stop-loss or take-profit, but this website stopped before it could say what happened. \
+Press Yes to find out. It won't be sent again.";
 
 #[derive(Default, Serialize)]
 pub struct Chat {
@@ -149,7 +154,7 @@ impl Chat {
         Ok(Chat {
             conversation: Some(conversation.to_owned()),
             messages: lines,
-            waiting: waiting(&messages).await?,
+            waiting: waiting(user, &messages).await?,
             problem: None,
         })
     }
@@ -198,7 +203,7 @@ async fn saved(conversation: &str) -> laravel::Result<Vec<Saved>> {
         .collect()
 }
 
-async fn waiting(messages: &[Saved]) -> laravel::Result<Vec<Waiting>> {
+async fn waiting(user: &User, messages: &[Saved]) -> laravel::Result<Vec<Waiting>> {
     let now = laravel::now().timestamp().as_second();
     let asked = messages.iter().rfind(|saved| saved.message.role == Role::Assistant);
     if asked.is_none_or(|asked| now - asked.sent.as_second() > APPROVE_WITHIN) {
@@ -207,7 +212,13 @@ async fn waiting(messages: &[Saved]) -> laravel::Result<Vec<Waiting>> {
 
     let mut waiting = Vec::new();
     for call in unanswered(messages) {
-        if let Some(text) = describe(&call.name, &call.arguments).await? {
+        // The server stopped before the result could be saved here.
+        let text = if exits::was_sent(user.id, &call.id).await? {
+            Some(ALREADY_SENT.to_owned())
+        } else {
+            describe(&call.name, &call.arguments).await?
+        };
+        if let Some(text) = text {
             waiting.push(Waiting {
                 text,
                 real: uses_real_money(&call.name),
@@ -246,11 +257,11 @@ pub enum Turn {
 
 /// Runs on its own, so closing the browser can't stop a trade or an answer halfway. The lock stops a
 /// second tab or a double press from approving the same trade twice.
-pub async fn take(user: User, conversation: Option<String>, turn: Turn) -> laravel::Result<Chat> {
+pub async fn take(user: User, assistant: Assistant, conversation: Option<String>, turn: Turn) -> laravel::Result<Chat> {
     task::spawn(async move {
         let lock = cache::lock(&format!("chat:{}", user.id), 5.minutes())?;
 
-        lock.get(async || turn.run(&user, conversation.as_deref()).await)
+        lock.get(async || turn.run(&user, &assistant, conversation.as_deref()).await)
             .await?
             .ok_or_else(|| laravel::abort_with(409, "Your last question is still being answered."))
     })
@@ -258,11 +269,15 @@ pub async fn take(user: User, conversation: Option<String>, turn: Turn) -> larav
 }
 
 impl Turn {
-    async fn run(self, user: &User, conversation: Option<&str>) -> laravel::Result<Chat> {
+    async fn run(self, user: &User, assistant: &Assistant, conversation: Option<&str>) -> laravel::Result<Chat> {
         let answering = matches!(self, Turn::Answer(_));
         let result = match self {
-            Turn::Ask(question) => ask(user, conversation, question).await,
-            Turn::Answer(answers) => answer(user, conversation.unwrap_or_default(), answers).await,
+            Turn::Ask(question) => ask(user, assistant, conversation, question).await,
+            Turn::Answer(answers) => answer(user, assistant, conversation.unwrap_or_default(), answers).await,
+        };
+        let result = match result {
+            Ok(response) => turn_down(user, assistant, response).await,
+            Err(error) => Err(error),
         };
 
         let (conversation, problem) = match result {
@@ -290,33 +305,82 @@ impl Turn {
     }
 }
 
-async fn ask(user: &User, conversation: Option<&str>, question: String) -> laravel::Result<Response> {
+async fn ask(
+    user: &User,
+    assistant: &Assistant,
+    conversation: Option<&str>,
+    question: String,
+) -> laravel::Result<Response> {
     // A trade nobody answered is dropped first. Claude refuses a chat with a tool left hanging.
     if let Some(id) = conversation {
         owned(user, id).await?;
-        let messages = saved(id).await?;
-        if !unanswered(&messages).is_empty() {
-            let drop_all = Decisions {
+        loop {
+            let messages = saved(id).await?;
+            let waiting = unanswered(&messages);
+            if waiting.is_empty() {
+                break;
+            }
+            let mut decisions = Decisions {
                 fallback: Some(Decision::Reject { reason: None }),
                 ..Decisions::new()
             };
-            Assistant::new(user)
-                .for_user(user)
-                .resume(id)
-                .approvals(drop_all)
-                .await?;
+            for call in waiting {
+                // Too late to drop this one, so find out what happened to it.
+                if exits::was_sent(user.id, &call.id).await? {
+                    decisions = decisions.with(call.id.clone(), Decision::approve());
+                }
+            }
+            assistant.clone().for_user(user).resume(id).approvals(decisions).await?;
         }
     }
 
-    Assistant::new(user)
+    assistant
+        .clone()
         .for_user(user)
         .conversation(conversation)
         .prompt(question)
         .await
 }
 
+/// Says no for the person to any trade that can't work, and has the assistant tell them why.
+async fn turn_down(user: &User, assistant: &Assistant, mut response: Response) -> laravel::Result<Response> {
+    for _ in 0..3 {
+        let mut reasons = assistant.turn_down(&response.pending_approvals).await;
+        let (Some(conversation), false) = (response.conversation_id.clone(), reasons.is_empty()) else {
+            break;
+        };
+        // They can only be answered together.
+        let decisions = response
+            .pending_approvals
+            .iter()
+            .fold(Decisions::new(), |decisions, request| {
+                let reason = reasons.remove(&request.id).unwrap_or_else(|| {
+                    "Another request made with it can't be done. Make this one again on its own.".into()
+                });
+
+                decisions.with(
+                    request.id.clone(),
+                    Decision::reject(format!("They weren't asked, and nothing was done. {reason}")),
+                )
+            });
+        response = assistant
+            .clone()
+            .for_user(user)
+            .resume(conversation)
+            .approvals(decisions)
+            .await?;
+    }
+
+    Ok(response)
+}
+
 /// `answers` must match exactly what is waiting, so nothing is approved that wasn't on the screen.
-async fn answer(user: &User, conversation: &str, answers: HashMap<String, bool>) -> laravel::Result<Response> {
+async fn answer(
+    user: &User,
+    assistant: &Assistant,
+    conversation: &str,
+    answers: HashMap<String, bool>,
+) -> laravel::Result<Response> {
     let waiting = Chat::find(user, conversation).await?.waiting;
     let same = waiting.len() == answers.len() && waiting.iter().all(|trade| answers.contains_key(&trade.id));
     if waiting.is_empty() || !same {
@@ -329,7 +393,8 @@ async fn answer(user: &User, conversation: &str, answers: HashMap<String, bool>)
     let mut decisions = Decisions::new();
     for (id, yes) in answers {
         tracing::info!(user = user.id, call = id, yes, "Trade answered in the chat");
-        let decision = if yes {
+        // One already sent can't be refused any more. Yes only looks it up.
+        let decision = if yes || exits::was_sent(user.id, &id).await? {
             Decision::approve()
         } else {
             Decision::reject("The person pressed No, so nothing was traded.")
@@ -337,7 +402,8 @@ async fn answer(user: &User, conversation: &str, answers: HashMap<String, bool>)
         decisions = decisions.with(id, decision);
     }
 
-    Assistant::new(user)
+    assistant
+        .clone()
         .for_user(user)
         .resume(conversation)
         .approvals(decisions)

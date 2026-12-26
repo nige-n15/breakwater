@@ -77,7 +77,7 @@ pub async fn update(
     auth.update_password(&form.password).await?;
     session.flash(NEW_CODES, crypt::encrypt(&codes)?);
 
-    Ok(redirect!(edit))
+    Ok(redirect!(edit).with_cookie(two_factor::note_code(&user)))
 }
 
 pub async fn destroy(Authenticated(mut user): Authenticated<User>, form: Valid<Code>) -> laravel::Result<Redirect> {

@@ -11,11 +11,12 @@ use laravel::{Error, cache, db, str};
 
 use super::account::{ceil, scaled};
 use super::bench::Bench;
-use super::broker::{self, Done, Found, Placed, Ticket};
+use super::broker::{self, Done, Found, Instruction, Placed, Ticket};
+use super::exits::{self, Sale};
 use super::markets::{STEADY, money};
 use super::past::Past;
 use super::plan::{self, Action, Coin, Decision, Held, Money, Size, in_pounds};
-use super::portfolio::{self, Account, Names};
+use super::portfolio::{self, Account, Names, Snapshot};
 use super::{DAY, SCALE, kraken, live, pilot};
 use crate::ai::{second_look, watcher};
 use crate::models::{Position, Rules, Trader, TraderOrder};
@@ -175,7 +176,7 @@ pub async fn clear() -> laravel::Result<()> {
         if let Some(mut order) = in_flight().await? {
             match broker::find(&order.client_id).await? {
                 Found::Done(done) => settle(order.id, done).await?,
-                Found::Working => {
+                Found::Working(_) => {
                     return Err(Error::msg(
                         "The last order is still open on Kraken. Cancel it there first.",
                     ));
@@ -217,9 +218,9 @@ async fn check() -> laravel::Result<Option<String>> {
             "The 50-day rule is trading real money, so automatic trading is waiting",
         ));
     }
-    let account = account().await?;
+    let (account, sales) = account_and_sales().await?;
     if let Some(order) = in_flight().await?
-        && !resolve(&order, amount(&account, &order.coin)).await?
+        && !resolve(&order, amount(&account, &order.coin) + sold(&sales, &order.coin)).await?
     {
         return Ok(None);
     }
@@ -229,7 +230,7 @@ async fn check() -> laravel::Result<Option<String>> {
         return Ok(None);
     }
     let names = portfolio::names().await?;
-    give_back(&account, &names).await?;
+    give_back(&account, &names, &sales).await?;
 
     // Read once, so a change saved halfway through waits for the next check.
     let rules = trader.rules_now().await?;
@@ -562,7 +563,7 @@ async fn send(
         return Ok(false);
     };
 
-    if let Placed::Refused(why) = broker::place(&ticket).await? {
+    if let Placed::Refused(why) = broker::place(Instruction::Now(&ticket)).await? {
         update!(order {
             state: "refused",
             pounds: 0,
@@ -677,12 +678,19 @@ async fn settle(id: i64, done: Done) -> laravel::Result<()> {
 
 /// Coins that have left the account were sold or moved by the owner, so they count as the ones bought here. It
 /// must never sell the owner's own in their place. What is too small to sell is left to the owner too.
-async fn give_back(account: &Account, names: &Names) -> laravel::Result<()> {
+///
+/// What a stop-loss or take-profit placed from the chat sold is known to be the owner's, so that doesn't count.
+async fn give_back(account: &Account, names: &Names, sales: &[Sale]) -> laravel::Result<()> {
     db::transaction_with_attempts(3, async |_| {
         lock().await?;
         for mut position in Position::query().get().await? {
-            let held = amount(account, &position.coin);
-            let units = (position.units - (position.held - held).max(0)).max(0);
+            let mut held = amount(account, &position.coin);
+            let sold = sold(sales, &position.coin);
+            if sold > 0 {
+                // In case Kraken's balance hasn't caught up with the sale yet.
+                held = held.min(position.held - sold);
+            }
+            let units = (position.units - (position.held - sold - held).max(0)).max(0);
             let least = names
                 .market(&position.coin, &position.currency)
                 .map_or(0, |pair| pair.min_amount);
@@ -700,9 +708,13 @@ async fn give_back(account: &Account, names: &Names) -> laravel::Result<()> {
             .await?;
         }
 
-        Ok(())
+        exits::count(sales).await
     })
     .await
+}
+
+fn sold(sales: &[Sale], coin: &str) -> i64 {
+    sales.iter().filter(|sale| sale.coin == coin).map(|sale| sale.new).sum()
 }
 
 async fn raise_peaks(coins: &[Coin]) -> laravel::Result<()> {
@@ -748,10 +760,31 @@ fn most_spent(ticket: &Ticket) -> laravel::Result<i64> {
 }
 
 /// The account, unless its figures are too old to trade on.
-async fn account() -> laravel::Result<Account> {
-    let snapshot = portfolio::latest()
-        .await?
-        .ok_or_else(|| Error::msg("No Kraken key is set on the server"))?;
+pub(super) async fn account() -> laravel::Result<Account> {
+    usable(portfolio::latest().await?)
+}
+
+/// The account, and what stop-losses and take-profits placed from the chat have sold since the last check. Both
+/// must show the same moment, or such a sale would look like coins bought here going missing.
+async fn account_and_sales() -> laravel::Result<(Account, Vec<Sale>)> {
+    let mut account = account().await?;
+    let mut sales = Vec::new();
+    for _ in 0..3 {
+        let now = exits::new_sales().await?;
+        if now == sales {
+            return Ok((account, sales));
+        }
+        sales = now;
+        account = usable(portfolio::newest().await?)?;
+    }
+
+    Err(Error::msg(
+        "A stop-loss or take-profit is selling just now, so automatic trading is waiting",
+    ))
+}
+
+fn usable(snapshot: Option<Snapshot>) -> laravel::Result<Account> {
+    let snapshot = snapshot.ok_or_else(|| Error::msg("No Kraken key is set on the server"))?;
     let problem = snapshot
         .problem
         .map_or_else(String::new, |problem| format!(": {problem}"));
@@ -768,7 +801,7 @@ fn amount(account: &Account, code: &str) -> i64 {
     asset.map_or(0, |asset| asset.amount)
 }
 
-fn free(account: &Account, code: &str) -> i64 {
+pub(super) fn free(account: &Account, code: &str) -> i64 {
     let asset = account.assets.iter().find(|asset| asset.code == code);
 
     asset.map_or(0, |asset| (asset.amount - asset.in_orders - asset.locked).max(0))
@@ -787,13 +820,13 @@ async fn position(coin: &str) -> laravel::Result<Option<Position>> {
     Position::query().filter(Position::coin.eq(coin)).first().await
 }
 
-async fn in_flight() -> laravel::Result<Option<TraderOrder>> {
+pub(super) async fn in_flight() -> laravel::Result<Option<TraderOrder>> {
     TraderOrder::query().filter(TraderOrder::state.eq("sent")).first().await
 }
 
 /// Writing first takes SQLite's only write lock, so nothing else can change a trade or send an order until the
 /// transaction ends. Call it only inside one.
-async fn lock() -> laravel::Result<Trader> {
+pub(super) async fn lock() -> laravel::Result<Trader> {
     db::query!("UPDATE traders SET buying = buying").update().await?;
 
     Trader::current().await

@@ -8,7 +8,9 @@ use app::ai::advice::{NewValue, SETTINGS, look_at_trading_settings, try_trading_
 use app::ai::protection::{self, Look, Setting};
 use app::ai::second_look::Opinion;
 use app::ai::{Assistant, Protection, SecondLook};
-use app::models::{Bot, BotPosition, BotTrade, Fund, Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User};
+use app::models::{
+    Bot, BotPosition, BotTrade, Exit, Fund, Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User,
+};
 use app::trading::past::{self, Market, Past};
 use app::trading::plan::{self, Action, Coin, Decision, Held, Money};
 use app::trading::sense::{self, Level};
@@ -64,8 +66,43 @@ struct Kraken {
     greed: i64,
     fault: Fault,
     orders: Vec<Sent>,
+    /// The owner's own stop-losses on Bitcoin, placed from the chat: the ID, the amount and how much has sold.
+    exits: Vec<(String, i64, i64)>,
+    /// All of them sell the moment Kraken is asked for its open orders this many times.
+    sell_exits_at: usize,
+    exits_due: bool,
     rehearsed: usize,
     nonce: u64,
+}
+
+impl Kraken {
+    /// Bitcoin tied up in the owner's stop-losses.
+    fn waiting(&self) -> i64 {
+        self.exits.iter().map(|(_, amount, sold)| amount - sold).sum()
+    }
+
+    fn sell_exits(&mut self) {
+        self.exits_due = false;
+        self.bitcoin -= self.waiting();
+        for (_, amount, sold) in &mut self.exits {
+            *sold = *amount;
+        }
+    }
+
+    fn listed(&self, id: &str, open: bool) -> serde_json::Map<String, Value> {
+        self.exits
+            .iter()
+            .filter(|one| (id.is_empty() || one.0 == id) && (one.1 > one.2) == open)
+            .map(|(id, amount, sold)| {
+                let order = json!({
+                    "cl_ord_id": id, "status": if open { "open" } else { "closed" }, "vol": decimal(*amount),
+                    "vol_exec": decimal(*sold), "cost": "0", "fee": "0",
+                    "descr": { "pair": "XBTGBP", "type": "sell", "ordertype": "stop-loss", "price": "35000" },
+                });
+                (format!("TX-{id}"), order)
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone)]
@@ -117,76 +154,85 @@ impl Exchange {
             kraken.nonce = nonce;
         }
         let asked = url.split("pair=").nth(1).unwrap_or("").split('&').next().unwrap();
-        let result =
-            match endpoint.as_str() {
-                "Assets" => json!({
-                    "XXBT": { "altname": "XBT" }, "XETH": { "altname": "ETH" }, "ZGBP": { "altname": "GBP" },
-                    "ZUSD": { "altname": "USD" },
-                }),
-                "AssetPairs" => {
-                    let pair = |alt: &str, base: &str, quote: &str| {
-                        json!({ "altname": alt, "base": base, "quote": quote, "pair_decimals": 1, "lot_decimals": 8,
+        let result = match endpoint.as_str() {
+            "Assets" => json!({
+                "XXBT": { "altname": "XBT" }, "XETH": { "altname": "ETH" }, "ZGBP": { "altname": "GBP" },
+                "ZUSD": { "altname": "USD" },
+            }),
+            "AssetPairs" => {
+                let pair = |alt: &str, base: &str, quote: &str| {
+                    json!({ "altname": alt, "base": base, "quote": quote, "pair_decimals": 1, "lot_decimals": 8,
                         "status": "online", "ordermin": "0.00005", "costmin": "0.5" })
+                };
+                json!({
+                    "XXBTZGBP": pair("XBTGBP", "XXBT", "ZGBP"), "XETHZGBP": pair("ETHGBP", "XETH", "ZGBP"),
+                    "XXBTZUSD": pair("XBTUSD", "XXBT", "ZUSD"), "ZGBPZUSD": pair("GBPUSD", "ZGBP", "ZUSD"),
+                })
+            }
+            "Ticker" => asked
+                .split(',')
+                .map(|pair| {
+                    let bid = match pair {
+                        "XXBTZGBP" => kraken.price as f64,
+                        "XXBTZUSD" => kraken.price as f64 * DOLLARS,
+                        "XETHZGBP" => kraken.ether_price as f64,
+                        "ZGBPZUSD" => DOLLARS,
+                        other => panic!("no such market: {other}"),
                     };
-                    json!({
-                        "XXBTZGBP": pair("XBTGBP", "XXBT", "ZGBP"), "XETHZGBP": pair("ETHGBP", "XETH", "ZGBP"),
-                        "XXBTZUSD": pair("XBTUSD", "XXBT", "ZUSD"), "ZGBPZUSD": pair("GBPUSD", "ZGBP", "ZUSD"),
-                    })
-                }
-                "Ticker" => asked
-                    .split(',')
-                    .map(|pair| {
-                        let bid = match pair {
-                            "XXBTZGBP" => kraken.price as f64,
-                            "XXBTZUSD" => kraken.price as f64 * DOLLARS,
-                            "XETHZGBP" => kraken.ether_price as f64,
-                            "ZGBPZUSD" => DOLLARS,
-                            other => panic!("no such market: {other}"),
-                        };
-                        let price = format!("{bid:.2}");
-                        let ticker = json!({ "a": [price], "b": [price], "c": [price, "1"], "o": price,
+                    let price = format!("{bid:.2}");
+                    let ticker = json!({ "a": [price], "b": [price], "c": [price, "1"], "o": price,
                         "h": [price, price], "l": [price, price], "v": ["1", "1"], "p": [price, price] });
-                        (pair.to_owned(), ticker)
+                    (pair.to_owned(), ticker)
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+            "OHLC" => {
+                let step = if url.contains("interval=60") { 3_600 } else { DAY };
+                let first = now.as_second().div_euclid(step) * step - 500 * step;
+                let base = match asked {
+                    "XETHZGBP" => 2_000.0,
+                    "XXBTZUSD" => 40_000.0 * DOLLARS,
+                    _ => 40_000.0,
+                };
+                // It moves 1% on an ordinary day, and last finished at its high.
+                let rows: Vec<_> = (0..=500)
+                    .map(|i| {
+                        let close = if i % 2 == 0 { base * 0.99 } else { base };
+                        let close = format!("{close:.1}");
+                        json!([first + i * step, close, close, close, close, close, "1", 5])
                     })
-                    .collect::<serde_json::Map<_, _>>()
-                    .into(),
-                "OHLC" => {
-                    let step = if url.contains("interval=60") { 3_600 } else { DAY };
-                    let first = now.as_second().div_euclid(step) * step - 500 * step;
-                    let base = match asked {
-                        "XETHZGBP" => 2_000.0,
-                        "XXBTZUSD" => 40_000.0 * DOLLARS,
-                        _ => 40_000.0,
-                    };
-                    // It moves 1% on an ordinary day, and last finished at its high.
-                    let rows: Vec<_> = (0..=500)
-                        .map(|i| {
-                            let close = if i % 2 == 0 { base * 0.99 } else { base };
-                            let close = format!("{close:.1}");
-                            json!([first + i * step, close, close, close, close, close, "1", 5])
-                        })
-                        .collect();
-                    json!({ asked: rows, "last": 1 })
+                    .collect();
+                json!({ asked: rows, "last": 1 })
+            }
+            "GetApiKeyInfo" => json!({
+                "permissions": ["query-funds", "query-open-trades", "query-closed-trades", "modify-trades"],
+                "ip_allowlist": ["203.0.113.7"], "valid_until": "0", "query_to": "0",
+            }),
+            "BalanceEx" => json!({
+                "ZGBP": { "balance": decimal(kraken.pounds), "hold_trade": "0.0000" },
+                "ZUSD": { "balance": decimal(kraken.dollars), "hold_trade": "0.0000" },
+                "XXBT": { "balance": decimal(kraken.bitcoin), "hold_trade": decimal(kraken.tied + kraken.waiting()) },
+                "XETH": { "balance": decimal(kraken.ether), "hold_trade": "0.0000" },
+            }),
+            "OpenOrders" => {
+                kraken.sell_exits_at = kraken.sell_exits_at.saturating_sub(1);
+                if kraken.sell_exits_at == 0 && kraken.exits_due {
+                    kraken.sell_exits();
                 }
-                "GetApiKeyInfo" => json!({
-                    "permissions": ["query-funds", "query-open-trades", "query-closed-trades", "modify-trades"],
-                    "ip_allowlist": ["203.0.113.7"], "valid_until": "0", "query_to": "0",
-                }),
-                "BalanceEx" => json!({
-                    "ZGBP": { "balance": decimal(kraken.pounds), "hold_trade": "0.0000" },
-                    "ZUSD": { "balance": decimal(kraken.dollars), "hold_trade": "0.0000" },
-                    "XXBT": { "balance": decimal(kraken.bitcoin), "hold_trade": decimal(kraken.tied) },
-                    "XETH": { "balance": decimal(kraken.ether), "hold_trade": "0.0000" },
-                }),
-                "OpenOrders" => json!({ "open": {} }),
-                "TradesHistory" => json!({ "trades": {}, "count": 0 }),
-                "ClosedOrders" => {
-                    let found: serde_json::Map<_, _> = kraken
+                json!({ "open": kraken.listed(&text("cl_ord_id"), true) })
+            }
+            "TradesHistory" => json!({ "trades": {}, "count": 0 }),
+            "ClosedOrders" => {
+                let mut found: serde_json::Map<_, _> = kraken
                     .orders
                     .iter()
                     .filter(|order| order.id == text("cl_ord_id"))
                     .map(|order| {
-                        let status = if order.filled == order.volume { "closed" } else { "canceled" };
+                        let status = if order.filled == order.volume {
+                            "closed"
+                        } else {
+                            "canceled"
+                        };
                         let detail = json!({
                             "cl_ord_id": order.id, "status": status, "vol": decimal(order.volume),
                             "vol_exec": decimal(order.filled), "cost": decimal(order.cost), "fee": decimal(order.fee),
@@ -194,11 +240,12 @@ impl Exchange {
                         (format!("TX-{}", order.id), detail)
                     })
                     .collect();
-                    json!({ "closed": found, "count": 0 })
-                }
-                "AddOrder" => return add(&mut kraken, &data),
-                other => panic!("unexpected call to {other}"),
-            };
+                found.extend(kraken.listed(&text("cl_ord_id"), false));
+                json!({ "closed": found, "count": 0 })
+            }
+            "AddOrder" => return add(&mut kraken, &data),
+            other => panic!("unexpected call to {other}"),
+        };
 
         client::response()
             .header("date", &now.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string())
@@ -288,6 +335,9 @@ fn exchange(app: &Application) -> Exchange {
             greed: 40,
             fault: Fault::None,
             orders: vec![],
+            exits: vec![],
+            sell_exits_at: 0,
+            exits_due: false,
             rehearsed: 0,
             nonce: 0,
         })),
@@ -889,6 +939,126 @@ async fn coins_the_owner_sold_count_as_its_own_so_theirs_are_never_sold(app: App
     check_later(&app).await?;
     assert_eq!(exchange.sides(), ["buy"], "the Bitcoin left is the owner's");
     assert!(!Position::query().exists().await?);
+    Ok(())
+}
+
+/// A stop-loss on the owner's own Bitcoin, placed from the chat.
+async fn own_stop_loss(exchange: &Exchange, id: &str, amount: i64) -> laravel::Result<()> {
+    exchange.with(|kraken| kraken.exits.push((id.into(), amount, 0)));
+    create!(Exit {
+        user_id: 1,
+        call_id: id,
+        coin: "XBT",
+        currency: "GBP",
+        volume: amount,
+        stop_id: Some(id),
+        stop_price: Some(35_000 * SCALE),
+        take_id: None::<String>,
+        take_price: None::<i64>,
+        state: "waiting",
+        sold: 0,
+        counted: 0,
+        sent_at: 0,
+    })
+    .await?;
+    Ok(())
+}
+
+async fn units() -> laravel::Result<i64> {
+    Ok(Position::query().get().await?.iter().map(|one| one.units).sum())
+}
+
+#[laravel::test]
+async fn a_stop_loss_on_the_owners_coins_is_not_mistaken_for_its_own_going_missing(
+    app: Application,
+) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let bought = units().await?;
+    own_stop_loss(&exchange, "one", OWN / 2).await?;
+    own_stop_loss(&exchange, "two", OWN / 2).await?;
+    check_later(&app).await?;
+    exchange.with(Kraken::sell_exits);
+    for _ in 0..3 {
+        check_later(&app).await?;
+        assert_eq!(units().await?, bought, "it still looks after what it bought");
+    }
+    let states: Vec<_> = Exit::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|one| (one.state, one.counted))
+        .collect();
+    assert_eq!(states, [("done".to_owned(), OWN / 2), ("done".to_owned(), OWN / 2)]);
+
+    // Coins the owner moves by hand still count as its own.
+    exchange.with(|kraken| kraken.bitcoin -= bought / 2);
+    check_later(&app).await?;
+    assert_eq!(units().await?, bought - bought / 2);
+    exchange.price(36_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(exchange.with(|kraken| kraken.bitcoin), 0);
+    Ok(())
+}
+
+/// The owner's stop-loss sells just as the check asks Kraken its first, second, third or fourth question.
+async fn sells_during_a_check(app: &Application, asked: usize) -> laravel::Result<()> {
+    let exchange = holding(app).await?;
+    let bought = units().await?;
+    own_stop_loss(&exchange, "exit", OWN).await?;
+    exchange.with(|kraken| {
+        kraken.exits_due = true;
+        kraken.sell_exits_at = asked;
+    });
+    for _ in 0..3 {
+        check_later(app).await?;
+        assert_eq!(units().await?, bought);
+    }
+    assert_eq!(exchange.with(|kraken| kraken.waiting()), 0);
+    exchange.price(36_000);
+    check_later(app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(exchange.with(|kraken| kraken.bitcoin), 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_loss_selling_at_the_start_of_a_check_is_counted_once(app: Application) -> laravel::Result<()> {
+    sells_during_a_check(&app, 1).await
+}
+
+#[laravel::test]
+async fn a_stop_loss_selling_at_the_second_question_is_counted_once(app: Application) -> laravel::Result<()> {
+    sells_during_a_check(&app, 2).await
+}
+
+#[laravel::test]
+async fn a_stop_loss_selling_at_the_third_question_is_counted_once(app: Application) -> laravel::Result<()> {
+    sells_during_a_check(&app, 3).await
+}
+
+#[laravel::test]
+async fn a_stop_loss_selling_at_the_fourth_question_is_counted_once(app: Application) -> laravel::Result<()> {
+    sells_during_a_check(&app, 4).await
+}
+
+#[laravel::test]
+async fn a_stop_loss_that_sold_before_it_was_switched_on_is_not_held_against_it(
+    app: Application,
+) -> laravel::Result<()> {
+    let exchange = started(&app, rules()).await?;
+    own_stop_loss(&exchange, "before", OWN / 2).await?;
+    exchange.with(Kraken::sell_exits);
+    trader::tick().await?;
+    let bought = units().await?;
+    assert!(bought > 0);
+    check_later(&app).await?;
+    assert_eq!(units().await?, bought);
+    // All of its own coins have gone, and only the owner's are left.
+    exchange.with(|kraken| kraken.bitcoin -= bought);
+    exchange.price(36_000);
+    check_later(&app).await?;
+    assert_eq!((exchange.sides(), units().await?), (vec!["buy".into()], 0));
     Ok(())
 }
 

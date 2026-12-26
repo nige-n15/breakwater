@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use app::ai::Assistant;
 use app::ai::assistant::describe;
-use app::models::{Fund, Order, Settings, User};
-use app::trading::broker::{self, Placed, Ticket};
+use app::models::{Exit, Fund, Order, Settings, User};
+use app::trading::broker::{self, Instruction, Placed, Ticket};
 use app::trading::{SCALE, live};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, FakeResponse, Request};
@@ -112,7 +112,7 @@ impl Exchange {
             }),
             "OpenOrders" if kraken.fault == Fault::StillOpen => {
                 let id = text("cl_ord_id");
-                json!({ "open": { "TX": { "cl_ord_id": id, "status": "open" } } })
+                json!({ "open": { "TX": { "cl_ord_id": id, "status": "open", "vol_exec": "0.0" } } })
             }
             "OpenOrders" => json!({ "open": {} }),
             "ClosedOrders" => {
@@ -281,6 +281,34 @@ async fn nothing_happens_until_someone_starts_it_from_the_terminal(app: Applicat
     live::tick().await?;
     assert_eq!(exchange.asked(), 1);
     Ok(())
+}
+
+#[laravel::test]
+async fn cannot_start_while_a_stop_loss_from_the_chat_is_waiting(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    create!(Exit {
+        user_id: 1,
+        call_id: "call",
+        coin: "XBT",
+        currency: "GBP",
+        volume: OWN_BITCOIN,
+        stop_id: Some("own-stop-loss"),
+        stop_price: Some(35_000 * SCALE),
+        take_id: None::<String>,
+        take_price: None::<i64>,
+        state: "waiting",
+        sold: 0,
+        counted: 0,
+        sent_at: 0,
+    })
+    .await?;
+    exchange.fault(Fault::StillOpen);
+    let refused = live::start().await.unwrap_err();
+    assert!(refused.to_string().contains("still waiting"), "{refused}");
+    assert_eq!(Fund::query().count().await?, 0);
+    // It has sold, or someone cancelled it.
+    exchange.fault(Fault::None);
+    live::start().await
 }
 
 #[laravel::test]
@@ -696,20 +724,29 @@ async fn an_order_over_the_limit_never_leaves_the_server(app: Application) -> la
         sent_at: laravel::now().timestamp().as_second(),
     };
     // £200 of Bitcoin is over the limit once the fee is added.
-    assert!(matches!(broker::place(&ticket).await?, Placed::Refused(_)));
+    assert!(matches!(
+        broker::place(Instruction::Now(&ticket)).await?,
+        Placed::Refused(_)
+    ));
     assert!(broker::rehearse(&ticket).await.is_err());
     assert_eq!(exchange.asked(), 0);
     ticket.limit_price = 40_100 * SCALE;
     ticket.volume = SCALE / 1_000;
     // What is already in open trades counts too, and so does the exchange rate.
     ticket.at_work = 160 * SCALE;
-    assert!(matches!(broker::place(&ticket).await?, Placed::Refused(_)));
+    assert!(matches!(
+        broker::place(Instruction::Now(&ticket)).await?,
+        Placed::Refused(_)
+    ));
     ticket.at_work = 0;
     ticket.rate = 5 * SCALE;
-    assert!(matches!(broker::place(&ticket).await?, Placed::Refused(_)));
+    assert!(matches!(
+        broker::place(Instruction::Now(&ticket)).await?,
+        Placed::Refused(_)
+    ));
     assert_eq!(exchange.asked(), 0);
     ticket.rate = SCALE;
-    assert_eq!(broker::place(&ticket).await?, Placed::Sent);
+    assert_eq!(broker::place(Instruction::Now(&ticket)).await?, Placed::Sent);
     Ok(())
 }
 

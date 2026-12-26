@@ -370,7 +370,7 @@ async fn sends_claude_only_what_it_accepts(app: Application) -> laravel::Result<
             (&body["system"], &body["tools"]),
             (&sent[0]["system"], &sent[0]["tools"])
         );
-        assert_eq!(body["tools"].as_array().unwrap().len(), 10);
+        assert_eq!(body["tools"].as_array().unwrap().len(), 11);
         assert_eq!(body["messages"][0]["role"], "user");
         assert!(!body["messages"].to_string().contains("signature"));
     }

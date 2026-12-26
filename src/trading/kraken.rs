@@ -91,6 +91,20 @@ pub async fn prices(pairs: &[String]) -> laravel::Result<HashMap<String, (i64, i
         .collect())
 }
 
+/// The price of the last trade, which is what sets off a stop-loss, and the most anyone offers now. For deciding,
+/// so an old answer is an error.
+pub async fn last_and_bid(pair: &str) -> laravel::Result<(i64, i64)> {
+    let (tickers, sent) = ask("Ticker", vec![("pair", pair)]).await?;
+    check_time(sent)?;
+    let price = |field: &str| super::broker::held(&tickers[pair][field][0]);
+    let (last, bid) = (price("c")?, price("b")?);
+    if last < 100 || bid < 100 {
+        return Err(Error::msg("Kraken sent a price that can't be used"));
+    }
+
+    Ok((last, bid))
+}
+
 /// The live BTC/GBP price and Kraken's order minimums.
 pub async fn quote() -> laravel::Result<Quote> {
     let (min_units, min_cost) = cache::remember("kraken:XBTGBP:minimums", 5.minutes(), fetch_minimums).await?;

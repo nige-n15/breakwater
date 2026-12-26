@@ -13,7 +13,7 @@ use super::account::scaled;
 use super::broker::{self, Found, Instruction, Leg, Placed};
 use super::markets::{CURRENCIES, money};
 use super::portfolio::{self, Account, Pair};
-use super::{kraken, live, pilot, trader};
+use super::{guards, kraken, live, pilot, trader};
 use crate::ai::ideas::{self, away, coins};
 use crate::models::{Exit, Fund, Position};
 
@@ -296,6 +296,8 @@ async fn theirs(coin: &str, free: i64) -> laravel::Result<i64> {
         .iter()
         .map(|one| one.units)
         .sum();
+    // Those with a stop-loss of their own on Kraken aren't in the free amount.
+    let bought = (bought - guards::tied_up(coin).await?).max(0);
     // A few pence too small for the fund to sell.
     let fund = Fund::find(1)
         .await?

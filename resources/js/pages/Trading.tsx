@@ -49,6 +49,19 @@ interface Order {
     note: string | null;
 }
 
+/** As in src/trading/guards.rs. */
+export interface Guard {
+    code: string;
+    name: string;
+    /** Null when only this website's own checks protect the coins. */
+    stop: string | null;
+    take: string | null;
+    /** Someone cancelled it on Kraken, so it isn't put back. */
+    cancelled: boolean;
+    /** The coins are the person's now, and it is still being cancelled. */
+    leaving: boolean;
+}
+
 export interface Props {
     colours: Colours | null;
     canChange: boolean;
@@ -70,6 +83,8 @@ export interface Props {
     problem: string | null;
     started: boolean;
     holding: boolean;
+    /** Stop-losses waiting on Kraken for the coins it bought. */
+    guards: Guard[];
     /** The server's own limit in pounds. No page can change it. */
     cap: number | null;
     nextCheck: number | null;
@@ -116,7 +131,10 @@ function Status({ children, ...props }: Props & { children: ReactNode }) {
         <section className="bare status" aria-label="Automatic trading">
             {halted && (
                 <CheckKraken canChange={canChange}>
-                    <p>{halted}. Nothing more is bought or sold until you have looked at your orders on Kraken.</p>
+                    <p>
+                        {halted}. Nothing more is bought or sold until you have looked at your orders on Kraken, except
+                        by a stop-loss already waiting there.
+                    </p>
                 </CheckKraken>
             )}
             {lostOut && <Problem alert={false}>It reached your loss limit, so it stopped buying.</Problem>}
@@ -135,6 +153,7 @@ function Status({ children, ...props }: Props & { children: ReactNode }) {
                     {made > 0 ? 'Made' : 'Lost'} <b>{pounds(Math.abs(made))}</b> on finished trades, after fees.
                 </p>
             )}
+            {props.guards.length > 0 && <Guards guards={props.guards} />}
             {canChange && !halted && !buying && <Start {...props} />}
             {canChange && (buying || holding) && <Stop {...props} />}
             {children}
@@ -206,7 +225,10 @@ function Stop({ buying, holding }: Props) {
                 <details className="drop">
                     <Summary icon="off">Stop completely</Summary>
                     <div>
-                        <p>It sells nothing. The coins it bought stay on Kraken, and you decide when to sell them.</p>
+                        <p>
+                            It sells nothing. The coins it bought stay on Kraken, and you decide when to sell them.
+                            Their stop-losses on Kraken are cancelled, so nothing protects them after that.
+                        </p>
                         <button className="button stop" disabled={busy} onClick={() => stop(true)}>
                             <Icon shape="off" />
                             Stop, and leave the coins to me
@@ -662,6 +684,25 @@ function Orders({ orders }: { orders: Order[] }) {
     );
 }
 
+export function Guards({ guards }: { guards: Guard[] }) {
+    return (
+        <ul className="guards">
+            {guards.map(({ code, name, stop, take, cancelled, leaving }) => (
+                <li key={code}>
+                    <Icon shape={stop && !leaving ? 'shield' : 'warning'} />
+                    {leaving
+                        ? `The stop-loss for your ${name} is still being cancelled on Kraken. Until then it sells at ${stop}.`
+                        : stop
+                          ? `Waiting on Kraken: sells the ${name} if it falls to ${stop}${take ? `, or rises to ${take}` : ''}. It works even if this website is down.`
+                          : cancelled
+                            ? `Someone cancelled the stop-loss for ${name} on Kraken. Only this website's checks protect it now, every five minutes.`
+                            : `No stop-loss is waiting on Kraken for ${name} yet. This website checks it every five minutes.`}
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 function HowItWorks({ cap }: { cap: number | null }) {
     return (
         <details className="panel how">
@@ -669,8 +710,9 @@ function HowItWorks({ cap }: { cap: number | null }) {
             <ul>
                 <li>It can&apos;t promise a gain. These settings only limit how much it can lose.</li>
                 <li>
-                    It checks every five minutes. If the price drops suddenly, or this website is down, you can lose
-                    more than your stop-loss.
+                    Its stop-loss and take-profit wait on Kraken, so they work even if this website is down. Its other
+                    reasons to sell are checked here every five minutes. In a sudden drop you can still lose more than
+                    your stop-loss.
                 </li>
                 <li>It never sells coins it didn&apos;t buy.</li>
                 {cap !== null && (

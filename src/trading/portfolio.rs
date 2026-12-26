@@ -556,7 +556,11 @@ async fn explain(trades: &mut [Fill], before: Option<&Account>) -> laravel::Resu
     let asked: HashSet<String> = ids.iter().map(|&id| id.to_owned()).collect();
     let orders = broker::read("QueryOrders", &format!("txid={}", ids.join("%2C"))).await?;
     let fund = Order::query().get().await?;
-    let trader = TraderOrder::query().get().await?;
+    // Kraken's own word for a stop-loss says more than "Breakwater" does.
+    let trader = TraderOrder::query()
+        .filter(TraderOrder::by_kraken.eq(false))
+        .get()
+        .await?;
     let ours: HashMap<String, bool> = fund
         .into_iter()
         .map(|order| (order.client_id, order.asked))

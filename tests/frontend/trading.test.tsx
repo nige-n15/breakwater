@@ -5,16 +5,20 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import AutomaticProblems, { type AutomaticTrading } from '../../resources/js/components/Automatic';
 import NextCheck, { type Decision } from '../../resources/js/components/NextCheck';
 import { Result, type Past } from '../../resources/js/components/PastPrices';
+import Strategies, { One } from '../../resources/js/pages/Strategies';
 import Trading, { type Props } from '../../resources/js/pages/Trading';
 import {
     average,
     buying,
+    describe as describeStrategy,
     differences,
     draftOf,
     limits,
     rulesOf,
     selling,
+    withSignals,
     type Rules,
+    type Strategy,
 } from '../../resources/js/trading';
 import server from '../../src/models/trader.rs?raw';
 
@@ -56,6 +60,9 @@ const props: Props = {
     rules,
     waiting: null,
     suggestion: null,
+    strategies: [],
+    using: null,
+    fill: null,
     coins,
     buying: false,
     lostOut: false,
@@ -287,5 +294,90 @@ describe('the front page', () => {
         expect(front({ lostOut: true })).toContain('reached your loss limit');
         expect(front({ halted: 'Kraken is unsure' })).toContain('Automatic trading has halted. Kraken is unsure.');
         expect(front({ problem: 'Kraken is busy.' })).toContain('Kraken is busy.');
+    });
+});
+
+describe('strategies', () => {
+    const calm: Strategy = {
+        id: 1,
+        name: 'Calm',
+        signals: {
+            average_days: 50,
+            above_average: 1,
+            calm: 15,
+            dip: null,
+            greed: 75,
+            wait_hours: 24,
+            second_look: true,
+            stop_loss: 8,
+            below_average: 1,
+            trail: null,
+            take_profit: null,
+        },
+    };
+    const dips: Strategy = { id: 2, name: 'Dips', signals: { ...calm.signals, above_average: null, dip: 7 } };
+    const strategies = [calm, dips];
+
+    it('change when to trade, never the coins or amounts', () => {
+        const mine = { ...rules, coins: ['ETH'], biggest_buy: 12, max_loss: 34 };
+        const after = withSignals(mine, dips.signals);
+        expect(differences(mine, after, coins).map(({ key }) => key)).toEqual(['above_average', 'dip']);
+    });
+
+    it('fill in the form without saving, and say when saving changes both', () => {
+        const same = page({ strategies, using: 1 });
+        expect(same).not.toContain('changes both');
+        expect(same).not.toContain('Save as a new one');
+        expect(same).toContain('Saved');
+
+        const filled = page({ strategies, using: 1, fill: 2 });
+        expect(filled).toContain('At least this far below its 30-day high: off to 7%');
+        expect(filled).toContain('Save settings');
+        expect(filled).toContain('Automatic trading will use the strategy “Dips”.');
+        expect(filled).toContain('until you save the settings');
+
+        const suggestion = { id: 1, rules: { ...rules, stop_loss: 5 }, reasons: {} };
+        const changed = page({ strategies, using: 1, suggestion });
+        expect(changed).toContain('Automatic trading uses the strategy “Calm”, so this changes both.');
+        expect(changed).toContain('Save as a new one');
+        expect(changed).not.toContain('Save only the strategy');
+
+        // Only amounts, so the strategy stays as it is.
+        const amounts = { ...suggestion, rules: { ...rules, biggest_buy: 8 } };
+        expect(page({ strategies, using: 1, suggestion: amounts })).not.toContain('changes both');
+    });
+
+    it('can be looked at but not changed by a view-only person', () => {
+        const view = (canChange: boolean) =>
+            renderToStaticMarkup(
+                <Strategies
+                    colours={null}
+                    canChange={canChange}
+                    strategies={strategies}
+                    using={1}
+                    rules={rules}
+                    waiting={null}
+                />,
+            );
+        expect(view(false)).toContain('Dips');
+        for (const words of ['Compare on past prices', 'Copy', 'Rename', 'Delete', 'Use or change it']) {
+            expect(view(true)).toContain(words);
+            expect(view(false)).not.toContain(words);
+        }
+    });
+
+    it('never offer to delete the one in use', () => {
+        const one = (using: boolean) =>
+            renderToStaticMarkup(<One strategy={calm} canChange using={using} waiting={null} />);
+        expect(one(true)).toContain('Used by automatic trading');
+        expect(one(true)).not.toContain('Delete');
+        expect(one(false)).toContain('Delete');
+    });
+
+    it('list only what is switched on', () => {
+        const { buys, sells } = describeStrategy(dips);
+        expect(buys).toContain('At least this far below its 30-day high: 7%');
+        expect(buys.join()).not.toContain('above its average');
+        expect(sells).toEqual(['Falls this far below what it paid: 8%', 'Falls this far below its average: 1%']);
     });
 });

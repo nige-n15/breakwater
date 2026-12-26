@@ -2112,6 +2112,29 @@ figcaption .note {
     }
 }
 
+/* Strategies: named sets of the settings above */
+.status select {
+    max-width: 100%;
+}
+:is(.strategy, .comparison) {
+    display: grid;
+    align-content: start;
+    gap: 0.6rem;
+}
+.drop input[type='text'] {
+    display: block;
+    width: 100%;
+    margin-top: 0.3rem;
+}
+.terms-of {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+    gap: 0.5rem 1.5rem;
+}
+.terms-of li {
+    font-size: 0.9375rem;
+}
+
 /* Appearance */
 .themes {
     width: fit-content;

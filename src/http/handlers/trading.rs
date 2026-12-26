@@ -8,7 +8,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::Serialize;
 
-use crate::models::{Position, Rules, Suggestion, Trader, TraderOrder, User, Watch};
+use crate::models::{Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::money;
 use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, portfolio};
 use crate::two_factor;
@@ -21,6 +21,15 @@ pub struct Change {
     /// Only for a riskier change.
     #[validate(max_length(40))]
     code: Option<String>,
+    /// The strategy to use from now on, if that changed. It is kept the same as these settings.
+    #[validate(exists(Strategy::id))]
+    strategy: Option<i64>,
+}
+
+#[laravel::query]
+pub struct Fill {
+    /// A strategy to fill in. Nothing is saved.
+    strategy: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -58,7 +67,7 @@ struct Done {
     note: Option<String>,
 }
 
-pub async fn edit(user: Authenticated<User>) -> laravel::Result<Page> {
+pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> laravel::Result<Page> {
     let trader = Trader::current().await?;
     let rules = trader.rules_now().await?;
     let watch = Watch::current().await?;
@@ -99,6 +108,9 @@ pub async fn edit(user: Authenticated<User>) -> laravel::Result<Page> {
                 rules: &one.rules,
                 reasons: &one.reasons,
             }),
+            strategies => Strategy::query().order_by(Strategy::id).get().await?,
+            using => trader.strategy_id,
+            fill => fill.strategy,
             coins => coins,
             buying => trader.buying,
             lostOut => trader.lost_out,
@@ -118,17 +130,24 @@ pub async fn edit(user: Authenticated<User>) -> laravel::Result<Page> {
 /// Safer changes start at once. Riskier ones need a code and wait a day, so nobody loosens a limit in the heat of
 /// the moment.
 pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change>) -> laravel::Result<Redirect> {
-    let Valid(Change { rules: new, code }) = form;
+    let Valid(Change {
+        rules: new,
+        code,
+        strategy,
+    }) = form;
     check(&new).await?;
     let mut trader = Trader::current().await?;
     let now = laravel::now().timestamp().as_second();
     let current = trader.rules_now().await?;
+    let strategy_id = strategy.or(trader.strategy_id);
+    let signals = new.signals();
 
     if !trader.delays(&current, &new) {
         update!(trader {
             rules: Some(new),
             next_rules: None::<Rules>,
-            next_at: None::<i64>
+            next_at: None::<i64>,
+            strategy_id: strategy_id
         })
         .await?;
     } else {
@@ -139,24 +158,27 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
         update!(trader {
             rules: Some(current.with_safer_parts_of(&new)),
             next_rules: Some(new),
-            next_at: Some(waited.unwrap_or(now + DAY))
+            next_at: Some(waited.unwrap_or(now + DAY)),
+            strategy_id: strategy_id
         })
         .await?;
+    }
+    // The strategy and what runs it never differ, except while a riskier part waits its day.
+    if let Some(id) = strategy_id
+        && let Some(mut strategy) = Strategy::find(id).await?
+    {
+        update!(strategy { signals: signals }).await?;
     }
     Suggestion::forget(user.id).await?;
     tracing::info!(user = user.id, rules = ?trader.rules, next = ?trader.next_rules, "Automatic trading settings changed");
 
-    Ok(Redirect::back())
+    // Not back, which could fill a strategy in again over what was just saved.
+    Ok(redirect!(edit))
 }
 
 /// What one setting's own limits can't see.
 pub(crate) async fn check(rules: &Rules) -> laravel::Result<()> {
-    if [rules.above_average, rules.calm, rules.dip, rules.greed]
-        .iter()
-        .all(Option::is_none)
-    {
-        invalid!("rules.above_average" => "Keep at least one of these on, or it would buy all the time.");
-    }
+    check_signals(rules)?;
     if rules.biggest_buy > rules.most_a_day {
         invalid!("rules.biggest_buy" => "One buy can't be more than your limit for a day.");
     }
@@ -171,6 +193,18 @@ pub(crate) async fn check(rules: &Rules) -> laravel::Result<()> {
     {
         let name = portfolio::friendly(coin);
         invalid!("rules.coins" => format!("Kraken has no market for {name} in that currency."));
+    }
+
+    Ok(())
+}
+
+/// The same, for the part that says when to trade.
+pub(super) fn check_signals(rules: &Rules) -> laravel::Result<()> {
+    if [rules.above_average, rules.calm, rules.dip, rules.greed]
+        .iter()
+        .all(Option::is_none)
+    {
+        invalid!("rules.above_average" => "Keep at least one of these on, or it would buy all the time.");
     }
 
     Ok(())

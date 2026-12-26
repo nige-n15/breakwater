@@ -25,6 +25,10 @@ Build each step when the one before it is in use. Each is small enough for one p
 8. **Ask.** Built. The assistant explains, analyses, and trades a separate practice account after a person presses Yes. It can sell real Bitcoin and stop. Buying with real money from the chat waits for [step 3](kraken-account.md).
 9. **Automatic trading.** Built. It opens and closes real trades by itself, inside the limits on the Trading settings page. See [how it works](kraken-account.md#automatic-trading).
 10. **Help choosing the settings.** The first step is built: the assistant tries settings on past prices and suggests some, and a person saves them. Next is a connector, so people can do this from their own Claude or ChatGPT. See [the plan](settings-help.md).
+11. **Strategies, then several bots.** Three steps:
+    1. Built. Named strategies, compared on past prices. One live bot, which follows its strategy: safer changes at once, riskier ones with a code and a day later.
+    2. Practice bots. Any number of strategies running on live prices with pretend money.
+    3. Several live bots. Each has its own coins and amounts, and no two share a coin. A changed strategy reaches every bot that uses it, by the same rule. Limits for the whole account sit above them all, including a total loss limit. Orders still go one at a time, an unclear one halts every bot, and one button stops everything.
 
 Move to PostgreSQL if there is ever more than one replica, or if many bots start to wait for the database.
 

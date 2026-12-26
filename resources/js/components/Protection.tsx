@@ -97,7 +97,10 @@ export function ProtectionCheck({
     coins,
     onFill,
     fill = 'Fill these in',
+    canAsk = true,
 }: {
+    /** False where the form's own button asks. */
+    canAsk?: boolean;
     seen: ReturnType<typeof useProtection>;
     rules: Rules;
     coins: Choice[];
@@ -114,10 +117,12 @@ export function ProtectionCheck({
             {advice ? (
                 <Advised advice={advice} rules={rules} coins={coins} onFill={onFill} fill={fill} />
             ) : (
-                <button type="button" className="quiet" disabled={asking} onClick={ask}>
-                    <Icon shape="shield" />
-                    {asking ? 'The assistant is checking…' : 'Check my protection'}
-                </button>
+                canAsk && (
+                    <button type="button" className="quiet" disabled={asking} onClick={ask}>
+                        <Icon shape="shield" />
+                        {asking ? 'The assistant is checking…' : 'Check my protection'}
+                    </button>
+                )
             )}
         </div>
     );

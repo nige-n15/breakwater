@@ -133,7 +133,7 @@ pub fn judge(
     let (answer, reasons) = answer(rules, &past, checks.as_ref(), tries);
     Ok(Some(Verdict {
         answer,
-        summary: summary(answer).into(),
+        summary: summary(answer, past.made),
         reasons,
         past,
         likely: enough.then(|| likely(&trades)),
@@ -142,13 +142,14 @@ pub fn judge(
     }))
 }
 
-fn summary(answer: Answer) -> &'static str {
+fn summary(answer: Answer, made: i64) -> String {
     match answer {
-        Answer::LostMoney => "This would have lost money.",
+        Answer::LostMoney => return format!("On past prices, this lost {}.", pounds(made.abs())),
         Answer::NotEnoughEvidence => "There isn't enough evidence to say.",
         Answer::Fragile => "This made money, but we found reasons to doubt it.",
         Answer::HeldUp => "This held up in our checks. It may still lose money.",
     }
+    .into()
 }
 
 /// A few losing trades are as likely to be bad luck as a few winning ones are to be good luck, so both are "not

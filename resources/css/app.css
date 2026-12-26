@@ -2155,11 +2155,23 @@ figcaption .note {
 .protection dl > div {
     display: grid;
     grid-template-columns: 8rem minmax(0, 1fr);
+    gap: 0.75rem;
     padding-block: 0.3rem;
-    border-top: 1px solid var(--line);
 }
 .protection dt {
+    max-width: none;
     font-weight: 500;
+    white-space: nowrap;
+}
+.protection dd {
+    text-align: left;
+}
+.drop .past .card {
+    grid-template-columns: minmax(6.5rem, 1fr) minmax(0, 1.4fr);
+}
+.drop .past .card > p {
+    grid-column: auto;
+    grid-row: auto;
 }
 
 /* Practice bots */

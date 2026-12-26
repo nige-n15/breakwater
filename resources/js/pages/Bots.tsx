@@ -5,7 +5,7 @@ import { useAction } from '../action';
 import { coinTone, type Colours } from '../colours';
 import { Coin } from '../components/Account';
 import Icon from '../components/Icon';
-import Problem from '../components/Problem';
+import Problem, { Hitch } from '../components/Problem';
 import { ProtectionCheck, useProtection } from '../components/Protection';
 import SettingsPage from '../components/SettingsPage';
 import Summary from '../components/Summary';
@@ -127,7 +127,7 @@ export function One({ bot, canChange }: { bot: Bot; canChange: boolean }) {
                 {!bot.buying && !bot.lostOut && 'Paused, so it only sells. '}
                 Follows {bot.strategy}, trading {bot.coins.map(({ name }) => name).join(', ')}.
             </p>
-            {bot.test.answer === 'lost_money' && <Problem alert={false}>{bot.test.summary}</Problem>}
+            {bot.test.answer === 'lost_money' && <Hitch>{bot.test.summary}</Hitch>}
             {bot.changed && <p className="note">Its strategy has changed since the test below.</p>}
             <div className="actions">
                 <details className="drop">
@@ -320,6 +320,7 @@ export function Create({ strategies, coins, rules }: Props) {
                             coins={coins}
                             onFill={use}
                             fill="Save as a new strategy and use it"
+                            canAsk={false}
                         />
                     )}
                     {Object.entries(errors).map(([key, why]) => (

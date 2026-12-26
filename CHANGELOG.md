@@ -2,6 +2,26 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.15.0 - 2026-12-26 - Practice bots and protection
+
+### Added
+
+- Practice bots. Each follows a strategy with pretend money, at real prices. Run up to 12.
+- Before you start one, you see its profit, loss and break-even point in pounds. The assistant checks how well it is protected and suggests changes.
+- Every bot is tried on past prices first. You are told if it lost money, if there isn't enough evidence, if there are reasons to doubt it, or if it held up. Even the best answer may still lose money.
+- Years of past prices, some back to 2013, followed hour by hour. They need loading once on the server.
+- Warnings before you save settings that probably won't do what you want.
+
+### Changed
+
+- Settings that can't work are refused, such as a gain too small to cover the fees.
+- Real money now needs a way to take a profit, as well as its stop-loss. If a strategy lost on past prices, you are warned first.
+- The practice pots have left the front page.
+
+### Fixed
+
+- "Cancel these" now always works, and keeps anything that is already safer.
+
 ## 0.14.0 - 2026-12-26 - Strategies
 
 ### Added

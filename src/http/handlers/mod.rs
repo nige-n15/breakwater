@@ -22,4 +22,5 @@ pub mod strategy_copies;
 pub mod suggestion;
 pub mod trading;
 pub mod two_factor;
+pub mod waiting_settings;
 pub mod watchlist;

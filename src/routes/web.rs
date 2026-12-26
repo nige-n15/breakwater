@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use crate::http::handlers::{
     appearance, approvals, automatic_trading, bots, briefings, buying, home, live, markets, outlook, past_prices,
     posts, questions, recovery_codes, releases, session, settings, sign_in_code, strategies, strategy_comparisons,
-    strategy_copies, suggestion, trading, two_factor, watchlist,
+    strategy_copies, suggestion, trading, two_factor, waiting_settings, watchlist,
 };
 use crate::http::middleware::block_read_only_changes;
 
@@ -41,6 +41,7 @@ pub fn routes(route: &mut Router) {
             route.post("/settings/bots", bots::store);
             route.put("/settings/bots/{bot}", bots::update);
             route.delete("/settings/bots/{bot}", bots::destroy);
+            route.delete("/settings/trading/waiting", waiting_settings::destroy);
             route.get("/settings/strategies", strategies::index);
             route.post("/settings/strategies", strategies::store);
             route.post("/settings/strategies/comparison", strategy_comparisons::store);

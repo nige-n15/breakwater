@@ -9,8 +9,9 @@ import { gain, money, type Past } from '../components/PastPrices';
 import Problem, { Hitch } from '../components/Problem';
 import SettingsPage from '../components/SettingsPage';
 import Summary from '../components/Summary';
+import Warnings from '../components/Warnings';
 import { when } from '../format';
-import { describe, type Rules, type Strategy } from '../trading';
+import { describe, twin, withSignals, type Finding, type Rules, type Strategy } from '../trading';
 
 export interface Props {
     colours: Colours | null;
@@ -19,11 +20,16 @@ export interface Props {
     /** The one automatic trading follows. */
     using: number | null;
     rules: Rules;
+    /** What to know about each strategy, by its id. */
+    findings: Record<number, Finding[]>;
+    /** How far a price must rise to cover the fees, such as "1.6%". */
+    breakEven: string;
     /** When the riskier part of a change to that one starts. */
     waiting: number | null;
 }
 
-export default function Strategies({ colours, canChange, strategies, using, rules, waiting }: Props) {
+export default function Strategies(props: Props) {
+    const { colours, canChange, strategies, using, rules, waiting, findings, breakEven } = props;
     const http = useHttp<Record<string, never>, { id: number; past: Past | null }[]>({});
     const [compared, setCompared] = useState<{ key: string; past: Map<number, Past | null> } | null>(null);
     const [problem, setProblem] = useState<string | null>(null);
@@ -51,6 +57,7 @@ export default function Strategies({ colours, canChange, strategies, using, rule
         <SettingsPage colours={colours} current="/settings/strategies">
             <section className="bare notice comparison">
                 <p>A strategy says when to buy and sell. Your coins and amounts stay on the Trading page.</p>
+                <Warnings findings={[]} breakEven={breakEven} />
                 {canChange && (
                     <div className="actions">
                         <button className="quiet" disabled={http.processing} onClick={compare}>
@@ -70,6 +77,8 @@ export default function Strategies({ colours, canChange, strategies, using, rule
                     using={one.id === using}
                     waiting={waiting}
                     past={past?.get(one.id)}
+                    findings={findings[one.id]}
+                    same={twin(withSignals(rules, one.signals), strategies, one.id)}
                 />
             ))}
         </SettingsPage>
@@ -103,6 +112,8 @@ export function One({
     using,
     waiting,
     past,
+    findings = [],
+    same,
 }: {
     strategy: Strategy;
     canChange: boolean;
@@ -110,6 +121,9 @@ export function One({
     waiting: number | null;
     /** Undefined until they are compared. */
     past?: Past | null;
+    findings?: Finding[];
+    /** Another strategy that is exactly like it. */
+    same?: string;
 }) {
     const { busy, problem, options } = useAction();
     const [name, setName] = useState(strategy.name);
@@ -144,6 +158,7 @@ export function One({
                 <Terms title="Sells for any one" terms={sells} />
                 <Terms title="The average" terms={average} />
             </div>
+            <Warnings findings={findings} same={same} />
             {problem && <Problem>{problem}</Problem>}
             {canChange && (
                 <div className="actions">

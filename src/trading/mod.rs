@@ -11,6 +11,7 @@ pub mod pilot;
 pub mod plan;
 pub mod portfolio;
 pub mod posts;
+pub mod sense;
 pub mod trader;
 
 /// Money and Bitcoin are whole numbers scaled by 10^8, never floats.

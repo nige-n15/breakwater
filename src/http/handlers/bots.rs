@@ -125,7 +125,7 @@ pub async fn store(user: Authenticated<User>, form: Valid<NewBot>) -> laravel::R
     }) = form;
     let strategy = Strategy::find_or_fail(strategy).await?;
     let rules = rules.with_signals(&strategy.signals);
-    check(&rules).await?;
+    check(&rules, &Trader::current().await?).await?;
     if Bot::query().count().await? >= Bot::MOST {
         invalid!(name => format!("You can have {} practice bots. Delete one first.", Bot::MOST));
     }

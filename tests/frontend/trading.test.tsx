@@ -6,6 +6,7 @@ import AutomaticProblems, { type AutomaticTrading } from '../../resources/js/com
 import NextCheck, { type Decision } from '../../resources/js/components/NextCheck';
 import { Result, type Past } from '../../resources/js/components/PastPrices';
 import Bots, { One as OneBot, type Bot } from '../../resources/js/pages/Bots';
+import Warnings from '../../resources/js/components/Warnings';
 import Strategies, { One } from '../../resources/js/pages/Strategies';
 import Trading, { type Props } from '../../resources/js/pages/Trading';
 import {
@@ -17,6 +18,7 @@ import {
     limits,
     rulesOf,
     selling,
+    twin,
     withSignals,
     type Rules,
     type Strategy,
@@ -159,6 +161,15 @@ describe('the Trading page', () => {
         const waiting = page({ waiting: { rules: { ...rules, biggest_buy: 15 }, at: 1_800_000_000 } });
         expect(waiting).toContain('Biggest single buy: £10 to £15');
         expect(waiting).toContain('Cancel these');
+        expect(waiting).not.toContain('it buys nothing');
+    });
+
+    it('says it buys nothing while its only coin is being swapped', () => {
+        const next = { rules: { ...rules, coins: ['ETH'] }, at: 1_800_000_000 };
+        const waiting = page({ rules: { ...rules, coins: [] }, waiting: next });
+        expect(waiting).toContain('Coins: none to Ethereum');
+        expect(waiting).toContain('Until then it buys nothing.');
+        expect(waiting).toContain('Cancel these');
     });
 
     it('fills in what the assistant suggests, with its reasons, but saves nothing', () => {
@@ -245,7 +256,13 @@ describe('the next check-in', () => {
             <NextCheck
                 seen={{
                     key: '',
-                    outlook: { decisions: [decision(action)], delayed: false, needsCode: false },
+                    outlook: {
+                        decisions: [decision(action)],
+                        delayed: false,
+                        needsCode: false,
+                        findings: [],
+                        breakEven: '1.6%',
+                    },
                     problem: null,
                     current: true,
                 }}
@@ -271,7 +288,16 @@ describe('the next check-in', () => {
     it('never passes off an old answer as a new one', () => {
         const seen = { key: '', outlook: null, problem: 'Kraken is busy.', current: true };
         expect(next('buy', { seen })).toContain('Kraken is busy.');
-        const old = { ...seen, outlook: { decisions: [decision('buy')], delayed: false, needsCode: false } };
+        const old = {
+            ...seen,
+            outlook: {
+                decisions: [decision('buy')],
+                delayed: false,
+                needsCode: false,
+                findings: [],
+                breakEven: '1.6%',
+            },
+        };
         expect(next('buy', { seen: { ...old, problem: null, current: false } })).toContain('class="cards old"');
     });
 });
@@ -358,9 +384,13 @@ describe('strategies', () => {
                     using={1}
                     rules={rules}
                     waiting={null}
+                    findings={{ 2: [{ level: 'warn', field: 'dip', message: 'It may hardly ever buy.' }] }}
+                    breakEven="1.6%"
                 />,
             );
         expect(view(false)).toContain('Dips');
+        expect(view(false)).toContain('It may hardly ever buy.');
+        expect(view(false)).toContain('must rise about 1.6%');
         for (const words of ['Compare on past prices', 'Copy', 'Rename', 'Delete', 'Use or change it']) {
             expect(view(true)).toContain(words);
             expect(view(false)).not.toContain(words);
@@ -373,6 +403,19 @@ describe('strategies', () => {
         expect(one(true)).toContain('Used by automatic trading');
         expect(one(true)).not.toContain('Delete');
         expect(one(false)).toContain('Delete');
+    });
+
+    it('are named when another one is exactly the same', () => {
+        const copy = { ...calm, id: 3, name: 'Calm (2)' };
+        expect(twin(rules, [...strategies, copy], 1)).toBe('Calm (2)');
+        expect(twin(rules, strategies, 1)).toBeUndefined();
+        expect(renderToStaticMarkup(<Warnings findings={[]} same="Calm (2)" />)).toContain('“Calm (2)”');
+    });
+
+    it('never say that no warnings means a gain', () => {
+        const shown = renderToStaticMarkup(<Warnings findings={[]} breakEven="1.6%" />);
+        expect(shown).toContain('must rise about 1.6%');
+        expect(shown).toContain('Nothing here can tell you');
     });
 
     it('list only what is switched on', () => {

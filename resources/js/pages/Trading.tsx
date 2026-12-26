@@ -14,6 +14,7 @@ import Problem from '../components/Problem';
 import SettingsPage from '../components/SettingsPage';
 import StrategyBar from '../components/StrategyBar';
 import Summary from '../components/Summary';
+import Warnings from '../components/Warnings';
 import { date, pounds, when } from '../format';
 import { currencyName } from '../markets';
 import {
@@ -26,6 +27,7 @@ import {
     rulesOf,
     withSignals,
     selling,
+    twin,
     type Choice,
     type Difference,
     type Draft,
@@ -312,12 +314,16 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                         type="button"
                                         className="plain"
                                         disabled={saving}
-                                        onClick={() => save(rules, using)}
+                                        onClick={() => router.delete('/settings/trading/waiting', options)}
                                     >
                                         <Icon shape="undo" />
                                         Cancel these
                                     </button>
                                 )}
+                                <p className="note">
+                                    Cancelling keeps anything that is safer already.
+                                    {!rules.coins.length && ' Until then it buys nothing.'}
+                                </p>
                             </section>
                         </div>
                     )}
@@ -365,6 +371,13 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                     {edited && ', and your changes are saved to it'}.
                                 </p>
                             )}
+                            {typed && seen.outlook && (
+                                <Warnings
+                                    findings={seen.outlook.findings}
+                                    same={twin(typed, strategies, strategy)}
+                                    breakEven={seen.outlook.breakEven}
+                                />
+                            )}
                             {needsCode &&
                                 (hasTwoFactor ? (
                                     <>
@@ -383,7 +396,13 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                 disabled={saving || (typed !== null && !unsaved) || (needsCode && !hasTwoFactor)}
                             >
                                 <Icon shape="save" />
-                                {saving ? 'Saving…' : typed && !unsaved ? 'Saved' : lost ? 'Save anyway' : 'Save settings'}
+                                {saving
+                                    ? 'Saving…'
+                                    : typed && !unsaved
+                                      ? 'Saved'
+                                      : lost
+                                        ? 'Save anyway'
+                                        : 'Save settings'}
                             </button>
                             {(unsaved || !typed) && (
                                 <button

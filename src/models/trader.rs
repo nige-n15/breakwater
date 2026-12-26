@@ -1,8 +1,8 @@
 use laravel::db;
-use laravel::model::model;
+use laravel::model::{model, update};
 use serde::Serialize;
 
-use super::Watch;
+use super::{Strategy, Watch};
 
 /// Automatic trading with real money. One row, off until a person starts it with a two-step code.
 #[model]
@@ -14,13 +14,15 @@ pub struct Trader {
     pub lost_out: bool,
     /// A person took over what it had bought, so nothing more is its to sell.
     pub hands_off: bool,
-    /// `None` until someone saves some.
+    /// `None` until someone saves some. While `next_rules` waits, the ones to go back to if it is cancelled.
     pub rules: Option<Rules>,
     /// Riskier rules, waiting for `next_at`.
     pub next_rules: Option<Rules>,
     pub next_at: Option<i64>,
     /// The strategy it follows. `asked` always has the same signals.
     pub strategy_id: Option<i64>,
+    /// The one it followed before the change that is waiting.
+    pub previous_strategy_id: Option<i64>,
     pub started_at: Option<i64>,
     pub checked_at: Option<i64>,
     /// An order's result isn't known, so nothing is sent until a person has checked Kraken.
@@ -149,8 +151,19 @@ impl Trader {
         Trader::find_or_fail(1).await
     }
 
-    /// The rules in force now.
+    /// The rules in force now. While riskier ones wait, their safer parts have started already.
     pub async fn rules_now(&self) -> laravel::Result<Rules> {
+        let rules = self.settled().await?;
+
+        Ok(match self.waiting() {
+            Some((next, _)) => rules.with_safer_parts_of(next),
+            None => rules,
+        })
+    }
+
+    /// What cancelling a waiting change goes back to, and what any other change is compared with. It has every safer
+    /// part of the waiting one, so neither can loosen anything without a code.
+    pub async fn settled(&self) -> laravel::Result<Rules> {
         if let (Some(next), Some(at)) = (&self.next_rules, self.next_at)
             && at <= laravel::now().timestamp().as_second()
         {
@@ -177,10 +190,38 @@ impl Trader {
         }
     }
 
+    /// Drops riskier rules that haven't started. The safer parts stay. The strategy from before that change is used
+    /// again and gets the same signals, so the one that was waiting is left as it is unless they are the same one.
+    pub async fn cancel_waiting(mut self) -> laravel::Result<Trader> {
+        if self.waiting().is_none() {
+            return Ok(self);
+        }
+        let signals = self.settled().await?.signals();
+        let mut strategy = None;
+        for id in [self.previous_strategy_id, self.strategy_id].into_iter().flatten() {
+            if strategy.is_none() {
+                strategy = Strategy::find(id).await?;
+            }
+        }
+        let strategy_id = strategy.as_ref().map(|one| one.id);
+        update!(self {
+            next_rules: None::<Rules>,
+            next_at: None::<i64>,
+            strategy_id: strategy_id,
+            previous_strategy_id: None::<i64>
+        })
+        .await?;
+        if let Some(mut strategy) = strategy {
+            update!(strategy { signals: signals }).await?;
+        }
+
+        Ok(self)
+    }
+
     /// Whether part of a change takes on more risk, and so starts later. Nothing can cost anything until it is
     /// first switched on, which needs a code.
-    pub fn delays(&self, current: &Rules, new: &Rules) -> bool {
-        self.started_at.is_some() && current.is_riskier_as(new)
+    pub fn delays(&self, settled: &Rules, new: &Rules) -> bool {
+        self.started_at.is_some() && settled.is_riskier_as(new)
     }
 
     /// When a change starts, if one at least as risky is waiting already. That one has had its code.
@@ -226,6 +267,7 @@ impl Rules {
             // Neither way is safer for these two, so they always wait.
             currency: self.currency.clone(),
             average_days: self.average_days,
+            // Empty when every coin is swapped. It then buys nothing, and still looks after what it holds.
             coins: new
                 .coins
                 .iter()
@@ -248,6 +290,19 @@ impl Rules {
             trail: lower(self.trail, new.trail),
             take_profit: lower(self.take_profit, new.take_profit),
         }
+    }
+
+    /// What stays in force if a change to `new` is cancelled while it waits: its safer parts. If it swaps every coin,
+    /// the old ones are kept to go back to, though `rules_now` buys none of them during the wait.
+    pub fn while_waiting_for(&self, new: &Rules) -> Rules {
+        let safer = self.with_safer_parts_of(new);
+        let coins = if safer.coins.is_empty() {
+            self.coins.clone()
+        } else {
+            safer.coins.clone()
+        };
+
+        Rules { coins, ..safer }
     }
 
     /// Whether changing to `new` would take on any more risk.

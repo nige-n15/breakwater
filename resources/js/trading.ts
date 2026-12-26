@@ -51,6 +51,17 @@ export const withSignals = (rules: Rules, signals: Signals): Rules => ({ ...rule
 export const follows = (rules: Rules, { signals: other }: Strategy) =>
     signals.every((key) => rules[key] === other[key]);
 
+/** Another strategy that trades exactly like these settings. */
+export const twin = (rules: Rules, strategies: Strategy[], chosen: number | null) =>
+    strategies.find((one) => one.id !== chosen && follows(rules, one))?.name;
+
+/** Something the server noticed about some settings, as in src/trading/sense.rs. */
+export interface Finding {
+    level: 'refuse' | 'warn';
+    field: string;
+    message: string;
+}
+
 export interface Choice {
     code: string;
     name: string;
@@ -214,7 +225,7 @@ export interface Difference {
 /** Every setting that differs, in words. */
 export function differences(before: Rules, after: Rules, coins: Choice[]): Difference[] {
     const list = (rules: Rules) =>
-        rules.coins.map((code) => coins.find((coin) => coin.code === code)?.name ?? code).join(', ');
+        rules.coins.map((code) => coins.find((coin) => coin.code === code)?.name ?? code).join(', ') || 'none';
     const words = (rules: Rules): [keyof Rules, string, string][] => [
         ['coins', 'Coins', list(rules)],
         ['currency', 'Pays with', currencyName(rules.currency)],

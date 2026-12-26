@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::models::{Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::money;
-use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, portfolio, trader};
+use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, pilot, portfolio, sense, trader};
 use crate::two_factor;
 
 #[laravel::input]
@@ -146,19 +146,22 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
         strategy,
         anyway,
     }) = form;
-    check(&new).await?;
     let mut trader = Trader::current().await?;
+    check(&new, &trader).await?;
     let now = laravel::now().timestamp().as_second();
-    let current = trader.rules_now().await?;
+    let current = trader.settled().await?;
     let strategy_id = strategy.or(trader.strategy_id);
     let signals = new.signals();
+    // The first change to wait has the one to go back to.
+    let previous = trader.waiting().and(trader.previous_strategy_id).or(trader.strategy_id);
 
     if !trader.delays(&current, &new) {
         update!(trader {
             rules: Some(new),
             next_rules: None::<Rules>,
             next_at: None::<i64>,
-            strategy_id: strategy_id
+            strategy_id: strategy_id,
+            previous_strategy_id: None::<i64>
         })
         .await?;
     } else {
@@ -168,10 +171,11 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
             confirm(&user, code.as_deref()).await?;
         }
         update!(trader {
-            rules: Some(current.with_safer_parts_of(&new)),
+            rules: Some(current.while_waiting_for(&new)),
             next_rules: Some(new),
             next_at: Some(waited.unwrap_or(now + DAY)),
-            strategy_id: strategy_id
+            strategy_id: strategy_id,
+            previous_strategy_id: previous
         })
         .await?;
     }
@@ -189,8 +193,8 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
 }
 
 /// What one setting's own limits can't see.
-pub(crate) async fn check(rules: &Rules) -> laravel::Result<()> {
-    check_signals(rules)?;
+pub(crate) async fn check(rules: &Rules, trader: &Trader) -> laravel::Result<()> {
+    check_signals(rules, &[trader.asked().await?, trader.settled().await?])?;
     if rules.biggest_buy > rules.most_a_day {
         invalid!("rules.biggest_buy" => "One buy can't be more than your limit for a day.");
     }
@@ -210,13 +214,10 @@ pub(crate) async fn check(rules: &Rules) -> laravel::Result<()> {
     Ok(())
 }
 
-/// The same, for the part that says when to trade.
-pub(super) fn check_signals(rules: &Rules) -> laravel::Result<()> {
-    if [rules.above_average, rules.calm, rules.dip, rules.greed]
-        .iter()
-        .all(Option::is_none)
-    {
-        invalid!("rules.above_average" => "Keep at least one of these on, or it would buy all the time.");
+/// The same, for the part that says when to trade. A problem one of the `saved` settings has already is let through.
+pub(super) fn check_signals(rules: &Rules, saved: &[Rules]) -> laravel::Result<()> {
+    if let Some(problem) = sense::refusal(rules, saved, pilot::settings()?.fee_bps) {
+        invalid!(format!("rules.{}", problem.field) => problem.message);
     }
 
     Ok(())

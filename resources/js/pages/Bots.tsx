@@ -118,11 +118,7 @@ export function One({ bot, canChange }: { bot: Bot; canChange: boolean }) {
                 {!bot.buying && !bot.lostOut && 'Paused, so it only sells. '}
                 Follows {bot.strategy}, trading {bot.coins.map(({ name }) => name).join(', ')}.
             </p>
-            {bot.lost && (
-                <Problem alert={false}>
-                    This lost {bot.lost} on past prices.
-                </Problem>
-            )}
+            {bot.lost && <Problem alert={false}>This lost {bot.lost} on past prices.</Problem>}
             {bot.changed && <p className="note">Its strategy has changed since the test below.</p>}
             <div className="actions">
                 <details className="drop">

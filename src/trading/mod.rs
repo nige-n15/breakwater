@@ -1,6 +1,8 @@
 pub mod account;
+pub mod archive;
 pub mod broker;
 pub mod desk;
+pub mod history;
 pub mod kraken;
 pub mod live;
 pub mod market;

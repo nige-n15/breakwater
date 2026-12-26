@@ -48,6 +48,11 @@ pub fn configure() -> ApplicationBuilder {
                 .immediately()
                 .when(|host| host.is_server());
             ticks
+                .every(1.day(), trading::history::tick)
+                .name("past prices")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
                 .every(1.minutes(), ai::watcher::tick)
                 .name("market comments")
                 .when(|host| host.is_server());

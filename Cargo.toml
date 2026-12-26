@@ -16,6 +16,7 @@ hmac = "0.13"
 laravel-rust = { version = "0.5", features = ["ai", "database-sqlite"] }
 markdown = "1.0.0"
 mimalloc = "0.1"
+miniz_oxide = "0.9"
 parse-changelog = { version = "0.6.18", default-features = false }
 qrcodegen = "1.8"
 serde = { version = "1", features = ["derive"] }

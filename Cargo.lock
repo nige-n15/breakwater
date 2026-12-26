@@ -332,6 +332,7 @@ dependencies = [
  "laravel-rust",
  "markdown",
  "mimalloc",
+ "miniz_oxide",
  "parse-changelog",
  "qrcodegen",
  "serde",

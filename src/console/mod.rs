@@ -1,9 +1,15 @@
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
 use laravel::console::{Console, command};
 use laravel::model::{create, update};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
+use laravel::{Error, task};
 
 use crate::models::{Control, Settings, User};
-use crate::trading::{SCALE, broker, kraken, live, pilot};
+use crate::trading::archive::{self, Archive};
+use crate::trading::{SCALE, broker, history, kraken, live, pilot, portfolio};
 
 /// Add someone who can sign in, or reset their password.
 #[command("user:add")]
@@ -231,6 +237,150 @@ async fn clear_live(console: &mut Console) -> laravel::Result<u8> {
     console.success("Cleared. Buying stays off until you run live:start.");
 
     Ok(0)
+}
+
+/// Load years of past prices from Kraken's own archives. Safe to run again, and carries on if it stopped partway.
+#[command("prices:import")]
+async fn import_prices(
+    /// Coins to load, in pounds, dollars and euros where Kraken has them.
+    #[arg(long, default_value = "BTC,ETH,SOL,XRP")]
+    coins: String,
+    /// Read files such as XBTGBP_1440.csv from this folder instead of downloading them.
+    #[arg(long)]
+    folder: Option<PathBuf>,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let names = portfolio::names().await?;
+    let markets: Vec<_> = coins
+        .split(',')
+        .map(portfolio::code)
+        .flat_map(|coin| ["GBP", "USD", "EUR"].map(|currency| names.market(&coin, currency)))
+        .flatten()
+        .collect();
+    if markets.is_empty() {
+        console.error("Kraken has no market for those coins.");
+
+        return Ok(1);
+    }
+    let files: Vec<_> = markets
+        .iter()
+        .flat_map(|market| {
+            [history::DAILY, history::HOURLY]
+                .map(|minutes| (format!("{}_{minutes}.csv", market.alt), market.key.as_str(), minutes))
+        })
+        .collect();
+
+    let loaded = match folder {
+        Some(folder) => import_folder(&folder, &files, console).await?,
+        None => {
+            let mut loaded = 0;
+            for archive in archive::archives().await? {
+                loaded += import_archive(&archive, &files, console).await?;
+            }
+            loaded
+        }
+    };
+    if loaded == 0 {
+        console.error("None of those prices were there. Nothing was loaded.");
+
+        return Ok(1);
+    }
+
+    for (name, pair, minutes) in &files {
+        // Kraken allows about one public question a second.
+        match history::top_up(pair, *minutes).await {
+            Ok(true) => task::sleep(1.second()).await,
+            Ok(false) => {}
+            Err(error) => console.error(format!("{name}: the latest prices are missing. {error}")),
+        }
+        let candles = history::saved(pair, *minutes).await?;
+        let (Some(first), Some(last)) = (candles.first(), candles.last()) else {
+            continue;
+        };
+        let gaps = history::gaps(&candles, *minutes);
+        let mut line = format!(
+            "{name}: {} candles, {} to {}",
+            candles.len(),
+            when(first.start)?,
+            when(last.start)?
+        );
+        if let Some(longest) = gaps.iter().max_by_key(|gap| gap.missing) {
+            line += &format!(
+                ". {} missing in {} gaps, the longest {} from {}",
+                gaps.iter().map(|gap| gap.missing).sum::<i64>(),
+                gaps.len(),
+                longest.missing,
+                when(longest.start)?
+            );
+        }
+        console.line(line);
+    }
+    console.success("Past prices are loaded. The site keeps them up to date.");
+
+    Ok(0)
+}
+
+/// The file's name, Kraken's key for its market, and how many minutes each candle lasts.
+type PriceFile<'a> = (String, &'a str, i64);
+
+/// How many of the files were there, counting any loaded before.
+async fn import_archive(archive: &Archive, files: &[PriceFile<'_>], console: &mut Console) -> laravel::Result<usize> {
+    let entries = archive.entries().await?;
+    let mut found = 0;
+    for (file, pair, minutes) in files {
+        let Some(entry) = entries.iter().find(|entry| entry.name == *file) else {
+            continue;
+        };
+        found += 1;
+        let name = format!("{}/{file}", archive.name);
+        if !history::is_loaded(&name, entry.checksum).await? {
+            let text = archive.read(entry).await?;
+            let loaded = history::load(&name, entry.checksum, pair, *minutes, &text).await?;
+            say_loaded(&name, loaded, console);
+        }
+    }
+
+    Ok(found)
+}
+
+async fn import_folder(folder: &Path, files: &[PriceFile<'_>], console: &mut Console) -> laravel::Result<usize> {
+    let mut found = 0;
+    for (file, pair, minutes) in files {
+        let path = folder.join(file);
+        let size = match tokio::fs::metadata(&path).await {
+            Ok(about) => about.len(),
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if size > archive::LARGEST {
+            return Err(Error::msg(format!("{file} is too big to be Kraken's prices")));
+        }
+        found += 1;
+        let text = tokio::fs::read_to_string(&path).await?;
+        let checksum = archive::checksum(text.as_bytes());
+        if !history::is_loaded(file, checksum).await? {
+            let loaded = history::load(file, checksum, pair, *minutes, &text).await?;
+            say_loaded(file, loaded, console);
+        }
+    }
+
+    Ok(found)
+}
+
+fn say_loaded(name: &str, loaded: history::Loaded, console: &mut Console) {
+    // The quarters repeat what the full archive already had.
+    if loaded == history::Loaded::default() {
+        return;
+    }
+    let mut line = format!("{name}: {} new", loaded.saved);
+    if loaded.refused > 0 {
+        line += &format!(", {} lines left out because they make no sense", loaded.refused);
+    }
+    console.line(line);
+}
+
+fn when(time: i64) -> laravel::Result<String> {
+    Ok(Timestamp::from_second(time)?.strftime("%Y-%m-%d %H:%M").to_string())
 }
 
 async fn set_buying(buying: bool) -> laravel::Result<()> {

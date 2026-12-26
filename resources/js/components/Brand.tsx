@@ -1,10 +1,12 @@
+import Edition from './Edition';
 import Icon from './Icon';
 
 export default function Brand() {
     return (
-        <b className="brand">
+        <span className="brand">
             <Icon shape="brand" />
-            Breakwater
-        </b>
+            <b>Breakwater</b>
+            <Edition />
+        </span>
     );
 }

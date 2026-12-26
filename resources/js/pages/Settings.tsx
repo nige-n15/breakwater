@@ -3,9 +3,16 @@ import { useState, type ReactNode } from 'react';
 
 import { original, tone, type Colours } from '../colours';
 import { Coin } from '../components/Account';
-import Icon from '../components/Icon';
+import Icon, { type Shape } from '../components/Icon';
 import Problem from '../components/Problem';
 import SettingsPage from '../components/SettingsPage';
+import { chosenTheme, chooseTheme, type Theme } from '../theme';
+
+const themes: { theme: Theme | null; name: string; icon: Shape }[] = [
+    { theme: null, name: 'Match this device', icon: 'device' },
+    { theme: 'light', name: 'Light', icon: 'light' },
+    { theme: 'dark', name: 'Dark', icon: 'dark' },
+];
 
 const pickers: { name: keyof Colours; label: string; badge: ReactNode }[] = [
     { name: 'main', label: 'Buttons', badge: <Badge shape="press" /> },
@@ -21,6 +28,35 @@ function Badge({ shape }: { shape: 'press' | 'talk' | 'coins' }) {
         <span className="badge" aria-hidden="true">
             <Icon shape={shape} />
         </span>
+    );
+}
+
+/** Takes effect at once. Nothing is sent to the server. */
+function LightOrDark() {
+    const [chosen, setChosen] = useState(chosenTheme);
+
+    return (
+        <section className="panel" aria-labelledby="theme">
+            <h2 id="theme">
+                <Icon shape="evening" />
+                Light or dark
+            </h2>
+            <div className="switch themes" role="group" aria-labelledby="theme">
+                {themes.map(({ theme, name, icon }) => (
+                    <button
+                        key={name}
+                        aria-pressed={theme === chosen}
+                        onClick={() => {
+                            chooseTheme(theme);
+                            setChosen(theme);
+                        }}
+                    >
+                        <Icon shape={icon} />
+                        {name}
+                    </button>
+                ))}
+            </div>
+        </section>
     );
 }
 
@@ -44,11 +80,22 @@ export default function Settings({ colours: saved }: { colours: Colours | null }
 
     return (
         <SettingsPage colours={colours} current="/settings/appearance">
-            <p>Only you see these colours. Green and red always mean up and down.</p>
-            {problem && <Problem>Not saved. {problem}</Problem>}
+            {problem && (
+                <div className="bare notice">
+                    <Problem>Not saved. {problem}</Problem>
+                </div>
+            )}
+            <LightOrDark />
+            <header className="panel">
+                <h2>
+                    <Icon shape="palette" />
+                    Colours
+                </h2>
+                <p className="note">Only you see these. Green and red always mean up and down.</p>
+            </header>
             <div className="pickers">
                 {pickers.map(({ name, label, badge }) => (
-                    <label key={name} className="card picker-card" style={tone(name)}>
+                    <label key={name} className="panel" style={tone(name)}>
                         <span className="what">
                             {badge}
                             {label}
@@ -64,16 +111,18 @@ export default function Settings({ colours: saved }: { colours: Colours | null }
                     </label>
                 ))}
             </div>
-            <button className="button" disabled={saving || !unsaved} onClick={save}>
-                <Icon shape="save" />
-                {saving ? 'Saving…' : unsaved ? 'Save colours' : 'Saved'}
-            </button>
-            {!same(original) && (
-                <button className="plain keep" disabled={saving} onClick={() => setColours(original)}>
-                    <Icon shape="undo" />
-                    Use the original colours
+            <div className="panel actions">
+                <button className="button" disabled={saving || !unsaved} onClick={save}>
+                    <Icon shape="save" />
+                    {saving ? 'Saving…' : unsaved ? 'Save colours' : 'Saved'}
                 </button>
-            )}
+                {!same(original) && (
+                    <button className="plain" disabled={saving} onClick={() => setColours(original)}>
+                        <Icon shape="undo" />
+                        Use the original colours
+                    </button>
+                )}
+            </div>
         </SettingsPage>
     );
 }

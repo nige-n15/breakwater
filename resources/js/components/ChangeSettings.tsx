@@ -114,7 +114,7 @@ export default function ChangeSettings({ rules, live, done }: { rules: Rules; li
 
     if (checking) {
         return (
-            <section className="wrap decides" role="alert">
+            <section className="panel decides" role="alert">
                 <h2>
                     <Icon shape="change" />
                     Save these changes?
@@ -129,20 +129,22 @@ export default function ChangeSettings({ rules, live, done }: { rules: Rules; li
                         ? 'The next check uses them, so it may buy or sell with real money within five minutes.'
                         : 'They will be used from the next check, and when real trading starts.'}
                 </p>
-                <button className="button" disabled={saving} onClick={save}>
-                    <Icon shape="save" />
-                    {saving ? 'Saving…' : 'Save changes'}
-                </button>
-                <button className="plain keep" disabled={saving} onClick={() => setChecking(false)}>
-                    <Icon shape="back" />
-                    Go back
-                </button>
+                <div className="actions">
+                    <button className="button" disabled={saving} onClick={save}>
+                        <Icon shape="save" />
+                        {saving ? 'Saving…' : 'Save changes'}
+                    </button>
+                    <button className="plain" disabled={saving} onClick={() => setChecking(false)}>
+                        <Icon shape="back" />
+                        Go back
+                    </button>
+                </div>
             </section>
         );
     }
 
     return (
-        <section className="wrap decides">
+        <section className="panel decides">
             <h2>
                 <Icon shape="change" />
                 Change settings
@@ -184,26 +186,28 @@ export default function ChangeSettings({ rules, live, done }: { rules: Rules; li
                 <p>
                     The most real money allowed isn&apos;t here. Change <b>LIVE_MAX_GBP</b> in Coolify.
                 </p>
-                <div>
+                <div className="actions">
                     <button className="button" disabled={!changed.length}>
                         <Icon shape="yes" />
                         Check changes
                     </button>
-                    <button type="button" className="plain keep" onClick={done}>
+                    <button type="button" className="plain" onClick={done}>
                         <Icon shape="no" />
                         Cancel
                     </button>
+                    <button
+                        type="button"
+                        className="plain"
+                        onClick={() =>
+                            setTyped(
+                                Object.fromEntries(Object.entries(tested).map(([key, value]) => [key, String(value)])),
+                            )
+                        }
+                    >
+                        <Icon shape="undo" />
+                        Fill in the tested settings
+                    </button>
                 </div>
-                <button
-                    type="button"
-                    className="plain tested"
-                    onClick={() =>
-                        setTyped(Object.fromEntries(Object.entries(tested).map(([key, value]) => [key, String(value)])))
-                    }
-                >
-                    <Icon shape="undo" />
-                    Fill in the tested settings
-                </button>
             </form>
         </section>
     );

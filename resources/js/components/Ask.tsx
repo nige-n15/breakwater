@@ -182,7 +182,7 @@ export default function Ask({ canChange, draft = null }: { canChange: boolean; d
         <>
             <button
                 ref={button}
-                className="button ask-button"
+                className="ask-button"
                 aria-expanded={open}
                 onClick={open ? close : () => setOpen(true)}
             >
@@ -316,7 +316,7 @@ export function Conversation({
                         </p>
                         {!!sources?.length && <Sources list={sources} />}
                         {suggested && (
-                            <Link className="button" href="/settings/trading">
+                            <Link className="quiet" href="/settings/trading">
                                 <Icon shape="settings" />
                                 Look at the settings
                             </Link>
@@ -327,7 +327,7 @@ export function Conversation({
             {asked && <p className="mine">{asked}</p>}
             {chat.waiting.map((trade) => (
                 <div key={trade.id} role="alert" className={trade.real ? 'trade real' : 'trade'}>
-                    <b className="kind">
+                    <b className={trade.real ? 'money real' : 'money'}>
                         <Icon shape={trade.real ? 'real' : 'practice'} />
                         {trade.real ? 'Real money' : 'Practice money'}
                     </b>
@@ -336,18 +336,20 @@ export function Conversation({
                         <p className="note">You chose {answers[trade.id] ? 'Yes' : 'No'}. Answer the other one too.</p>
                     ) : (
                         <>
-                            <button
-                                className={trade.real ? 'button stop' : 'button'}
-                                disabled={busy}
-                                onClick={() => onAnswer(trade.id, true)}
-                            >
-                                <Icon shape="yes" />
-                                {trade.real ? 'Yes, sell for real' : 'Yes, do it'}
-                            </button>
-                            <button className="plain keep" disabled={busy} onClick={() => onAnswer(trade.id, false)}>
-                                <Icon shape="no" />
-                                {trade.real ? "No, don't sell" : 'No'}
-                            </button>
+                            <div className="actions">
+                                <button
+                                    className={trade.real ? 'button stop' : 'button'}
+                                    disabled={busy}
+                                    onClick={() => onAnswer(trade.id, true)}
+                                >
+                                    <Icon shape="yes" />
+                                    {trade.real ? 'Yes, sell for real' : 'Yes, do it'}
+                                </button>
+                                <button className="plain" disabled={busy} onClick={() => onAnswer(trade.id, false)}>
+                                    <Icon shape="no" />
+                                    {trade.real ? "No, don't sell" : 'No'}
+                                </button>
+                            </div>
                             <p className="note">Please press a button. Typing an answer cancels this.</p>
                         </>
                     )}

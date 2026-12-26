@@ -24,6 +24,7 @@ import ethereum from '@phosphor-icons/core/duotone/currency-eth-duotone.svg?raw'
 import euros from '@phosphor-icons/core/duotone/currency-eur-duotone.svg?raw';
 import pounds from '@phosphor-icons/core/duotone/currency-gbp-duotone.svg?raw';
 import press from '@phosphor-icons/core/duotone/cursor-click-duotone.svg?raw';
+import device from '@phosphor-icons/core/duotone/devices-duotone.svg?raw';
 import phone from '@phosphor-icons/core/duotone/device-mobile-duotone.svg?raw';
 import email from '@phosphor-icons/core/duotone/envelope-simple-duotone.svg?raw';
 import save from '@phosphor-icons/core/duotone/floppy-disk-duotone.svg?raw';
@@ -43,6 +44,7 @@ import search from '@phosphor-icons/core/duotone/magnifying-glass-duotone.svg?ra
 import zoomOut from '@phosphor-icons/core/duotone/magnifying-glass-minus-duotone.svg?raw';
 import zoomIn from '@phosphor-icons/core/duotone/magnifying-glass-plus-duotone.svg?raw';
 import news from '@phosphor-icons/core/duotone/megaphone-duotone.svg?raw';
+import dark from '@phosphor-icons/core/duotone/moon-duotone.svg?raw';
 import evening from '@phosphor-icons/core/duotone/moon-stars-duotone.svg?raw';
 import posts from '@phosphor-icons/core/duotone/newspaper-duotone.svg?raw';
 import newChat from '@phosphor-icons/core/duotone/note-pencil-duotone.svg?raw';
@@ -65,6 +67,7 @@ import signIn from '@phosphor-icons/core/duotone/sign-in-duotone.svg?raw';
 import signOut from '@phosphor-icons/core/duotone/sign-out-duotone.svg?raw';
 import latest from '@phosphor-icons/core/duotone/skip-forward-duotone.svg?raw';
 import change from '@phosphor-icons/core/duotone/sliders-horizontal-duotone.svg?raw';
+import light from '@phosphor-icons/core/duotone/sun-dim-duotone.svg?raw';
 import afternoon from '@phosphor-icons/core/duotone/sun-duotone.svg?raw';
 import morning from '@phosphor-icons/core/duotone/sun-horizon-duotone.svg?raw';
 import swap from '@phosphor-icons/core/duotone/swap-duotone.svg?raw';
@@ -154,6 +157,9 @@ const shapes = {
     key,
     phone,
     palette,
+    device,
+    light,
+    dark,
     press,
     scan,
     print,

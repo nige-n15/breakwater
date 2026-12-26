@@ -15,7 +15,7 @@
         "check:fix": "vp check --fix"
     },
     "dependencies": {
-        "@fontsource/lexend": "^5.3.1",
+        "@fontsource/spline-sans": "^6.0.0",
         "@inertiajs/react": "^3.11.0",
         "@inertiajs/vite": "^3.11.0",
         "@phosphor-icons/core": "^2.1.1",

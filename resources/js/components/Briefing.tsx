@@ -215,7 +215,12 @@ function Sentiment({ value, label }: { value: number; label: string }) {
     return (
         <div className="sentiment">
             <p>
-                <a href="https://alternative.me/crypto/fear-and-greed-index/" target="_blank" rel="noreferrer">
+                <a
+                    className="plain"
+                    href="https://alternative.me/crypto/fear-and-greed-index/"
+                    target="_blank"
+                    rel="noreferrer"
+                >
                     <Icon shape="gauge" />
                     Fear &amp; Greed Index
                 </a>

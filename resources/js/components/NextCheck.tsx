@@ -107,60 +107,60 @@ export default function NextCheck({
     const on = buying || holding;
     const real = (action: Decision['action']) => !changed && (action === 'buy' ? buying : on);
     return (
-        <section className="next-check" aria-labelledby="next-check" aria-busy={!current}>
-            <h2 id="next-check">
-                <Icon shape="clock" />
-                Next check-in
-            </h2>
-            <p className="note" role="status">
-                {!ready
-                    ? 'Finish the settings to see what they would do.'
-                    : changed
-                      ? `With your changes${outlook?.delayed ? '. They take more risk, so that part waits a day' : ', not saved yet'}.`
-                      : on
-                        ? `${at ? `About ${when(at, { hour: '2-digit', minute: '2-digit' })}. ` : ''}Prices may move before then.${buying ? '' : " It isn't buying."}`
-                        : "It's off, so this is only what it would do."}
-            </p>
-            {problem && current && <Hitch role="alert">{problem}</Hitch>}
-            {!outlook && !problem && <p>Looking at the prices…</p>}
-            {outlook && (
-                <ul className={current && ready ? 'cards' : 'cards old'}>
-                    {outlook.decisions.map(({ code, name, action, amount, reason, checks }) => (
-                        <li key={code} className={`card ${action}`} style={coinTone(code)}>
-                            <p className="what">
+        <section className="panel" aria-labelledby="next-check" aria-busy={!current}>
+            <div className="next-check">
+                <h2 id="next-check">
+                    <Icon shape="clock" />
+                    Next check-in
+                </h2>
+                <p className="note" role="status">
+                    {!ready
+                        ? 'Finish the settings to see what they would do.'
+                        : changed
+                          ? `With your changes${outlook?.delayed ? '. They take more risk, so that part waits a day' : ', not saved yet'}.`
+                          : on
+                            ? `${at ? `About ${when(at, { hour: '2-digit', minute: '2-digit' })}. ` : ''}Prices may move before then.${buying ? '' : " It isn't buying."}`
+                            : "It's off, so this is only what it would do."}
+                </p>
+                {problem && current && <Hitch role="alert">{problem}</Hitch>}
+                {!outlook && !problem && <p>Looking at the prices…</p>}
+                {outlook && (
+                    <ul className={current && ready ? 'cards' : 'cards old'}>
+                        {outlook.decisions.map(({ code, name, action, amount, reason, checks }) => (
+                            <li key={code} className={`card ${action}`} style={coinTone(code)}>
                                 <Coin code={code} />
-                                {name}
-                            </p>
-                            <p className="does">
-                                <Icon shape={does[action].icon} />
-                                {does[action][real(action) ? 'now' : 'would']} {amount}
-                            </p>
-                            <p>{reason}</p>
-                            {checks.length > 0 && (
-                                <details>
-                                    <Summary icon="choose">
-                                        {checks.filter(({ ok }) => ok).length} of {checks.length} checks agree
-                                    </Summary>
-                                    <ul className="checks">
-                                        {checks.map(({ name, ok, detail }) => (
-                                            <li key={name}>
-                                                <Icon shape={ok ? 'yes' : 'no'} />
-                                                <span>
-                                                    <b>{name}</b>
-                                                    <span className="sr-only">{ok ? ', yes' : ', no'}</span>
-                                                    <br />
-                                                    {detail}.
-                                                </span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </details>
-                            )}
-                        </li>
-                    ))}
-                </ul>
-            )}
-            {children}
+                                <b>{name}</b>
+                                <p className="does">
+                                    <Icon shape={does[action].icon} />
+                                    {does[action][real(action) ? 'now' : 'would']} {amount}
+                                </p>
+                                <p>{reason}</p>
+                                {checks.length > 0 && (
+                                    <details>
+                                        <Summary icon="choose">
+                                            {checks.filter(({ ok }) => ok).length} of {checks.length} checks agree
+                                        </Summary>
+                                        <ul className="checks">
+                                            {checks.map(({ name, ok, detail }) => (
+                                                <li key={name}>
+                                                    <Icon shape={ok ? 'yes' : 'no'} />
+                                                    <span>
+                                                        <b>{name}</b>
+                                                        <span className="sr-only">{ok ? ', yes' : ', no'}</span>
+                                                        <br />
+                                                        {detail}.
+                                                    </span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </details>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                {children}
+            </div>
         </section>
     );
 }

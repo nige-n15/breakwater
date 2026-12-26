@@ -2,6 +2,7 @@ import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
 
 import { original } from './colours';
+import { followTheme } from './theme';
 
 void createInertiaApp({
     serverHead: true,
@@ -9,6 +10,10 @@ void createInertiaApp({
         color: original.accent,
     },
 });
+
+if (typeof document !== 'undefined') {
+    followTheme();
+}
 
 if (import.meta.env.DEV && typeof document !== 'undefined') {
     document.addEventListener('laravel:restarted', (event) => {

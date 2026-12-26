@@ -59,7 +59,7 @@ export default function PastPrices({ rules }: { rules: Rules | null }) {
             {tried?.key === key && (tried.past ? <Result past={tried.past} rules={rules} /> : null)}
             {tried?.key === key && tried.problem && <Hitch role="alert">{tried.problem}</Hitch>}
             {tried?.key !== key && (
-                <button type="button" className="button" disabled={!rules || http.processing} onClick={look}>
+                <button type="button" className="quiet" disabled={!rules || http.processing} onClick={look}>
                     <Icon shape="history" />
                     {http.processing ? 'Trying…' : 'Try on past prices'}
                 </button>

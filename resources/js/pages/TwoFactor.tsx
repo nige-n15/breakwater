@@ -40,7 +40,7 @@ export default function TwoFactor({ colours, on, setup, codes, left }: Props) {
 function Off() {
     const [starting, setStarting] = useState(false);
     return (
-        <>
+        <section className="panel">
             <p>After your password, you type a code from your phone. A stolen password is then not enough to get in.</p>
             <p>You need an authenticator app, such as Google Authenticator or Apple&apos;s Passwords.</p>
             <button
@@ -57,7 +57,7 @@ function Off() {
                 <Icon shape="phone" />
                 Set it up
             </button>
-        </>
+        </section>
     );
 }
 
@@ -66,72 +66,76 @@ function SetUp({ setup: { key, link, path, size } }: { setup: Setup }) {
     const problem = form.errors.password ?? form.errors.code;
     return (
         <>
-            <h2>
-                <Icon shape="scan" />
-                1. Scan this with your authenticator app
-            </h2>
-            {/* The white edge is part of the code: apps need it to find the squares. */}
-            <svg
-                className="qr"
-                viewBox={`-4 -4 ${size + 8} ${size + 8}`}
-                role="img"
-                aria-label="QR code for your authenticator app"
-                shapeRendering="crispEdges"
-            >
-                <path d={path} />
-            </svg>
-            <p>
-                <a href={link}>
-                    <Icon shape="out" />
-                    On your phone now? Open the app
-                </a>
-            </p>
-            <details>
-                <Summary icon="help">Can&apos;t scan it?</Summary>
-                <p>Type this key into the app:</p>
-                <p className="key">{key.match(/.{1,4}/g)?.join(' ')}</p>
-            </details>
-            <h2>
-                <Icon shape="done" />
-                2. Check it works
-            </h2>
-            <form
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    form.put('/settings/two-factor', { onError: () => form.reset('code') });
-                }}
-            >
-                {problem && <Problem>{problem}</Problem>}
-                <CodeInput
-                    label="The 6 digits in the app"
-                    value={form.data.code}
-                    onChange={(code) => form.setData('code', code)}
-                />
-                <label>
-                    <Icon shape="locked" />
-                    Your Breakwater password
-                    <input
-                        type="password"
-                        name="password"
-                        autoComplete="current-password"
-                        required
-                        value={form.data.password}
-                        onChange={(event) => form.setData('password', event.target.value)}
+            <section className="panel">
+                <h2>
+                    <Icon shape="scan" />
+                    1. Scan this with your authenticator app
+                </h2>
+                {/* The white edge is part of the code: apps need it to find the squares. */}
+                <svg
+                    className="qr"
+                    viewBox={`-4 -4 ${size + 8} ${size + 8}`}
+                    role="img"
+                    aria-label="QR code for your authenticator app"
+                    shapeRendering="crispEdges"
+                >
+                    <path d={path} />
+                </svg>
+                <p>
+                    <a className="plain" href={link}>
+                        <Icon shape="out" />
+                        On your phone now? Open the app
+                    </a>
+                </p>
+                <details>
+                    <Summary icon="help">Can&apos;t scan it?</Summary>
+                    <p>Type this key into the app:</p>
+                    <p className="secret">{key.match(/.{1,4}/g)?.join(' ')}</p>
+                </details>
+            </section>
+            <section className="panel">
+                <h2>
+                    <Icon shape="done" />
+                    2. Check it works
+                </h2>
+                <form
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        form.put('/settings/two-factor', { onError: () => form.reset('code') });
+                    }}
+                >
+                    {problem && <Problem>{problem}</Problem>}
+                    <CodeInput
+                        label="The 6 digits in the app"
+                        value={form.data.code}
+                        onChange={(code) => form.setData('code', code)}
                     />
-                </label>
-                <button className="button" disabled={form.processing}>
-                    <Icon shape="yes" />
-                    {form.processing ? 'Checking…' : 'Turn it on'}
-                </button>
-                <p className="note">Your other devices will need to sign in again.</p>
-            </form>
+                    <label>
+                        <Icon shape="locked" />
+                        Your Breakwater password
+                        <input
+                            type="password"
+                            name="password"
+                            autoComplete="current-password"
+                            required
+                            value={form.data.password}
+                            onChange={(event) => form.setData('password', event.target.value)}
+                        />
+                    </label>
+                    <button className="button" disabled={form.processing}>
+                        <Icon shape="yes" />
+                        {form.processing ? 'Checking…' : 'Turn it on'}
+                    </button>
+                    <p className="note">Your other devices will need to sign in again.</p>
+                </form>
+            </section>
         </>
     );
 }
 
 function NewCodes({ codes }: { codes: string[] }) {
     return (
-        <section className="new-codes" aria-label="Recovery codes">
+        <section className="panel new-codes" aria-label="Recovery codes">
             <h2>
                 <Icon shape="key" />
                 Write these down now
@@ -152,8 +156,8 @@ function NewCodes({ codes }: { codes: string[] }) {
 
 function On({ left }: { left: number }) {
     return (
-        <>
-            <p className="is-on">
+        <section className="panel">
+            <p className="state">
                 <Icon shape="done" />
                 Two-step sign-in is on
             </p>
@@ -174,7 +178,7 @@ function On({ left }: { left: number }) {
                 button="Turn it off"
                 send={(form) => form.delete('/settings/two-factor')}
             />
-        </>
+        </section>
     );
 }
 

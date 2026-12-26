@@ -5,6 +5,7 @@ import type { KrakenAccount } from './Account';
 import Briefings, { type Briefing } from './Briefing';
 import Chart from './Chart';
 import Posts from './Posts';
+import Tape from './Tape';
 import Watchlist from './Watchlist';
 
 export interface Watch {
@@ -77,6 +78,7 @@ export default function Desk({
                     trades={account?.trades.filter(here) ?? []}
                 />
             </div>
+            {market.data && market.data.trades.length > 0 && <Tape market={market.data} currency={currency} />}
             <Briefings
                 watch={watch}
                 briefings={briefings}

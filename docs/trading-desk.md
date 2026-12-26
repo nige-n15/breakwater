@@ -17,7 +17,7 @@ The point of Breakwater is to stop people losing money through emotional decisio
 
 A switch at the top shows either the market, which comes first, or your account, which is holdings, waiting orders and the account's own trades. The rule is below both.
 
-For the market, wide screens show three columns: markets, chart, assistant. Narrow ones stack them: chart, assistant, markets. Under them is a row of posts from X.
+For the market, wide screens fit everything at once in three columns: markets above the market's latest trades, the chart above posts from X, and the assistant with the Ask button at its foot. Narrow ones stack them: chart, assistant, markets, trades, posts.
 
 **Markets.** Each watched coin: name, last price, change since midnight UTC, and a bar showing where the price sits between today's low and high. Choosing one opens it in the chart. "Choose markets" opens a searchable list, most traded first, up to 12 coins. A coin with no market in the chosen currency stays in the list, marked as not available.
 
@@ -26,7 +26,6 @@ For the market, wide screens show three columns: markets, chart, assistant. Narr
 - Candles with volume, from Kraken's `OHLC`. 15 minutes, 1 hour (first), 4 hours, 1 day or 1 week each.
 - Open, high, low and close for the candle under the pointer, or the newest.
 - The account's waiting orders in this market as labelled lines, and its own trades as arrows.
-- The market's latest trades underneath.
 - "How to read this" explains the chart in a short list.
 - Drawn with TradingView's Lightweight Charts (Apache 2.0). Its logo link stays on the chart and its notice goes in the footer.
 
@@ -39,11 +38,11 @@ For the market, wide screens show three columns: markets, chart, assistant. Narr
   - An outlined one means a person did it: "You asked Breakwater" or "Placed on Kraken". Kraken doesn't say whether that last kind was by hand or another app.
   - On the chart these are "Auto sold" and "You sold".
 
-**Settings, Appearance.** Six colour pickers: buttons, the assistant and markers, cash, Bitcoin, Ethereum and other coins.
+**Settings, Appearance.** Light, dark or matching the device, which is where it starts. The choice stays on that device. The layout is the same in both, so nothing moves when a device changes at sunset. Then six colour pickers: buttons, the assistant and markers, cash, Bitcoin, Ethereum and other coins.
 
 - Each person's choices are their own, so people with read-only access can use it too.
 - It starts with electric blue and orange, checked for colour blindness. "Use the original colours" goes back to them.
-- Text on a colour turns black or white, and coloured text on the dark part gets lighter, so any choice stays readable.
+- Text on a colour turns black or white. Coloured text and lines get lighter on a dark page and darker on a light one, so any choice stays readable.
 - Green, red and the warnings can't be changed.
 
 **Assistant panel.** Mood, one headline, one or two sentences, then up to three ideas. Each idea says what would change, why, and what could go wrong. "Ask about this" opens the chat with the idea filled in. Earlier comments are folded away. Full-access people can pause it.

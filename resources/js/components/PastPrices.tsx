@@ -28,8 +28,8 @@ interface Tried {
     problem: string | null;
 }
 
-const money = (amount: number) => pounds(Math.abs(amount) / 1e8);
-const gain = (amount: number) => (amount < 0 ? `Lost ${money(amount)}` : `Made ${money(amount)}`);
+export const money = (amount: number) => pounds(Math.abs(amount) / 1e8);
+export const gain = (amount: number) => (amount < 0 ? `Lost ${money(amount)}` : `Made ${money(amount)}`);
 
 /** Tries whatever is in the form, saved or not. Pass null while something typed is missing or out of range. */
 export default function PastPrices({ rules }: { rules: Rules | null }) {

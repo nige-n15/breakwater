@@ -7,6 +7,7 @@ import SubPage from './SubPage';
 
 const pages: { href: string; name: string; icon: Shape }[] = [
     { href: '/settings/trading', name: 'Trading', icon: 'auto' },
+    { href: '/settings/strategies', name: 'Strategies', icon: 'decide' },
     { href: '/settings/appearance', name: 'Appearance', icon: 'palette' },
     { href: '/settings/two-factor', name: 'Two-step sign-in', icon: 'phone' },
 ];

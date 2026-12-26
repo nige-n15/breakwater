@@ -2,6 +2,15 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.14.0 - 2026-12-26 - Strategies
+
+### Added
+
+- Save when to buy and sell as a strategy, with a name. Your settings now are the first one.
+- Settings has a Strategies page. Copy, rename or delete them, and compare them all on past prices.
+- Choose a strategy on the Trading page to fill in its settings. Nothing changes until you press Save.
+- Changing the strategy in use changes automatic trading too, and the page says so first. More risk still needs a code and a day.
+
 ## 0.13.0 - 2026-12-25 - Light and dark
 
 ### Added

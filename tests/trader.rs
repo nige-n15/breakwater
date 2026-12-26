@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use app::ai::advice::{NewValue, SETTINGS, look_at_trading_settings, try_trading_settings};
 use app::ai::second_look::Opinion;
 use app::ai::{Assistant, SecondLook};
-use app::models::{Fund, Position, Rules, Suggestion, Trader, TraderOrder, User};
+use app::models::{Fund, Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User};
 use app::trading::past::{self, Market, Past};
 use app::trading::plan::{self, Action, Coin, Decision, Held, Money};
 use app::trading::{DAY, SCALE, live, trader};
@@ -1369,6 +1369,231 @@ async fn trying_settings_on_the_page_changes_nothing(app: Application) -> larave
     app.post(url)
         .acting_as(&viewer)
         .json(json!({ "rules": rules }))
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+// Strategies: named sets of the settings that say when to trade.
+
+async fn strategies() -> laravel::Result<Vec<Strategy>> {
+    Strategy::query().order_by(Strategy::id).get().await
+}
+
+#[laravel::test]
+async fn the_settings_there_already_are_the_first_strategy(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let first = strategies().await?.remove(0);
+    assert_eq!(first.signals, Rules::cautious("GBP".into()).signals());
+    app.get("/settings/strategies")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Strategies")
+        .equals("using", first.id)
+        .equals("strategies.0.name", "My first strategy")
+        .equals("canChange", false);
+    Ok(())
+}
+
+#[laravel::test]
+async fn changing_the_strategy_in_use_changes_both_but_never_skips_the_code(app: Application) -> laravel::Result<()> {
+    let _exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    let mut mixed = rules();
+    mixed.stop_loss = 30;
+    mixed.greed = Some(50);
+
+    // There is no way round the code by changing the strategy itself.
+    app.put("/settings/strategies/1")
+        .acting_as(&user)
+        .json(json!({ "rules": mixed }))
+        .await
+        .assert_invalid(&["strategy"]);
+    save(&app, &user, &mixed, None).await.assert_invalid(&["code"]);
+    assert_ne!(strategies().await?.remove(0).signals, mixed.signals());
+    assert_eq!(trader_now().await?.rules_now().await?, rules());
+
+    save(&app, &user, &mixed, Some(&code(&user))).await.assert_valid(&[]);
+    assert_eq!(strategies().await?.remove(0).signals, mixed.signals());
+    let now = trader_now().await?.rules_now().await?;
+    assert_eq!((now.stop_loss, now.greed), (8, Some(50)));
+    app.travel(1.days());
+    assert_eq!(trader_now().await?.rules_now().await?, mixed);
+    Ok(())
+}
+
+#[laravel::test]
+async fn changing_a_strategy_nothing_uses_leaves_automatic_trading_alone(app: Application) -> laravel::Result<()> {
+    let _exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    app.post("/settings/strategies/1/copy").acting_as(&user).await;
+    let bold = Rules {
+        stop_loss: 30,
+        biggest_buy: 5_000,
+        ..rules()
+    };
+    app.put("/settings/strategies/2")
+        .acting_as(&user)
+        .json(json!({ "rules": bold }))
+        .await
+        .assert_valid(&[]);
+    assert_eq!(strategies().await?[1].signals, bold.signals());
+    let trader = trader_now().await?;
+    assert_eq!(trader.rules_now().await?, rules());
+    assert!(trader.waiting().is_none());
+    Ok(())
+}
+
+#[laravel::test]
+async fn using_a_riskier_strategy_needs_a_code_and_waits_a_day(app: Application) -> laravel::Result<()> {
+    let _exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    let bold = Rules {
+        stop_loss: 30,
+        ..rules()
+    };
+    app.post("/settings/strategies")
+        .acting_as(&user)
+        .json(json!({ "name": "Bold", "rules": bold }))
+        .await
+        .assert_valid(&[]);
+    let made = strategies().await?.remove(1);
+    assert_eq!(rules().with_signals(&made.signals), bold);
+
+    let page = app
+        .get(format!("/settings/trading?strategy={}", made.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    page.equals("fill", made.id).equals("rules.stop_loss", 8);
+
+    let using = async |code: Option<String>| {
+        app.put("/settings/trading")
+            .acting_as(&user)
+            .json(json!({ "rules": bold, "code": code, "strategy": made.id }))
+            .await
+    };
+    using(None).await.assert_invalid(&["code"]);
+    assert_eq!(trader_now().await?.strategy_id, Some(1));
+    using(Some(code(&user))).await.assert_valid(&[]);
+    let trader = trader_now().await?;
+    assert_eq!(trader.strategy_id, Some(made.id));
+    assert_eq!(trader.rules_now().await?, rules());
+    app.travel(1.days());
+    assert_eq!(trader_now().await?.rules_now().await?, bold);
+    Ok(())
+}
+
+#[laravel::test]
+async fn strategies_can_be_copied_renamed_and_deleted_but_not_while_in_use(app: Application) -> laravel::Result<()> {
+    let user = owner().await?;
+    for _ in 0..2 {
+        app.post("/settings/strategies/1/copy")
+            .acting_as(&user)
+            .await
+            .assert_valid(&[]);
+    }
+    let all = strategies().await?;
+    let names: Vec<&str> = all.iter().map(|one| &*one.name).collect();
+    assert_eq!(
+        names,
+        ["My first strategy", "My first strategy (2)", "My first strategy (3)"]
+    );
+    assert_eq!(all[0].signals, all[2].signals);
+
+    let rename = async |name: &str| {
+        app.put("/settings/strategies/2")
+            .acting_as(&user)
+            .json(json!({ "name": name }))
+            .await
+    };
+    rename("My first strategy").await.assert_invalid(&["name"]);
+    rename("Dips").await.assert_valid(&[]);
+    assert_eq!(strategies().await?[1].name, "Dips");
+
+    app.delete("/settings/strategies/1")
+        .acting_as(&user)
+        .await
+        .assert_invalid(&["strategy"]);
+    app.delete("/settings/strategies/2")
+        .acting_as(&user)
+        .await
+        .assert_valid(&[]);
+    assert_eq!(strategies().await?.len(), 2);
+
+    for _ in 2..Strategy::MOST {
+        app.post("/settings/strategies/1/copy").acting_as(&user).await;
+    }
+    app.post("/settings/strategies/1/copy")
+        .acting_as(&user)
+        .await
+        .assert_invalid(&["name"]);
+    assert_eq!(strategies().await?.len() as u64, Strategy::MOST);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_strategy_that_would_always_buy_is_refused(app: Application) -> laravel::Result<()> {
+    let user = owner().await?;
+    let always = Rules {
+        above_average: None,
+        calm: None,
+        dip: None,
+        greed: None,
+        ..rules()
+    };
+    let before = strategies().await?.remove(0).signals;
+    let new = json!({ "name": "Always", "rules": always });
+    app.post("/settings/strategies")
+        .acting_as(&user)
+        .json(new.clone())
+        .await
+        .assert_invalid(&["rules.above_average"]);
+    app.put("/settings/strategies/1")
+        .acting_as(&user)
+        .json(new)
+        .await
+        .assert_invalid(&["rules.above_average"]);
+    let all = strategies().await?;
+    assert_eq!(
+        (all.len(), &*all[0].name, &all[0].signals),
+        (1, "My first strategy", &before)
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn comparing_strategies_uses_the_same_amounts_and_places_nothing(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    let user = owner().await?;
+    let eager = Rules {
+        above_average: Some(0),
+        ..rules()
+    };
+    app.post("/settings/strategies")
+        .acting_as(&user)
+        .json(json!({ "name": "Eager", "rules": eager }))
+        .await
+        .assert_valid(&[]);
+    let url = "/settings/strategies/comparison";
+    let tried = app.post(url).acting_as(&user).await.assert_ok().json();
+    let alone = trader::try_on_past(&Rules::cautious("GBP".into()).with_signals(&eager.signals())).await?;
+    assert_eq!(tried[1]["past"], serde_json::to_value(alone)?);
+    // Prices never get 1% above the average, so only the second one buys.
+    assert_eq!(
+        (&tried[0]["past"]["still_open"], &tried[1]["past"]["still_open"]),
+        (&json!(0), &json!(1))
+    );
+    assert_eq!(tried[0]["past"]["kept"], tried[1]["past"]["kept"]);
+    assert!(exchange.sides().is_empty() && trader_now().await?.rules.is_none());
+
+    let viewer = User::factory().create().await?;
+    app.post(url).acting_as(&viewer).await.assert_forbidden();
+    app.post("/settings/strategies/1/copy")
+        .acting_as(&viewer)
         .await
         .assert_forbidden();
     Ok(())

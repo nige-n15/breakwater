@@ -19,6 +19,8 @@ pub struct Trader {
     /// Riskier rules, waiting for `next_at`.
     pub next_rules: Option<Rules>,
     pub next_at: Option<i64>,
+    /// The strategy it follows. `asked` always has the same signals.
+    pub strategy_id: Option<i64>,
     pub started_at: Option<i64>,
     pub checked_at: Option<i64>,
     /// An order's result isn't known, so nothing is sent until a person has checked Kraken.

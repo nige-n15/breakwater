@@ -12,6 +12,7 @@ import NextCheck, { useOutlook } from '../components/NextCheck';
 import PastPrices from '../components/PastPrices';
 import Problem from '../components/Problem';
 import SettingsPage from '../components/SettingsPage';
+import StrategyBar from '../components/StrategyBar';
 import Summary from '../components/Summary';
 import { date, pounds, when } from '../format';
 import { currencyName } from '../markets';
@@ -20,14 +21,17 @@ import {
     buying as buySignals,
     differences,
     draftOf,
+    follows,
     limits,
     rulesOf,
+    withSignals,
     selling,
     type Choice,
     type Difference,
     type Draft,
     type Field,
     type Rules,
+    type Strategy,
 } from '../trading';
 
 interface Order {
@@ -51,6 +55,11 @@ export interface Props {
     waiting: { rules: Rules; at: number } | null;
     /** From the assistant, for this person only. Nothing uses it until it is saved. */
     suggestion: { id: number; rules: Rules; reasons: Record<string, string> } | null;
+    strategies: Strategy[];
+    /** The strategy it follows. */
+    using: number | null;
+    /** A strategy to fill in, chosen on the Strategies page. */
+    fill: number | null;
     coins: Choice[];
     buying: boolean;
     lostOut: boolean;
@@ -210,6 +219,8 @@ function Change(props: Props & { asked: Rules; saved: string }) {
         rules,
         waiting,
         suggestion,
+        strategies,
+        using,
         coins,
         buying,
         holding,
@@ -218,18 +229,26 @@ function Change(props: Props & { asked: Rules; saved: string }) {
         asked,
         saved,
     } = props;
-    const [draft, setDraft] = useState<Draft>(() => draftOf(suggestion?.rules ?? asked));
+    const filled = strategies.find(({ id }) => id === props.fill);
+    const [draft, setDraft] = useState<Draft>(() =>
+        draftOf(filled ? withSignals(asked, filled.signals) : (suggestion?.rules ?? asked)),
+    );
+    const [strategy, setStrategy] = useState(filled?.id ?? using);
     const [code, setCode] = useState('');
     const { busy: saving, errors, options, clear } = useAction();
     const typed = rulesOf(draft);
     const changes = typed ? differences(asked, typed, coins) : [];
     const changed = changes.length > 0;
+    // Two strategies can have the same settings, so choosing another is a change of its own.
+    const unsaved = changed || strategy !== using;
+    const picked = strategies.find(({ id }) => id === strategy);
+    const edited = picked !== undefined && typed !== null && !follows(typed, picked);
     const seen = useOutlook(canChange && changed ? typed : null, saved);
     const needsCode = changed && ((seen.current && seen.outlook?.needsCode) || errors.code !== undefined);
     const field = { draft, setDraft, errors, changes };
 
-    const save = (rules: Rules) => {
-        router.put('/settings/trading', { rules: { ...rules }, code: code || null }, options);
+    const save = (rules: Rules, strategy: number | null) => {
+        router.put('/settings/trading', { rules: { ...rules }, code: code || null, strategy }, options);
         setCode('');
     };
 
@@ -245,6 +264,18 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                     />
                 </div>
             )}
+            <StrategyBar
+                strategies={strategies}
+                chosen={strategy}
+                using={using}
+                rules={typed}
+                canChange={canChange}
+                onChoose={(one) => {
+                    setDraft(draftOf(withSignals(typed ?? asked, one.signals)));
+                    setStrategy(one.id);
+                }}
+                onSaved={setStrategy}
+            />
             <div className="trading">
                 <NextCheck
                     seen={seen}
@@ -260,7 +291,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                     onSubmit={(event) => {
                         event.preventDefault();
                         if (typed) {
-                            save(typed);
+                            save(typed, strategy);
                         }
                     }}
                 >
@@ -277,7 +308,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                         type="button"
                                         className="plain"
                                         disabled={saving}
-                                        onClick={() => save(rules)}
+                                        onClick={() => save(rules, using)}
                                     >
                                         <Icon shape="undo" />
                                         Cancel these
@@ -316,11 +347,20 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                         </Group>
                     </fieldset>
                     {canChange && (
-                        <div className={changed ? 'panel save-bar changed' : 'panel save-bar'}>
+                        <div className={unsaved ? 'panel save-bar changed' : 'panel save-bar'}>
                             {Object.entries(errors).map(([name, why]) => (
                                 <Problem key={name}>Not saved. {why}</Problem>
                             ))}
                             {changed && <Changes changes={changes} />}
+                            {picked && strategy === using && edited && (
+                                <p>Automatic trading uses the strategy “{picked.name}”, so this changes both.</p>
+                            )}
+                            {picked && strategy !== using && (
+                                <p>
+                                    Automatic trading will use the strategy “{picked.name}”
+                                    {edited && ', and your changes are saved to it'}.
+                                </p>
+                            )}
                             {needsCode &&
                                 (hasTwoFactor ? (
                                     <>
@@ -336,18 +376,19 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                 ))}
                             <button
                                 className="button"
-                                disabled={saving || (typed !== null && !changed) || (needsCode && !hasTwoFactor)}
+                                disabled={saving || (typed !== null && !unsaved) || (needsCode && !hasTwoFactor)}
                             >
                                 <Icon shape="save" />
-                                {saving ? 'Saving…' : typed && !changed ? 'Saved' : 'Save settings'}
+                                {saving ? 'Saving…' : typed && !unsaved ? 'Saved' : 'Save settings'}
                             </button>
-                            {(changed || !typed) && (
+                            {(unsaved || !typed) && (
                                 <button
                                     type="button"
                                     className="plain"
                                     disabled={saving}
                                     onClick={() => {
                                         setDraft(draftOf(asked));
+                                        setStrategy(using);
                                         clear();
                                     }}
                                 >

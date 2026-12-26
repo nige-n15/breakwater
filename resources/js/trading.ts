@@ -22,6 +22,35 @@ export interface Rules {
     take_profit: number | null;
 }
 
+/** The settings that say when to trade. The others are how much it may use. */
+const signals = [
+    'average_days',
+    'above_average',
+    'calm',
+    'dip',
+    'greed',
+    'wait_hours',
+    'second_look',
+    'stop_loss',
+    'below_average',
+    'trail',
+    'take_profit',
+] as const satisfies (keyof Rules)[];
+
+export type Signals = Pick<Rules, (typeof signals)[number]>;
+
+export interface Strategy {
+    id: number;
+    name: string;
+    signals: Signals;
+}
+
+/** The same coins and amounts, traded by another strategy. */
+export const withSignals = (rules: Rules, signals: Signals): Rules => ({ ...rules, ...signals });
+
+export const follows = (rules: Rules, { signals: other }: Strategy) =>
+    signals.every((key) => rules[key] === other[key]);
+
 export interface Choice {
     code: string;
     name: string;
@@ -48,7 +77,6 @@ export const limits: Field[] = [
     { key: 'max_loss', label: 'Stop buying after losing', unit: '£', min: 1, max: 10_000 },
     { key: 'most_in_coins', label: 'Most of your account in coins', unit: '%', min: 1, max: 100 },
     { key: 'most_in_one', label: 'Most of your account in one coin', unit: '%', min: 1, max: 100 },
-    { key: 'wait_hours', label: 'Wait between trades', unit: ' hours', min: 1, max: 168 },
 ];
 
 export const average: Field = {
@@ -97,6 +125,7 @@ export const buying: Field[] = [
         start: 5,
         help: 'Waits for a dip.',
     },
+    { key: 'wait_hours', label: 'Wait between trades', unit: ' hours', min: 1, max: 168 },
 ];
 
 export const selling: Field[] = [
@@ -204,3 +233,14 @@ export function differences(before: Rules, after: Rules, coins: Choice[]): Diffe
 
 export const show = (level: number, unit: Field['unit']) =>
     unit === '£' ? `£${level.toLocaleString('en-GB')}` : `${level}${unit}`;
+
+/** What a strategy does, leaving out what is switched off. */
+export function describe({ signals }: Strategy) {
+    const each = (list: Field[]) =>
+        list.flatMap(({ key, label, unit }) => {
+            const level = signals[key as keyof Signals] as number | null;
+            return level === null ? [] : [`${label}: ${show(level / scale(key), unit)}`];
+        });
+    const look = signals.second_look ? ['The assistant can hold back a buy'] : [];
+    return { buys: [...each(buying), ...look], sells: each(selling), average: each([average]) };
+}

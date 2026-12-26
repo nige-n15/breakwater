@@ -1,0 +1,102 @@
+//! Named strategies. Nothing here changes automatic trading. Using one, or changing the one in use, is an ordinary
+//! save in `trading.rs`, so taking more risk always needs its code and its wait.
+
+use laravel::inertia::{self, Page, props};
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::validation::invalid;
+
+use super::trading::check_signals;
+use crate::models::{Rules, Strategy, Trader, User};
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct NewStrategy {
+    #[validate(bail, required, max_length(40), unique(Strategy::name), label = "name")]
+    name: String,
+    /// Everything on the Trading page. Only the part that says when to trade is kept.
+    rules: Rules,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Change {
+    #[validate(bail, max_length(40), unique(Strategy::name, ignore = route), label = "name")]
+    name: Option<String>,
+    rules: Option<Rules>,
+}
+
+pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
+    let trader = Trader::current().await?;
+
+    Ok(inertia::render(
+        "Strategies",
+        props! {
+            colours => &user.colours,
+            canChange => !user.read_only,
+            strategies => Strategy::query().order_by(Strategy::id).get().await?,
+            using => trader.strategy_id,
+            rules => trader.asked().await?,
+            // When the riskier part of the one in use starts.
+            waiting => trader.waiting().map(|(_, at)| at),
+        },
+    ))
+}
+
+pub async fn store(user: Authenticated<User>, form: Valid<NewStrategy>) -> laravel::Result<Redirect> {
+    let Valid(NewStrategy { name, rules }) = form;
+    check_signals(&rules)?;
+    check_room().await?;
+    let strategy = create!(Strategy {
+        name: name,
+        signals: rules.signals()
+    })
+    .await?;
+    tracing::info!(user = user.id, strategy = strategy.id, "Strategy saved");
+
+    Ok(Redirect::back())
+}
+
+pub async fn update(
+    user: Authenticated<User>,
+    mut strategy: Strategy,
+    form: Valid<Change>,
+) -> laravel::Result<Redirect> {
+    let Valid(Change { name, rules }) = form;
+    if let Some(rules) = &rules {
+        check_signals(rules)?;
+        if Trader::current().await?.strategy_id == Some(strategy.id) {
+            invalid!(strategy => "Automatic trading uses this one. Change it with Save settings.");
+        }
+    }
+    if let Some(name) = name {
+        update!(strategy { name: name }).await?;
+    }
+    if let Some(rules) = rules {
+        update!(strategy {
+            signals: rules.signals()
+        })
+        .await?;
+    }
+    tracing::info!(user = user.id, strategy = strategy.id, "Strategy changed");
+
+    Ok(Redirect::back())
+}
+
+pub async fn destroy(user: Authenticated<User>, strategy: Strategy) -> laravel::Result<Redirect> {
+    if Trader::current().await?.strategy_id == Some(strategy.id) {
+        invalid!(strategy => "Automatic trading uses this one. Choose another for it first.");
+    }
+    tracing::info!(user = user.id, strategy = strategy.id, "Strategy deleted");
+    strategy.delete().await?;
+
+    Ok(Redirect::back())
+}
+
+pub(super) async fn check_room() -> laravel::Result<()> {
+    if Strategy::query().count().await? >= Strategy::MOST {
+        invalid!(name => format!("You can keep {} strategies. Delete one first.", Strategy::MOST));
+    }
+
+    Ok(())
+}

@@ -16,6 +16,7 @@ import done from '@phosphor-icons/core/duotone/check-circle-duotone.svg?raw';
 import busy from '@phosphor-icons/core/duotone/circle-notch-duotone.svg?raw';
 import clock from '@phosphor-icons/core/duotone/clock-duotone.svg?raw';
 import history from '@phosphor-icons/core/duotone/clock-counter-clockwise-duotone.svg?raw';
+import copy from '@phosphor-icons/core/duotone/copy-duotone.svg?raw';
 import coins from '@phosphor-icons/core/duotone/coins-duotone.svg?raw';
 import lost from '@phosphor-icons/core/duotone/compass-duotone.svg?raw';
 import bitcoin from '@phosphor-icons/core/duotone/currency-btc-duotone.svg?raw';
@@ -72,6 +73,7 @@ import afternoon from '@phosphor-icons/core/duotone/sun-duotone.svg?raw';
 import morning from '@phosphor-icons/core/duotone/sun-horizon-duotone.svg?raw';
 import swap from '@phosphor-icons/core/duotone/swap-duotone.svg?raw';
 import tag from '@phosphor-icons/core/duotone/tag-duotone.svg?raw';
+import remove from '@phosphor-icons/core/duotone/trash-duotone.svg?raw';
 import falling from '@phosphor-icons/core/duotone/trend-down-duotone.svg?raw';
 import rising from '@phosphor-icons/core/duotone/trend-up-duotone.svg?raw';
 import person from '@phosphor-icons/core/duotone/user-duotone.svg?raw';
@@ -150,6 +152,8 @@ const shapes = {
     change,
     save,
     undo,
+    copy,
+    remove,
     newChat,
     send,
     busy,

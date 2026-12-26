@@ -1,7 +1,7 @@
 use laravel::model::model;
 
 use super::{Rules, Signals, Strategy};
-use crate::trading::past::Past;
+use crate::trading::verdict::Verdict;
 
 /// Trades pretend money by itself, at real prices. Real money is `Trader`'s, and the two share nothing.
 #[model]
@@ -13,7 +13,7 @@ pub struct Bot {
     pub rules: Rules,
     /// The strategy as it was when the past-prices test ran.
     pub tested: Signals,
-    pub test: Past,
+    pub test: Verdict,
     /// May open trades. Open ones are still looked after when this is off.
     pub buying: bool,
     /// Buying stopped because the loss limit was reached.

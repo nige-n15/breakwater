@@ -20,6 +20,8 @@ export interface Past {
     stopped: number | null;
     kept: number;
     kept_worst_fall: number;
+    /** Whether most days had hourly prices. */
+    by_hour: boolean;
 }
 
 interface Tried {
@@ -97,8 +99,8 @@ export function Result({ past, rules }: { past: Past; rules: Rules | null }) {
                 {past.stopped !== null && ` It reached your loss limit on ${date(past.stopped)} and stopped buying.`}
             </p>
             <p className="note">
-                A rough guide, from one price a day{rules && ` and £${rules.biggest_buy} a buy`}. It can&apos;t show
-                what comes next.
+                A rough guide, from {past.by_hour ? 'hourly' : 'daily'} prices
+                {rules && ` and £${rules.biggest_buy} a buy`}. It can&apos;t show what comes next.
             </p>
         </section>
     );

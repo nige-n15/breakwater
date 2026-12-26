@@ -5,11 +5,11 @@ import { useAction } from '../action';
 import { coinTone, type Colours } from '../colours';
 import { Coin } from '../components/Account';
 import Icon from '../components/Icon';
-import { Result, type Past } from '../components/PastPrices';
 import Problem from '../components/Problem';
 import { ProtectionCheck, useProtection } from '../components/Protection';
 import SettingsPage from '../components/SettingsPage';
 import Summary from '../components/Summary';
+import VerdictOnPast, { type Verdict } from '../components/Verdict';
 import { date, pounds, when } from '../format';
 import {
     draftOf,
@@ -39,9 +39,7 @@ export interface Bot {
     coins: Choice[];
     /** Names of the coins it has now. */
     holding: string[];
-    test: Past;
-    /** What it lost in the test, if it did. */
-    lost: string | null;
+    test: Verdict;
     /** Whether its strategy has changed since the test. */
     changed: boolean;
     trades: {
@@ -129,13 +127,13 @@ export function One({ bot, canChange }: { bot: Bot; canChange: boolean }) {
                 {!bot.buying && !bot.lostOut && 'Paused, so it only sells. '}
                 Follows {bot.strategy}, trading {bot.coins.map(({ name }) => name).join(', ')}.
             </p>
-            {bot.lost && <Problem alert={false}>This lost {bot.lost} on past prices.</Problem>}
+            {bot.test.answer === 'lost_money' && <Problem alert={false}>{bot.test.summary}</Problem>}
             {bot.changed && <p className="note">Its strategy has changed since the test below.</p>}
             <div className="actions">
                 <details className="drop">
                     <Summary icon="history">Its test on past prices</Summary>
                     <div>
-                        <Result past={bot.test} rules={null} />
+                        <VerdictOnPast verdict={bot.test} />
                     </div>
                 </details>
                 {bot.trades.length > 0 && (

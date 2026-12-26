@@ -11,7 +11,7 @@ use super::past_prices::unavailable;
 use super::trading::{Choice, check, choices};
 use crate::models::{Bot, BotPosition, BotTrade, Rules, Strategy, Trader, User};
 use crate::trading::markets::money;
-use crate::trading::past::Past;
+use crate::trading::verdict::{Answer, Verdict};
 use crate::trading::{SCALE, bots, portfolio};
 
 #[laravel::input]
@@ -52,9 +52,7 @@ struct BotView {
     checked: Option<i64>,
     coins: Vec<Choice>,
     holding: Vec<String>,
-    test: Past,
-    /// What it lost in the test, if it did.
-    lost: Option<String>,
+    test: Verdict,
     /// Whether its strategy has changed since the test.
     changed: bool,
     trades: Vec<Done>,
@@ -129,14 +127,11 @@ pub async fn store(user: Authenticated<User>, form: Valid<NewBot>) -> laravel::R
     if Bot::query().count().await? >= Bot::MOST {
         invalid!(name => format!("You can have {} practice bots. Delete one first.", Bot::MOST));
     }
-    let Some(test) = bots::try_on_past(&rules, pounds).await.map_err(unavailable)? else {
+    let Some(test) = bots::judge(&rules, pounds).await.map_err(unavailable)? else {
         invalid!(test => "There aren't enough past prices for those coins to test it.");
     };
-    if test.lost_money() && anyway != Some(true) {
-        invalid!(lost => format!(
-            "On past prices this lost {} after fees. Another strategy may do better.",
-            money(-test.made, "GBP", 2)
-        ));
+    if test.answer == Answer::LostMoney && anyway != Some(true) {
+        invalid!(lost => test.summary);
     }
 
     let now = laravel::now().timestamp().as_second();
@@ -211,7 +206,6 @@ async fn view(bot: Bot, strategies: &[Strategy]) -> laravel::Result<BotView> {
         checked: bot.checked_at,
         coins: bot.rules.coins.iter().cloned().map(Choice::from).collect(),
         holding: holding.iter().map(|one| portfolio::friendly(&one.coin)).collect(),
-        lost: bot.test.lost_money().then(|| money(-bot.test.made, "GBP", 2)),
         test: bot.test,
         trades: trades
             .into_iter()

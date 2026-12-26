@@ -7,10 +7,11 @@ use laravel::model::{create, update};
 use laravel::{Error, db};
 
 use super::account::{SLIPPAGE, scaled};
-use super::past::{self, Market, Past};
+use super::bench::Bench;
 use super::plan::{self, Action, Coin, Held, Money, in_pounds};
 use super::portfolio::{self, Names};
-use super::{DAY, SCALE, kraken, pilot, trader};
+use super::verdict::Verdict;
+use super::{DAY, SCALE, pilot, trader};
 use crate::ai::watcher;
 use crate::models::{Bot, BotPosition, BotTrade, Rules, Strategy};
 
@@ -52,26 +53,14 @@ pub async fn coins_now(rules: &Rules) -> laravel::Result<Vec<Coin>> {
     Ok(coins)
 }
 
-/// What these rules would have done on past prices with this much money. `None` without enough of them.
-pub async fn try_on_past(rules: &Rules, pounds: i64) -> laravel::Result<Option<Past>> {
-    let names = portfolio::names().await?;
-    let prices = prices(&names, rules, &[]).await?;
-    let mut markets = Vec::new();
-    for code in &rules.coins {
-        let coin = coin(code, &rules.currency, None, &names, &prices).await?;
-        let days = kraken::history(&coin.pair).await?;
-        markets.push(Market {
-            days: days.into_iter().map(|(day, close, _)| (day, close)).collect(),
-            coin,
-        });
-    }
-    let moods = match rules.greed {
-        Some(_) => watcher::past_sentiment().await?.into_iter().collect(),
-        None => HashMap::new(),
-    };
+/// How far to believe these rules, from past prices with this much money. `None` without enough of them.
+pub async fn judge(rules: &Rules, pounds: i64) -> laravel::Result<Option<Verdict>> {
     let start = pounds * SCALE;
 
-    past::run(rules, markets, &moods, start, Some(start), pilot::settings()?.fee_bps)
+    Bench::new(coins_now(rules).await?, rules.greed.is_some(), start, Some(start))
+        .await?
+        .judge(rules)
+        .await
 }
 
 async fn check(bot: Bot) -> laravel::Result<()> {

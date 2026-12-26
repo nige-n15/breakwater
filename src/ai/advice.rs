@@ -252,8 +252,9 @@ pub async fn try_trading_settings(
             "with_these": past.map(tried),
             "with_the_settings_now": before.map(tried),
             "null_means": "there aren't enough past prices",
-            "leaves_out": "It looked once a day at the finishing price, and started with the whole account as cash. \
-                           The real thing looks every five minutes, so it trades at other times and prices.",
+            "leaves_out": "It started with the whole account as cash, and looked every hour, or once a day where there were \
+                           no hourly prices. The real thing looks every five minutes, so it trades at other times and \
+                           prices.",
         },
     }))
 }

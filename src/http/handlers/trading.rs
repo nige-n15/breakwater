@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::models::{Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::money;
+use crate::trading::verdict::Answer;
 use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, pilot, portfolio, protect, sense, trader};
 use crate::two_factor;
 
@@ -240,14 +241,10 @@ pub(super) async fn warn_if_lost(rules: &Rules, anyway: Option<bool>) -> laravel
     if anyway == Some(true) {
         return Ok(());
     }
-    let past = trader::try_on_past(rules)
-        .await
-        .map_err(super::past_prices::unavailable)?;
-    if let Some(past) = past.filter(|past| past.lost_money()) {
-        invalid!(lost => format!(
-            "On past prices these settings lost {} after fees. A practice bot can try them without risking real money.",
-            money(-past.made, "GBP", 2)
-        ));
+    let judged = async { trader::bench(rules, rules.greed.is_some()).await?.judge(rules).await };
+    let verdict = judged.await.map_err(super::past_prices::unavailable)?;
+    if let Some(verdict) = verdict.filter(|verdict| verdict.answer == Answer::LostMoney) {
+        invalid!(lost => format!("{} A practice bot can try them without risking real money.", verdict.summary));
     }
 
     Ok(())

@@ -127,6 +127,22 @@ pub async fn place(instruction: Instruction<'_>) -> laravel::Result<Placed> {
     })
 }
 
+/// Asks Kraken to cancel an order that is waiting. Whatever this says, look the order up: it may have sold first.
+pub async fn cancel(client_id: &str) -> laravel::Result<()> {
+    read("CancelOrder", &format!("cl_ord_id={client_id}")).await?;
+
+    Ok(())
+}
+
+/// Moves the price that sets off an order that is waiting. After an error the old price may still stand. Asking
+/// again does no harm.
+pub async fn move_price(client_id: &str, price: i64) -> laravel::Result<()> {
+    let price = decimal(price);
+    read("AmendOrder", &format!("cl_ord_id={client_id}&trigger_price={price}")).await?;
+
+    Ok(())
+}
+
 /// Asks Kraken to check an order without trading it. Only a clear yes counts.
 pub async fn rehearse(ticket: &Ticket) -> laravel::Result<()> {
     if breaks_limit(ticket)? {

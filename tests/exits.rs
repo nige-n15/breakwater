@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use app::ai::Assistant;
 use app::ai::assistant::look_at_orders;
-use app::models::{Exit, Fund, Position, TraderOrder, User};
+use app::models::{Exit, Fund, Guard, Position, TraderOrder, User};
 use app::trading::SCALE;
 use app::trading::portfolio::{self, Origin};
 use app::two_factor;
@@ -767,6 +767,48 @@ async fn bought_by_automatic_trading(units: i64) -> laravel::Result<Position> {
         opened_at: 0,
     })
     .await
+}
+
+#[laravel::test]
+async fn counts_coins_kraken_holds_for_automatic_trading_once(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    let owner = owner(&app).await?;
+    let units = SCALE * 3 / 1_000;
+    bought_by_automatic_trading(units).await?;
+    create!(Guard {
+        coin: "XBT",
+        currency: "GBP",
+        volume: units,
+        stop_id: "guard",
+        stop_price: 36_800 * SCALE,
+        take_id: None::<String>,
+        take_price: None::<i64>,
+        state: "waiting",
+        wanted: true,
+        sent_at: 0,
+    })
+    .await?;
+    exchange.with(|kraken| {
+        kraken.resting.push(Resting {
+            id: "guard".into(),
+            kind: "stop-loss".into(),
+            pair: "XXBTZGBP".into(),
+            price: 36_800 * SCALE,
+            volume: units,
+            sold: 0,
+            status: "open",
+            group: None,
+        });
+    });
+    // Kraken holds its 0.003 already, so the other 0.007 are all the person's.
+    let told = turned_down(&owner, &exchange, bitcoin("0.0071", Some("35000"), None)).await?;
+    assert!(told.contains("Only 0.007 of the 0.01 Bitcoin"), "{told}");
+    let _claude = claude([vec![bitcoin("0.007", Some("35000"), None)], say("Placed.")]);
+    let chat = owner.ask("0.007 then", None).await;
+    assert!(card(&chat).starts_with("Put a stop-loss on 0.007 Bitcoin."));
+    owner.yes(&chat).await;
+    assert_eq!(exchange.requests(), 1);
+    Ok(())
 }
 
 #[laravel::test]

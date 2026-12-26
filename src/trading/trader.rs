@@ -13,13 +13,14 @@ use super::account::{ceil, scaled};
 use super::bench::Bench;
 use super::broker::{self, Done, Found, Instruction, Placed, Ticket};
 use super::exits::{self, Sale};
+use super::guards::{self, Release};
 use super::markets::{STEADY, money};
 use super::past::Past;
 use super::plan::{self, Action, Coin, Decision, Held, Money, Size, in_pounds};
 use super::portfolio::{self, Account, Names, Snapshot};
 use super::{DAY, SCALE, kraken, live, pilot};
 use crate::ai::{second_look, watcher};
-use crate::models::{Position, Rules, Trader, TraderOrder};
+use crate::models::{Guard, Position, Rules, Trader, TraderOrder};
 
 /// Seconds after which the account's figures are too old to trade on.
 const STALE: i64 = 120;
@@ -34,6 +35,10 @@ const HELD_BACK: i64 = 4;
 pub async fn tick() -> laravel::Result<()> {
     if !is_busy().await? {
         return Ok(());
+    }
+    // Even while it is halted. Coins a person has taken over must not be sold.
+    if let Err(error) = guards::let_go().await {
+        tracing::warn!(%error, "A stop-loss nobody wants couldn't be cancelled");
     }
     let result = check().await;
     let problem = match &result {
@@ -52,7 +57,10 @@ pub async fn tick() -> laravel::Result<()> {
 
 /// Whether it may trade, or still has something to look after.
 pub async fn is_busy() -> laravel::Result<bool> {
-    Ok(Trader::current().await?.buying || Position::query().exists().await? || in_flight().await?.is_some())
+    Ok(Trader::current().await?.buying
+        || Position::query().exists().await?
+        || in_flight().await?.is_some()
+        || guards::any_unfinished().await?)
 }
 
 /// What the next check would do under these rules. Never trades.
@@ -163,11 +171,18 @@ pub async fn stop(hand_over: bool) -> laravel::Result<()> {
         .await?;
         if hand_over {
             Position::query().delete().await?;
+            guards::unwanted(None).await?;
         }
 
         Ok(())
     })
-    .await
+    .await?;
+    // Their stop-losses on Kraken go too. If one can't be cancelled now, every check tries again.
+    if hand_over && let Err(error) = guards::let_go().await {
+        tracing::warn!(%error, "A stop-loss couldn't be cancelled yet");
+    }
+
+    Ok(())
 }
 
 /// After a person has checked Kraken: accept what it shows, and stay off until someone starts it again.
@@ -211,6 +226,8 @@ pub async fn clear() -> laravel::Result<()> {
 async fn check() -> laravel::Result<Option<String>> {
     let trader = Trader::current().await?;
     if trader.halted.is_some() {
+        // What is waiting on Kraken can still sell, and the person needs to see it.
+        guards::settle().await?;
         return Ok(None);
     }
     if live::is_busy().await? {
@@ -225,7 +242,11 @@ async fn check() -> laravel::Result<Option<String>> {
         return Ok(None);
     }
     // Figures from before the last order would make it look as if coins had gone.
-    let last = TraderOrder::query().order_by(TraderOrder::id.desc()).first().await?;
+    let last = TraderOrder::query()
+        .filter(TraderOrder::by_kraken.eq(false))
+        .order_by(TraderOrder::id.desc())
+        .first()
+        .await?;
     if last.is_some_and(|last| account.checked_at <= last.sent_at) {
         return Ok(None);
     }
@@ -234,7 +255,16 @@ async fn check() -> laravel::Result<Option<String>> {
 
     // Read once, so a change saved halfway through waits for the next check.
     let rules = trader.rules_now().await?;
-    let (money, coins) = look(&rules, &account, Prices::Now).await?;
+    let traded = trade(&rules, &account).await;
+    // Whatever happened, the coins it has now need their stop-losses.
+    let guarded = guards::protect(&rules).await;
+
+    Ok(traded?.or(guarded?))
+}
+
+/// Sells or buys whatever the settings ask for. Returns anything the person should know about it.
+async fn trade(rules: &Rules, account: &Account) -> laravel::Result<Option<String>> {
+    let (money, coins) = look(rules, account, Prices::Now).await?;
     raise_peaks(&coins).await?;
     let mut trader = Trader::current().await?;
     if trader.buying && money.lost >= rules.max_loss * SCALE {
@@ -246,7 +276,7 @@ async fn check() -> laravel::Result<Option<String>> {
         .await?;
     }
 
-    let decisions = plan::decide(&rules, &money, &coins)?;
+    let decisions = plan::decide(rules, &money, &coins)?;
     let mut notice = None;
     let mut sold = false;
     for (decision, coin) in decisions.iter().zip(&coins) {
@@ -254,6 +284,27 @@ async fn check() -> laravel::Result<Option<String>> {
             continue;
         };
         sold = true;
+        let mut coin = coin.clone();
+        if let Some(guard) = Guard::of(&coin.code).await? {
+            match guards::release(&guard).await {
+                // They were tied up for this and nothing else.
+                Ok(Release::Free) => coin.free = coin.free.max(held.units),
+                Ok(Release::Sold) => continue,
+                Ok(Release::Unclear) => {
+                    notice = Some(format!(
+                        "{} should be sold, but Kraken hasn't said whether its stop-loss is cancelled. It tries again \
+                         at the next check.",
+                        coin.name
+                    ));
+                    continue;
+                }
+                Err(error) => {
+                    notice = Some(error.to_string());
+                    continue;
+                }
+            }
+        }
+        let coin = &coin;
         let size = plan::sale_size(coin, held.units);
         if !plan::accepted(coin, size) {
             notice = Some(format!(
@@ -263,7 +314,7 @@ async fn check() -> laravel::Result<Option<String>> {
             continue;
         }
         // One sale that fails must not hold up the next.
-        match send(&rules, coin, "sell", size, &money, &account, &decision.reason, None).await {
+        match send(rules, coin, "sell", size, &money, account, &decision.reason, None).await {
             Ok(true) => {}
             Ok(false) => return Ok(notice),
             Err(error) => notice = Some(error.to_string()),
@@ -280,7 +331,7 @@ async fn check() -> laravel::Result<Option<String>> {
     if !rules.second_look {
         let (decision, coin) = (&decisions[at], &coins[at]);
         let size = plan::buy_size(coin, decision.spend)?;
-        send(&rules, coin, "buy", size, &money, &account, &decision.reason, None).await?;
+        send(rules, coin, "buy", size, &money, account, &decision.reason, None).await?;
         return Ok(None);
     }
 
@@ -296,13 +347,13 @@ async fn check() -> laravel::Result<Option<String>> {
         return Ok(None);
     }
     // That took a while, so the price has to pass again.
-    let (money, coins) = look(&rules, &account, Prices::Now).await?;
-    let decisions = plan::decide(&rules, &money, &coins)?;
+    let (money, coins) = look(rules, account, Prices::Now).await?;
+    let decisions = plan::decide(rules, &money, &coins)?;
     if buy(&decisions) == Some(at) {
         let (decision, coin) = (&decisions[at], &coins[at]);
         let size = plan::buy_size(coin, decision.spend)?;
         let note = Some(opinion.note);
-        send(&rules, coin, "buy", size, &money, &account, &decision.reason, note).await?;
+        send(rules, coin, "buy", size, &money, account, &decision.reason, note).await?;
     }
 
     Ok(None)
@@ -493,6 +544,16 @@ fn exchange<'a>(names: &'a Names, currency: &str) -> Option<(&'a portfolio::Pair
         .or_else(|| Some((names.market("GBP", currency)?, true)))
 }
 
+/// Pounds for one of a currency now.
+pub(super) async fn rate_now(currency: &str) -> laravel::Result<i64> {
+    if currency == "GBP" {
+        return Ok(SCALE);
+    }
+    let names = portfolio::names().await?;
+
+    rate(&names, currency, &prices(&names, &[]).await?)
+}
+
 /// Pounds for one of a currency. Rounded up, so a limit in pounds is never passed.
 fn rate(names: &Names, currency: &str, prices: &HashMap<String, (i64, i64)>) -> laravel::Result<i64> {
     if currency == "GBP" {
@@ -530,6 +591,11 @@ async fn send(
         let held = position(&coin.code).await?.map(|one| one.units);
         let changed = held != coin.held.map(|held| held.units) || trader.halted.is_some();
         if changed || in_flight().await?.is_some() || live::is_busy().await? {
+            return Ok(None);
+        }
+        // Another check may have put a stop-loss back since this one cancelled it. Kraken is holding the coins for
+        // that, so this sale would take the owner's instead.
+        if side == "sell" && Guard::of(&coin.code).await?.is_some() {
             return Ok(None);
         }
         // Someone may have pressed stop, or saved other limits, since the decision was made.
@@ -651,19 +717,9 @@ async fn settle(id: i64, done: Done) -> laravel::Result<()> {
                 })
                 .await?;
             }
-        } else if let Some(mut position) = position {
-            let share = (i128::from(position.paid) * i128::from(done.filled) / i128::from(position.units)) as i64;
-            update!(trader { made += pounds - share }).await?;
-            if done.filled == position.units {
-                position.delete().await?;
-            } else {
-                update!(position {
-                    units -= done.filled,
-                    paid -= share,
-                    held: order.held_before - done.filled
-                })
-                .await?;
-            }
+        } else if let Some(position) = position {
+            let held = order.held_before - done.filled;
+            close(&mut trader, position, done.filled, pounds, held).await?;
         }
 
         Ok(true)
@@ -676,10 +732,35 @@ async fn settle(id: i64, done: Done) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Takes what has sold out of a trade, and counts what it made. `held` is how much of the coin the account has left.
+pub(super) async fn close(
+    trader: &mut Trader,
+    mut position: Position,
+    filled: i64,
+    pounds: i64,
+    held: i64,
+) -> laravel::Result<()> {
+    let share = (i128::from(position.paid) * i128::from(filled) / i128::from(position.units)) as i64;
+    update!(trader { made += pounds - share }).await?;
+    if filled == position.units {
+        position.delete().await?;
+    } else {
+        update!(position {
+            units -= filled,
+            paid -= share,
+            held: held
+        })
+        .await?;
+    }
+
+    Ok(())
+}
+
 /// Coins that have left the account were sold or moved by the owner, so they count as the ones bought here. It
 /// must never sell the owner's own in their place. What is too small to sell is left to the owner too.
 ///
-/// What a stop-loss or take-profit placed from the chat sold is known to be the owner's, so that doesn't count.
+/// What a stop-loss or take-profit placed from the chat sold is known to be the owner's, so that doesn't count. Nor
+/// can coins have gone that Kraken is holding for a stop-loss of its own.
 async fn give_back(account: &Account, names: &Names, sales: &[Sale]) -> laravel::Result<()> {
     db::transaction_with_attempts(3, async |_| {
         lock().await?;
@@ -690,12 +771,14 @@ async fn give_back(account: &Account, names: &Names, sales: &[Sale]) -> laravel:
                 // In case Kraken's balance hasn't caught up with the sale yet.
                 held = held.min(position.held - sold);
             }
-            let units = (position.units - (position.held - sold - held).max(0)).max(0);
+            let could_go = (position.units - guards::tied_up(&position.coin).await?).max(0);
+            let units = position.units - (position.held - sold - held).clamp(0, could_go);
             let least = names
                 .market(&position.coin, &position.currency)
                 .map_or(0, |pair| pair.min_amount);
             if units == 0 || units < least {
                 tracing::warn!(coin = position.coin, "Its coins have gone, so this trade is closed");
+                guards::unwanted(Some(&position.coin)).await?;
                 position.delete().await?;
                 continue;
             }
@@ -729,7 +812,7 @@ async fn raise_peaks(coins: &[Coin]) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn halt(why: &str) -> laravel::Result<()> {
+pub(super) async fn halt(why: &str) -> laravel::Result<()> {
     tracing::error!(why, "Automatic trading is halted");
     let mut trader = Trader::current().await?;
     update!(trader { halted: Some(why) }).await?;
@@ -770,8 +853,9 @@ async fn account_and_sales() -> laravel::Result<(Account, Vec<Sale>)> {
     let mut account = account().await?;
     let mut sales = Vec::new();
     for _ in 0..3 {
+        let sold = guards::settle().await?;
         let now = exits::new_sales().await?;
-        if now == sales {
+        if !sold && now == sales {
             return Ok((account, sales));
         }
         sales = now;
@@ -816,7 +900,7 @@ async fn recent() -> laravel::Result<Vec<TraderOrder>> {
         .await
 }
 
-async fn position(coin: &str) -> laravel::Result<Option<Position>> {
+pub(super) async fn position(coin: &str) -> laravel::Result<Option<Position>> {
     Position::query().filter(Position::coin.eq(coin)).first().await
 }
 

@@ -10,7 +10,7 @@ import Bots, { One as OneBot, type Bot } from '../../resources/js/pages/Bots';
 import Warnings from '../../resources/js/components/Warnings';
 import VerdictOnPast, { type Verdict } from '../../resources/js/components/Verdict';
 import Strategies, { One } from '../../resources/js/pages/Strategies';
-import Trading, { type Props } from '../../resources/js/pages/Trading';
+import Trading, { Guards, type Guard, type Props } from '../../resources/js/pages/Trading';
 import {
     average,
     buying,
@@ -75,12 +75,36 @@ const props: Props = {
     problem: null,
     started: false,
     holding: false,
+    guards: [],
     cap: 100,
     nextCheck: null,
     made: null,
     orders: [],
 };
 const page = (changes: Partial<Props> = {}) => renderToStaticMarkup(<Trading {...props} {...changes} />);
+
+describe('stop-losses waiting on Kraken', () => {
+    const guard: Guard = {
+        code: 'XBT',
+        name: 'Bitcoin',
+        stop: '£37,168.0',
+        take: null,
+        cancelled: false,
+        leaving: false,
+    };
+    const say = (more: Partial<Guard>) =>
+        renderToStaticMarkup(<Guards guards={[{ ...guard, ...more }]} />)
+            .replace(/<[^>]*>/g, '')
+            .replaceAll('&#x27;', "'");
+
+    it('say what sells, when, and what is protecting it if they are gone', () => {
+        expect(say({})).toContain('sells the Bitcoin if it falls to £37,168.0. It works even if this website is down');
+        expect(say({ take: '£44,440.0' })).toContain('falls to £37,168.0, or rises to £44,440.0');
+        expect(say({ stop: null, cancelled: true })).toContain("Only this website's checks protect it now");
+        expect(say({ stop: null })).toContain('No stop-loss is waiting on Kraken for Bitcoin yet');
+        expect(say({ leaving: true })).toContain('still being cancelled');
+    });
+});
 
 describe('the settings form', () => {
     it('gives back exactly the settings it was given', () => {

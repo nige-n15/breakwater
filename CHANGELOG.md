@@ -2,6 +2,18 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.17.0 - 2026-12-26 - Automatic trading protected on Kraken
+
+### Added
+
+- Each coin automatic trading buys now gets a stop-loss that waits on Kraken. It works even when this website is down.
+- If your settings have a take-profit, that waits there too. Only one of them can ever sell.
+- The Trading page shows what is waiting, and at what price.
+
+### Changed
+
+- "Stop, and leave the coins to me" also cancels those orders on Kraken.
+
 ## 0.16.0 - 2026-12-26 - Stop-losses and take-profits
 
 ### Added

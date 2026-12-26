@@ -2146,6 +2146,15 @@ figcaption .note {
     font-size: 0.9375rem;
 }
 
+/* What waits on Kraken for the coins it bought */
+.guards {
+    flex-basis: 100%;
+}
+.guards li {
+    display: flex;
+    padding-block: 0.2rem;
+}
+
 /* What one buy could lose or make */
 .protections {
     display: grid;

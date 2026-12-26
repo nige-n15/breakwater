@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::models::{Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::money;
 use crate::trading::verdict::Answer;
-use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, pilot, portfolio, protect, sense, trader};
+use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, guards, pilot, portfolio, protect, sense, trader};
 use crate::two_factor;
 
 #[laravel::input]
@@ -86,6 +86,11 @@ pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> larave
     let later = waiting.map(|(rules, _)| rules.coins.clone()).unwrap_or_default();
     let coins = choices(&rules, later).await?;
     let suggestion = Suggestion::waiting_for(&user, &trader.asked().await?).await?;
+    // The page is still useful if Kraken can't be reached to name them.
+    let guards = guards::shown()
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "No stop-losses to show"))
+        .unwrap_or_default();
     let orders = TraderOrder::query()
         .filter(TraderOrder::filled.gt(0) | TraderOrder::state.eq("sent"))
         .order_by(TraderOrder::id.desc())
@@ -116,6 +121,7 @@ pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> larave
             problem => &trader.problem,
             started => trader.started_at.is_some(),
             holding => Position::query().exists().await?,
+            guards => guards,
             // Pounds. No page can change it.
             cap => broker::limit().ok().map(|cap| cap / SCALE),
             nextCheck => trader.checked_at.map(|at| at + CHECK_MINUTES * 60),

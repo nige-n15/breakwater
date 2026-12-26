@@ -496,7 +496,7 @@ function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange:
     );
 }
 
-function Level({ field, draft, setDraft, errors, changes }: Editing & { field: Field }) {
+export function Level({ field, draft, setDraft, errors, changes }: Editing & { field: Field }) {
     const { key, label, unit, min, max, start, help } = field;
     const on = draft.on[key];
     const problem = errors[`rules.${key}`];
@@ -549,7 +549,7 @@ function Level({ field, draft, setDraft, errors, changes }: Editing & { field: F
     );
 }
 
-function Coins({ draft, setDraft, errors, coins }: Editing & { coins: Choice[] }) {
+export function Coins({ draft, setDraft, errors, coins }: Editing & { coins: Choice[] }) {
     const choose = (code: string, on: boolean) => {
         const chosen = coins.map((coin) => coin.code).filter((one) => (one === code ? on : draft.coins.includes(one)));
         setDraft({ ...draft, coins: chosen });

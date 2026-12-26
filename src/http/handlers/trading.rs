@@ -33,7 +33,7 @@ pub struct Fill {
 }
 
 #[derive(Serialize)]
-struct Choice {
+pub(super) struct Choice {
     code: String,
     name: String,
 }
@@ -43,6 +43,15 @@ struct Choice {
 struct Waiting<'a> {
     rules: &'a Rules,
     at: i64,
+}
+
+impl From<String> for Choice {
+    fn from(code: String) -> Choice {
+        Choice {
+            name: portfolio::friendly(&code),
+            code,
+        }
+    }
 }
 
 /// From the assistant. Filled in on the page, and saved only if the person presses Save.
@@ -70,23 +79,9 @@ struct Done {
 pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> laravel::Result<Page> {
     let trader = Trader::current().await?;
     let rules = trader.rules_now().await?;
-    let watch = Watch::current().await?;
-    // Only watched coins can be added, so a coin is seen on the desk before it is traded.
     let waiting = trader.waiting();
     let later = waiting.map(|(rules, _)| rules.coins.clone()).unwrap_or_default();
-    let mut codes = rules.coins.clone();
-    for code in later.into_iter().chain(watch.coins.to_vec()) {
-        if !codes.contains(&code) {
-            codes.push(code);
-        }
-    }
-    let coins: Vec<Choice> = codes
-        .into_iter()
-        .map(|code| Choice {
-            name: portfolio::friendly(&code),
-            code,
-        })
-        .collect();
+    let coins = choices(&rules, later).await?;
     let suggestion = Suggestion::waiting_for(&user, &trader.asked().await?).await?;
     let orders = TraderOrder::query()
         .filter(TraderOrder::filled.gt(0) | TraderOrder::state.eq("sent"))
@@ -125,6 +120,19 @@ pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> larave
             orders => orders.into_iter().map(done).collect::<Vec<_>>(),
         },
     ))
+}
+
+/// The coins that can be chosen: any already in use, then the watched ones. Only watched coins can be added, so a coin
+/// is seen on the desk before it is traded.
+pub(super) async fn choices(rules: &Rules, later: impl IntoIterator<Item = String>) -> laravel::Result<Vec<Choice>> {
+    let mut codes = rules.coins.clone();
+    for code in later.into_iter().chain(Watch::current().await?.coins.to_vec()) {
+        if !codes.contains(&code) {
+            codes.push(code);
+        }
+    }
+
+    Ok(codes.into_iter().map(Choice::from).collect())
 }
 
 /// Safer changes start at once. Riskier ones need a code and wait a day, so nobody loosens a limit in the heat of

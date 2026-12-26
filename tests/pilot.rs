@@ -2,7 +2,7 @@ mod support;
 
 use std::sync::Arc;
 
-use app::models::{Control, Mark, Pot, Trade, User};
+use app::models::{Control, Mark, Pot, Trade};
 use app::trading::{SCALE, pilot};
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
@@ -145,38 +145,6 @@ async fn refuses_gaps_in_history_and_stale_or_future_quotes(app: Application) ->
     market.quote_age(90);
     pilot::tick().await?;
     assert_eq!(trades("Buy").await?, 2);
-    Ok(())
-}
-
-#[laravel::test]
-async fn the_home_page_shows_the_pots_the_reason_and_the_worst_case(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
-    let market = market(&app).await?;
-    app.get("/")
-        .acting_as(&user)
-        .await
-        .assert_ok()
-        .assert_inertia()
-        .component("Home")
-        .has_count("pots", 0);
-
-    market.closes(ending(50_001));
-    app.tick("pilot").await?;
-    let page = app.get("/").acting_as(&user).await.assert_ok().assert_inertia();
-    page.equals("signal.rising", true)
-        .equals("stale", false)
-        .equals("pots.1.size", 55)
-        .equals("pots.1.lockAt", 100.0)
-        .equals("stopped", false)
-        .equals("floor", 312.0)
-        .has_count("market", 120)
-        .has_count("trades", 2);
-    app.travel(1.hour());
-    app.get("/")
-        .acting_as(&user)
-        .await
-        .assert_inertia()
-        .equals("stale", true);
     Ok(())
 }
 

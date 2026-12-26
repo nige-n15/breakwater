@@ -2135,6 +2135,20 @@ figcaption .note {
     font-size: 0.9375rem;
 }
 
+/* Practice bots */
+.practice-bot {
+    background: var(--sand);
+}
+.new-bot {
+    display: grid;
+    justify-items: start;
+    gap: 0.9rem;
+}
+.new-bot > label > :is(select, input) {
+    display: block;
+    margin-top: 0.3rem;
+}
+
 /* Appearance */
 .themes {
     width: fit-content;

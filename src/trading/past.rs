@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use laravel::db;
 use serde::{Deserialize, Serialize};
 
 use super::DAY;
@@ -19,7 +20,7 @@ const FEWEST: usize = 60;
 const GAP: i64 = 10;
 
 /// Pounds are scaled, like everywhere else. Gains are after fees, and count what is still held.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, db::Json)]
 pub struct Past {
     pub from: i64,
     pub to: i64,

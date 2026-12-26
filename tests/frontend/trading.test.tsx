@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import AutomaticProblems, { type AutomaticTrading } from '../../resources/js/components/Automatic';
 import NextCheck, { type Decision } from '../../resources/js/components/NextCheck';
 import { Result, type Past } from '../../resources/js/components/PastPrices';
+import Bots, { One as OneBot, type Bot } from '../../resources/js/pages/Bots';
 import Strategies, { One } from '../../resources/js/pages/Strategies';
 import Trading, { type Props } from '../../resources/js/pages/Trading';
 import {
@@ -379,5 +380,75 @@ describe('strategies', () => {
         expect(buys).toContain('At least this far below its 30-day high: 7%');
         expect(buys.join()).not.toContain('above its average');
         expect(sells).toEqual(['Falls this far below what it paid: 8%', 'Falls this far below its average: 1%']);
+    });
+});
+
+describe('practice bots', () => {
+    const test: Past = {
+        from: 1735689600,
+        to: 1780000000,
+        start: 2e10,
+        made: 3e8,
+        worst_fall: 1e8,
+        trades: 9,
+        good: 5,
+        still_open: 0,
+        stopped: null,
+        kept: 2e8,
+        kept_worst_fall: 3e8,
+    };
+    const bot: Bot = {
+        id: 1,
+        name: 'Dips',
+        strategy: 'Calm',
+        strategyId: 1,
+        buying: true,
+        lostOut: false,
+        problem: null,
+        start: 200,
+        value: 195.5,
+        since: 1780000000,
+        checked: null,
+        coins: [coins[0]],
+        holding: ['Bitcoin'],
+        test,
+        changed: false,
+        trades: [],
+    };
+    const one = (more: Partial<Bot> = {}, canChange = true) =>
+        renderToStaticMarkup(<OneBot bot={{ ...bot, ...more }} canChange={canChange} />);
+
+    it('always say it is practice money, and how they are doing', () => {
+        const page = one();
+        for (const words of ['Practice money', '£195.50', 'Down £4.50', 'Holding Bitcoin', 'Follows Calm', 'Pause']) {
+            expect(page).toContain(words);
+        }
+        expect(one({ changed: true })).toContain('has changed since the test');
+        expect(one({ buying: false })).toContain('Paused, so it only sells');
+    });
+
+    it('cannot be resumed past the loss limit, or changed by a view-only person', () => {
+        const stopped = one({ buying: false, lostOut: true });
+        expect(stopped).toContain('reached its loss limit');
+        expect(stopped).not.toContain('Resume');
+        expect(one({}, false)).not.toMatch(/Pause|Delete|with real money/);
+    });
+
+    it('start with practice money unless someone chooses otherwise', () => {
+        const page = (canChange: boolean) =>
+            renderToStaticMarkup(
+                <Bots
+                    colours={null}
+                    canChange={canChange}
+                    bots={[bot]}
+                    real={{ on: false, halted: false, strategy: 'Calm' }}
+                    coins={coins}
+                    strategies={[{ id: 1, name: 'Calm', signals: rules }]}
+                    rules={rules}
+                />,
+            );
+        expect(page(true)).toMatch(/<input type="radio"[^>]*checked=""[^>]*\/>\s*Practice money/);
+        expect(page(true)).toContain('Test it, then start');
+        expect(page(false)).not.toContain('New bot');
     });
 });

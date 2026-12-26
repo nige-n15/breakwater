@@ -7,7 +7,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use super::trading::check_signals;
-use crate::models::{Rules, Strategy, Trader, User};
+use crate::models::{Bot, Rules, Strategy, Trader, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -86,6 +86,9 @@ pub async fn update(
 pub async fn destroy(user: Authenticated<User>, strategy: Strategy) -> laravel::Result<Redirect> {
     if Trader::current().await?.strategy_id == Some(strategy.id) {
         invalid!(strategy => "Automatic trading uses this one. Choose another for it first.");
+    }
+    if let Some(bot) = Bot::query().filter(Bot::strategy_id.eq(strategy.id)).first().await? {
+        invalid!(strategy => format!("The practice bot “{}” uses this one. Delete the bot first.", bot.name));
     }
     tracing::info!(user = user.id, strategy = strategy.id, "Strategy deleted");
     strategy.delete().await?;

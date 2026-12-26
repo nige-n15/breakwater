@@ -1,4 +1,5 @@
 pub mod account;
+pub mod bots;
 pub mod broker;
 pub mod desk;
 pub mod kraken;

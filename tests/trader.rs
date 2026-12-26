@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 use app::ai::advice::{NewValue, SETTINGS, look_at_trading_settings, try_trading_settings};
 use app::ai::second_look::Opinion;
 use app::ai::{Assistant, SecondLook};
-use app::models::{Fund, Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User};
+use app::models::{Bot, BotPosition, BotTrade, Fund, Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User};
 use app::trading::past::{self, Market, Past};
 use app::trading::plan::{self, Action, Coin, Decision, Held, Money};
-use app::trading::{DAY, SCALE, live, trader};
+use app::trading::{DAY, SCALE, bots, live, trader};
 use app::two_factor;
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, FakeResponse, HttpFake, Request};
@@ -1784,5 +1784,212 @@ async fn the_assistant_knows_every_setting_and_its_real_range(app: Application) 
         .find(|one| one["setting"] == "calm");
     assert_eq!(calm.unwrap()["now"], 1.5);
     assert_eq!(seen["most_it_may_ever_have_in_open_trades_pounds"], 200.0);
+    Ok(())
+}
+
+// Practice bots: the same decisions with pretend money.
+
+/// A strategy that buys at once in the pretend market, and did nothing worse than nothing on its past prices.
+async fn eager() -> laravel::Result<Rules> {
+    let mut strategy = strategies().await?.remove(0);
+    let eager = Rules {
+        above_average: Some(0),
+        ..rules()
+    };
+    update!(strategy {
+        signals: eager.signals()
+    })
+    .await?;
+    Ok(eager)
+}
+
+async fn new_bot(app: &Application, user: &User, name: &str, rules: &Rules) -> laravel::testing::TestResponse {
+    app.post("/settings/bots")
+        .acting_as(user)
+        .json(json!({ "name": name, "strategy": 1, "pounds": 200, "rules": rules }))
+        .await
+}
+
+async fn bot() -> laravel::Result<Bot> {
+    Ok(Bot::query().order_by(Bot::id).first().await?.expect("there is a bot"))
+}
+
+/// Its cash is what it started with, less every buy and plus every sale.
+async fn assert_bot_adds_up() -> laravel::Result<()> {
+    let bot = bot().await?;
+    let trades = BotTrade::query().filter(BotTrade::bot_id.eq(bot.id)).get().await?;
+    let moved: i64 = trades
+        .iter()
+        .map(|one| if one.side == "buy" { -one.pounds } else { one.pounds })
+        .sum();
+    assert_eq!(bot.cash, bot.capital + moved);
+    assert_eq!(bot.fees, trades.iter().map(|one| one.fee).sum::<i64>());
+    let paid: i64 = BotPosition::query().get().await?.iter().map(|one| one.paid).sum();
+    assert_eq!(bot.cash + paid, bot.capital + bot.made);
+    Ok(())
+}
+
+/// Starting one also checks it straight away, on its own. This waits for that, or does it.
+async fn check_bots(app: &Application) -> laravel::Result<()> {
+    app.travel(5.minutes());
+    bots::tick().await
+}
+
+#[laravel::test]
+async fn a_practice_bot_trades_pretend_money_and_never_sends_an_order(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    let user = owner().await?;
+    let rules = eager().await?;
+    new_bot(&app, &user, "Eager", &rules).await.assert_valid(&[]);
+    check_bots(&app).await?;
+
+    let trades = BotTrade::query().get().await?;
+    assert_eq!((trades.len(), &*trades[0].side), (1, "buy"));
+    assert!(trades[0].pounds <= 10 * SCALE && trades[0].pounds > 9 * SCALE);
+    assert_bot_adds_up().await?;
+
+    exchange.price(30_000);
+    check_bots(&app).await?;
+    let bot = bot().await?;
+    assert_eq!(BotTrade::query().count().await?, 2);
+    assert!(bot.made < -2 * SCALE && bot.value == bot.cash);
+    assert_bot_adds_up().await?;
+    // Nothing real was asked for, bought or counted.
+    assert!(exchange.sides().is_empty());
+    assert_eq!(exchange.with(|kraken| kraken.rehearsed), 0);
+    assert_eq!(TraderOrder::query().count().await?, 0);
+    assert_eq!(Position::query().count().await?, 0);
+    assert_eq!(trader_now().await?.made, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn real_trading_and_practice_bots_leave_each_other_alone(app: Application) -> laravel::Result<()> {
+    let rules = Rules {
+        above_average: Some(0),
+        ..rules()
+    };
+    let exchange = started(&app, rules.clone()).await?;
+    eager().await?;
+    let user = owner().await?;
+    new_bot(&app, &user, "Eager", &rules).await.assert_valid(&[]);
+    check_bots(&app).await?;
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy"]);
+    let real = Position::query().get().await?;
+    assert_eq!((real.len(), BotPosition::query().count().await?), (1, 1));
+
+    app.delete(&format!("/settings/bots/{}", bot().await?.id))
+        .acting_as(&user)
+        .await
+        .assert_valid(&[]);
+    assert_eq!(BotPosition::query().count().await?, 0);
+    assert_eq!(BotTrade::query().count().await?, 0);
+    assert_eq!(Position::query().get().await?, real);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_bot_that_would_have_lost_money_is_not_created(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    // Prices swing 1% and back, so selling at every dip below the average only pays fees.
+    let mut strategy = strategies().await?.remove(0);
+    let churn = Rules {
+        above_average: Some(0),
+        below_average: Some(0),
+        average_days: 5,
+        wait_hours: 1,
+        ..rules()
+    };
+    update!(strategy {
+        signals: churn.signals()
+    })
+    .await?;
+    new_bot(&app, &user, "Churn", &churn).await.assert_invalid(&["test"]);
+    assert_eq!(Bot::query().count().await?, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_bot_follows_its_strategy_and_says_its_test_is_old(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let user = owner().await?;
+    let rules = eager().await?;
+    app.post("/settings/strategies/1/copy").acting_as(&user).await;
+    app.post("/settings/bots")
+        .acting_as(&user)
+        .json(json!({ "name": "Copy", "strategy": 2, "pounds": 200, "rules": rules }))
+        .await
+        .assert_valid(&[]);
+    let page = async || {
+        app.get("/settings/bots")
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+    };
+    page().await.component("Bots").equals("bots.0.changed", false);
+
+    let careful = Rules {
+        stop_loss: 3,
+        ..rules.clone()
+    };
+    app.put("/settings/strategies/2")
+        .acting_as(&user)
+        .json(json!({ "rules": careful }))
+        .await
+        .assert_valid(&[]);
+    page().await.equals("bots.0.changed", true);
+    let strategy = strategies().await?.remove(1);
+    assert_eq!(bot().await?.rules_with(&strategy).stop_loss, 3);
+
+    app.put("/settings/trading")
+        .acting_as(&user)
+        .json(json!({ "rules": rules, "strategy": 1 }))
+        .await;
+    app.delete("/settings/strategies/2")
+        .acting_as(&user)
+        .await
+        .assert_invalid(&["strategy"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_bot_stops_at_its_loss_limit_and_a_paused_one_still_sells(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    let user = owner().await?;
+    let rules = Rules {
+        max_loss: 1,
+        ..eager().await?
+    };
+    new_bot(&app, &user, "Short leash", &rules).await.assert_valid(&[]);
+    check_bots(&app).await?;
+    let url = format!("/settings/bots/{}", bot().await?.id);
+    let pause = async |buying: bool| app.put(&url).acting_as(&user).json(json!({ "buying": buying })).await;
+    pause(false).await.assert_valid(&[]);
+    exchange.price(30_000);
+    check_bots(&app).await?;
+    assert_eq!(BotPosition::query().count().await?, 0);
+
+    pause(true).await.assert_valid(&[]);
+    check_bots(&app).await?;
+    let stopped = bot().await?;
+    assert!(!stopped.buying && stopped.lost_out);
+    pause(true).await.assert_invalid(&["bot"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_full_access_people_can_run_bots(app: Application) -> laravel::Result<()> {
+    let _exchange = exchange(&app);
+    let viewer = User::factory().create().await?;
+    app.get("/settings/bots")
+        .acting_as(&viewer)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("canChange", false);
+    new_bot(&app, &viewer, "Mine", &rules()).await.assert_forbidden();
     Ok(())
 }

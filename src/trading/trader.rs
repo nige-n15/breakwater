@@ -339,24 +339,11 @@ async fn look(rules: &Rules, account: &Account, prices: Prices) -> laravel::Resu
         }
     }
 
-    let mut pairs: Vec<String> = wanted
-        .iter()
-        .filter_map(|(coin, currency)| names.market(coin, currency))
-        .chain(
-            ["USD", "EUR"]
-                .into_iter()
-                .filter_map(|currency| exchange(&names, currency))
-                .map(|(pair, _)| pair),
-        )
-        .map(|pair| pair.key.clone())
-        .collect();
-    pairs.sort_unstable();
-    pairs.dedup();
     let prices = match prices {
-        Prices::Now => kraken::prices(&pairs).await?,
+        Prices::Now => self::prices(&names, &wanted).await?,
         Prices::Recent => {
-            let key = format!("trader:prices:{}", pairs.join(","));
-            cache::remember(&key, 10.seconds(), async || kraken::prices(&pairs).await).await?
+            let key = format!("trader:prices:{}", pairs(&names, &wanted).join(","));
+            cache::remember(&key, 10.seconds(), async || self::prices(&names, &wanted).await).await?
         }
     };
 
@@ -419,11 +406,61 @@ async fn look(rules: &Rules, account: &Account, prices: Prices) -> laravel::Resu
     ))
 }
 
+/// Kraken's prices for some coins, and the exchange rates to turn them into pounds.
+pub(super) async fn prices(names: &Names, wanted: &[(&str, &str)]) -> laravel::Result<HashMap<String, (i64, i64)>> {
+    kraken::prices(&pairs(names, wanted)).await
+}
+
+fn pairs(names: &Names, wanted: &[(&str, &str)]) -> Vec<String> {
+    let mut pairs: Vec<String> = wanted
+        .iter()
+        .filter_map(|(coin, currency)| names.market(coin, currency))
+        .chain(
+            ["USD", "EUR"]
+                .into_iter()
+                .filter_map(|currency| exchange(names, currency))
+                .map(|(pair, _)| pair),
+        )
+        .map(|pair| pair.key.clone())
+        .collect();
+    pairs.sort_unstable();
+    pairs.dedup();
+
+    pairs
+}
+
 async fn coin(
     code: &str,
     currency: &str,
     position: Option<&Position>,
     account: &Account,
+    names: &Names,
+    prices: &HashMap<String, (i64, i64)>,
+) -> laravel::Result<Coin> {
+    let market = market_now(code, currency, names, prices).await?;
+
+    Ok(Coin {
+        worth: account
+            .assets
+            .iter()
+            .find(|asset| asset.code == code)
+            .and_then(|asset| asset.value)
+            .unwrap_or_default(),
+        free: free(account, code),
+        held: position.map(|one| Held {
+            units: one.units,
+            price: one.price,
+            peak: one.peak.max(market.bid),
+        }),
+        held_back: cache::get(&held_back(code)).await?,
+        ..market
+    })
+}
+
+/// A coin's market, with none of it owned. Practice bots start from the same one.
+pub(super) async fn market_now(
+    code: &str,
+    currency: &str,
     names: &Names,
     prices: &HashMap<String, (i64, i64)>,
 ) -> laravel::Result<Coin> {
@@ -453,19 +490,10 @@ async fn coin(
         ask,
         rate: rate(names, currency, prices)?,
         closes: closes.into_iter().map(|(_, close, _)| close).collect(),
-        worth: account
-            .assets
-            .iter()
-            .find(|asset| asset.code == code)
-            .and_then(|asset| asset.value)
-            .unwrap_or_default(),
-        free: free(account, code),
-        held: position.map(|one| Held {
-            units: one.units,
-            price: one.price,
-            peak: one.peak.max(bid),
-        }),
-        held_back: cache::get(&held_back(code)).await?,
+        worth: 0,
+        free: 0,
+        held: None,
+        held_back: None,
     })
 }
 

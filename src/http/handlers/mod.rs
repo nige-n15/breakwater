@@ -1,6 +1,7 @@
 pub mod appearance;
 pub mod approvals;
 pub mod automatic_trading;
+pub mod bots;
 pub mod briefings;
 pub mod buying;
 pub mod home;

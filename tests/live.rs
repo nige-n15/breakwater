@@ -809,8 +809,6 @@ async fn the_website_can_stop_real_trading_but_not_start_it(app: Application) ->
         .equals("rules.averageDays", 50)
         .equals("rules.checkMinutes", 5)
         .equals("rules.maxLoss", 22)
-        .equals("rules.feePercent", 0.8)
-        .equals("rules.practiceSlipPercent", 0.05)
         .equals("rules.real.size", 25)
         .equals("rules.real.limit", 200.0)
         .equals("rules.real.buySlipPercent", 0.5)

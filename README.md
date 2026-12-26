@@ -27,6 +27,7 @@ Everyone who signs in has an **Ask a question** button. It answers questions abo
 
 - buy or sell Bitcoin in the practice account, which everyone shares and the daily rule never touches
 - sell all the real-money fund's Bitcoin and stop real trading
+- place a stop-loss, a take-profit or both on coins already in the Kraken account, with real money. This needs two-step sign-in
 
 Nothing is traded until they press **Yes**. It can't buy with real money.
 
@@ -48,6 +49,7 @@ laravel dev
 | `src/trading/account.rs` | The rule, order sizes, fees and limits |
 | `src/trading/kraken.rs` | Reads public prices from Kraken |
 | `src/trading/pilot.rs` | Runs every five minutes, decides once a day |
+| `src/trading/exits.rs` | Stop-losses and take-profits asked for in the chat |
 | `src/ai/assistant.rs` | What the assistant is told and what it can do |
 | `src/ai/watcher.rs`, `src/ai/ideas.rs` | The regular comments, and the checks on each idea |
 | `src/trading/markets.rs` | Quotes, candles and market trades for the desk |

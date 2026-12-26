@@ -1,5 +1,6 @@
-//! Kraken's private API. `place` is the only function that can spend real money.
+//! Kraken's private API. `place` is the only function that can place an order.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine;
@@ -9,7 +10,7 @@ use laravel::Error;
 use laravel::http::client;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256, Sha512};
 use tokio::sync::Mutex;
 
@@ -38,6 +39,35 @@ pub struct Ticket {
     pub sent_at: i64,
 }
 
+/// A sale that waits at Kraken until the price gets there. With two legs only one can sell: as one does, Kraken
+/// reduces or cancels the other.
+#[derive(Clone, Debug)]
+pub struct Exit {
+    /// Kraken's name for the market.
+    pub pair: String,
+    pub volume: i64,
+    pub legs: Vec<Leg>,
+    pub sent_at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Leg {
+    pub client_id: String,
+    /// Kraken's name for it: `stop-loss` or `take-profit`.
+    pub kind: &'static str,
+    /// Once a trade happens at this price, it sells at the best price there is.
+    pub price: i64,
+}
+
+/// Everything `place` can send.
+#[derive(Clone, Copy, Debug)]
+pub enum Instruction<'a> {
+    /// Trade at once up to its limit price, or not at all.
+    Now(&'a Ticket),
+    /// Wait for a price, then sell.
+    AtPrice(&'a Exit),
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Placed {
     /// Kraken has it, or may have it. Look it up; never send it again.
@@ -50,7 +80,8 @@ pub enum Placed {
 pub enum Found {
     /// Kraken lists no such order.
     Missing,
-    Working,
+    /// Still open, and how much has traded so far.
+    Working(i64),
     Done(Done),
 }
 
@@ -76,14 +107,18 @@ pub fn limit() -> laravel::Result<i64> {
     }
 }
 
-/// Sends an order that trades at once or not at all, up to its limit price.
-pub async fn place(ticket: &Ticket) -> laravel::Result<Placed> {
-    if breaks_limit(ticket)? {
-        return Ok(Placed::Refused("it would break the LIVE_MAX_GBP limit".into()));
-    }
+/// Sends an order once. Whoever calls this must have saved it first.
+pub async fn place(instruction: Instruction<'_>) -> laravel::Result<Placed> {
+    let (endpoint, params) = match instruction {
+        Instruction::Now(ticket) if breaks_limit(ticket)? => {
+            return Ok(Placed::Refused("it would break the LIVE_MAX_GBP limit".into()));
+        }
+        Instruction::Now(ticket) => ("AddOrder", Params::Form(form(ticket)?)),
+        Instruction::AtPrice(exit) => exit_request(exit)?,
+    };
 
     // A timeout or a garbled answer says nothing about whether the order traded.
-    let Ok(body) = call("AddOrder", &form(ticket)?).await else {
+    let Ok(body) = call(endpoint, params).await else {
         return Ok(Placed::Sent);
     };
     Ok(match refusal(&body) {
@@ -114,16 +149,55 @@ fn breaks_limit(ticket: &Ticket) -> laravel::Result<bool> {
 }
 
 fn form(ticket: &Ticket) -> laravel::Result<String> {
-    let deadline = Timestamp::from_second(ticket.sent_at + DEADLINE)?.strftime("%Y-%m-%dT%H%%3A%M%%3A%SZ");
-
     Ok(format!(
-        "ordertype=limit&timeinforce=IOC&oflags=fciq&pair={}&type={}&volume={}&price={}&cl_ord_id={}&deadline={deadline}",
+        "ordertype=limit&timeinforce=IOC&oflags=fciq&pair={}&type={}&volume={}&price={}&cl_ord_id={}&deadline={}",
         ticket.pair,
         ticket.side,
         decimal(ticket.volume),
         decimal(ticket.limit_price),
         ticket.client_id,
+        deadline(ticket.sent_at)?.replace(':', "%3A"),
     ))
+}
+
+/// Always a sale, and never with borrowed money. The fee comes out of what it sells for, so no more coins go than
+/// were agreed.
+fn exit_request(exit: &Exit) -> laravel::Result<(&'static str, Params)> {
+    let deadline = deadline(exit.sent_at)?;
+    let order = |leg: &Leg| {
+        json!({
+            "ordertype": leg.kind, "type": "sell", "pair": exit.pair, "volume": decimal(exit.volume),
+            "price": decimal(leg.price), "trigger": "last", "oflags": "fciq", "cl_ord_id": leg.client_id,
+        })
+    };
+
+    match exit.legs.as_slice() {
+        [leg] => {
+            let mut order = order(leg);
+            order["deadline"] = deadline.replace(':', "%3A").into();
+            let form: Vec<String> = order
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(name, value)| format!("{name}={}", value.as_str().unwrap_or_default()))
+                .collect();
+
+            Ok(("AddOrder", Params::Form(form.join("&"))))
+        }
+        [one, two] => {
+            let orders = [order(one), order(two)];
+            let pair = json!({ "group_type": "oco", "orders": orders, "deadline": deadline });
+
+            Ok(("AddGroup", Params::Json(pair)))
+        }
+        _ => Err(Error::msg("Kraken takes one of these, or a pair")),
+    }
+}
+
+fn deadline(sent_at: i64) -> laravel::Result<String> {
+    Ok(Timestamp::from_second(sent_at + DEADLINE)?
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+        .to_string())
 }
 
 pub async fn find(client_id: &str) -> laravel::Result<Found> {
@@ -137,19 +211,42 @@ pub async fn find(client_id: &str) -> laravel::Result<Found> {
         let Some(order) = orders.values().find(|order| order["cl_ord_id"] == client_id) else {
             continue;
         };
-        let last = matches!(order["status"].as_str(), Some("closed" | "canceled" | "expired"));
-        return if last {
-            Ok(Found::Done(Done {
-                filled: field(&order["vol_exec"])?,
-                cost: field(&order["cost"])?,
-                fee: field(&order["fee"])?,
-            }))
-        } else {
-            Ok(Found::Working)
-        };
+        return found(order);
     }
 
     Ok(Found::Missing)
+}
+
+/// The same for several orders. Most are still open, and Kraken lists all of those in one answer.
+pub async fn find_all(client_ids: &[&str]) -> laravel::Result<HashMap<String, Found>> {
+    let result = read("OpenOrders", "").await?;
+    let open = result["open"]
+        .as_object()
+        .ok_or_else(|| Error::msg("Kraken sent no order list"))?;
+    let mut all = HashMap::new();
+    for &id in client_ids {
+        let order = open.values().find(|order| order["cl_ord_id"] == id);
+        let answer = match order {
+            Some(order) => found(order)?,
+            None => find(id).await?,
+        };
+        all.insert(id.to_owned(), answer);
+    }
+
+    Ok(all)
+}
+
+fn found(order: &Value) -> laravel::Result<Found> {
+    let last = matches!(order["status"].as_str(), Some("closed" | "canceled" | "expired"));
+    if !last {
+        return Ok(Found::Working(field(&order["vol_exec"])?));
+    }
+
+    Ok(Found::Done(Done {
+        filled: field(&order["vol_exec"])?,
+        cost: field(&order["cost"])?,
+        fee: field(&order["fee"])?,
+    }))
 }
 
 pub async fn balance() -> laravel::Result<Balance> {
@@ -237,7 +334,7 @@ pub fn key_name() -> Option<String> {
 }
 
 pub(super) async fn read(endpoint: &str, params: &str) -> laravel::Result<Value> {
-    let mut body = call(endpoint, params).await?;
+    let mut body = call(endpoint, Params::Form(params.to_owned())).await?;
     if let Some(why) = first_error(&body) {
         return Err(Error::msg(format!("Kraken refused {endpoint}: {why}")));
     }
@@ -245,7 +342,13 @@ pub(super) async fn read(endpoint: &str, params: &str) -> laravel::Result<Value>
     Ok(body["result"].take())
 }
 
-async fn call(endpoint: &str, params: &str) -> laravel::Result<Value> {
+enum Params {
+    Form(String),
+    /// For orders inside a list, which a form has no agreed way to write.
+    Json(Value),
+}
+
+async fn call(endpoint: &str, params: Params) -> laravel::Result<Value> {
     let settings = laravel::config().section::<Live>().clone();
     let (Some(key), Some(secret)) = (filled(settings.key), filled(settings.secret)) else {
         return Err(Error::msg("KRAKEN_KEY and KRAKEN_SECRET are not set"));
@@ -255,13 +358,19 @@ async fn call(endpoint: &str, params: &str) -> laravel::Result<Value> {
     static TURN: Mutex<()> = Mutex::const_new(());
     let _turn = TURN.lock().await;
     let nonce = nonce();
-    let body = format!("nonce={nonce}&{params}");
+    let (body, kind) = match params {
+        Params::Form(form) => (format!("nonce={nonce}&{form}"), "application/x-www-form-urlencoded"),
+        Params::Json(mut json) => {
+            json["nonce"] = nonce.into();
+            (json.to_string(), "application/json")
+        }
+    };
     let signature = sign(&path, nonce, &body, &secret)?;
 
     client::post(format!("https://api.kraken.com{path}"))
         .header("API-Key", &key)
         .header("API-Sign", &signature)
-        .body(body, "application/x-www-form-urlencoded")
+        .body(body, kind)
         .timeout(10.seconds())
         .ensure_successful()
         .await?

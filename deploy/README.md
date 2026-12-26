@@ -66,6 +66,16 @@ The same key pays for the comments beside the chart. Each one costs a few cents,
 
 Questions, and the figures needed to answer them, are sent to Anthropic. The model it uses needs Anthropic's standard 30-day data retention. Chats are deleted from this server after 90 days without use.
 
+### Stop-losses and take-profits
+
+People with full access can ask for these on coins already in the Kraken account. They are real orders.
+
+1. The account needs the trading key from step 2 of [Real money](#real-money), not the one that can only look. `LIVE_MAX_GBP` doesn't matter here, because these only sell.
+2. Each person sets up two-step sign-in, under Settings. If they typed their last code more than 12 hours ago, they sign out and in again first.
+3. Start with one very small order, and check it on Kraken.
+
+To change or cancel one, use Kraken.
+
 ## Automatic trading
 
 This trades real money by itself, inside limits you choose. It has not been tested on past prices, so start very small and only with money you can lose.

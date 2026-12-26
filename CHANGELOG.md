@@ -2,6 +2,18 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.16.0 - 2026-12-26 - Stop-losses and take-profits
+
+### Added
+
+- Ask the assistant for a stop-loss on coins you hold. Kraken sells them if the price falls to a level you choose.
+- Ask for a take-profit too. Kraken sells if the price rises to a level you choose.
+- Ask for both together on the same coins. Only one of them can ever sell.
+- Not sure what price to pick? Ask. It suggests levels from how much the coin usually moves, and you decide.
+- You see the amount, the price and what you would get, and nothing happens until you press Yes.
+- They wait on Kraken, so they work even when this website is down.
+- You need two-step sign-in, and a code typed in the last 12 hours.
+
 ## 0.15.0 - 2026-12-26 - Practice bots and protection
 
 ### Added

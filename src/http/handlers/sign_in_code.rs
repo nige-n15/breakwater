@@ -72,5 +72,5 @@ pub async fn store(auth: Auth<User>, session: Session, form: Valid<Code>) -> lar
     session.forget(WAITING);
     auth.login(&user).remember(remember).await?;
 
-    Ok(Redirect::intended(home::show, ()))
+    Ok(Redirect::intended(home::show, ()).with_cookie(two_factor::note_code(&user)))
 }

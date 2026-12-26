@@ -1,6 +1,6 @@
 # Spec: see and change your Kraken trades
 
-Status: **steps 1 and 2 and [automatic trading](#automatic-trading) are built.** Steps 3 and 4 are not.
+Status: **steps 1 and 2, [automatic trading](#automatic-trading), and [stop-losses and take-profits](#built-stop-losses-and-take-profits) from step 3 are built.** The rest of step 3, and step 4, are not.
 
 Breakwater becomes a simple way to look after one Kraken account, with an assistant that can explain it and prepare trades. The 50-day rule becomes an optional extra.
 
@@ -70,10 +70,10 @@ Built, in `src/two_factor.rs`. The page calls it "Two-step sign-in", under Setti
 - Turning it off, or getting new recovery codes, needs a code.
 - `breakwater user:reset-two-factor <email>` in the terminal, for when the phone and the recovery codes are both lost.
 
-**Left for step 3**, because nothing uses them until then:
+**For real trades from the chat:**
 
-- A real trade needs a code from the last 12 hours, because "Keep me signed in" can last much longer. No route or tool may reach a real trade without it.
-- The assistant's instructions gain one line: never ask for a password, a code or a key, and tell the person not to type one into the chat. Saved chats stop working when the instructions change, and step 3 has to change them anyway.
+- A real trade needs a code from the last 12 hours, because "Keep me signed in" can last much longer. No route or tool may reach a real trade without it. The browser keeps the time a code was last typed on that device, encrypted. When it is too old, the assistant says to sign out and in again, so there is nowhere new to type a code.
+- The assistant never asks for a password, a code or a key, and tells the person not to type one into the chat.
 
 ## Automatic trading
 
@@ -99,9 +99,11 @@ Built, in `src/trading/trader.rs`. Every five minutes it looks at the coins a pe
 **What it can't do**
 
 - Promise a gain. The page can [try settings on past prices](settings-help.md), but only roughly, and that proves little.
-- Protect the coins while this server is down. No stop-loss order rests at Kraken yet. That comes with step 3.
+- Protect the coins it bought while this server is down. Its stop-loss is a check every five minutes, not an order at Kraken. The assistant can place a real one, but only on the person's own coins.
 
 ## Step 3: change trades
+
+Only the stop-loss and take-profit row below is built. It uses the chat's approval step, not proposals.
 
 **What you can do**
 
@@ -109,11 +111,25 @@ Built, in `src/trading/trader.rs`. Every five minutes it looks at the coins a pe
 | --- | --- | --- |
 | Buy or sell now | `AddOrder`, limit, `IOC` | Trades at once up to the worst price on the card. Anything left is cancelled |
 | Buy or sell at a price | `AddOrder`, limit, `GTC` | Waits until filled or cancelled |
-| Add a stop-loss or take-profit | `AddOrder`, `stop-loss` or `take-profit` | Sales only. It sits at Kraken, so it works even when this server is down |
+| Add a stop-loss or take-profit | `AddOrder`, `stop-loss` or `take-profit`, or `AddGroup` for both | **Built.** Sales only. It sits at Kraken, so it works even when this server is down |
 | Change an order's price or size | `AmendOrder` | Keeps the same order number. Check Kraken's rules for stop-losses first; where it can't amend one, never leave a gap without protection unseen |
 | Cancel an order | `CancelOrder` | Any open order, including ones made on Kraken |
 
 All of these work with the *Create & modify orders* permission. Any market priced in the currency chosen on the page is allowed: pounds, dollars or euros. The limits below stay in pounds, converted at the price now. Read each one's price step, precision and minimums from `AssetPairs`.
+
+### Built: stop-losses and take-profits
+
+In `src/trading/exits.rs`. The assistant's tool is `place_stop_loss_or_take_profit`.
+
+- **What is sent.** A plain `stop-loss` or `take-profit`, set off by the last trade on Kraken. Once set off, it sells at the best price there is. That way it always sells in a crash, but the price isn't promised. A version with a limit price could be left behind. Never with borrowed money. `reduce_only` is for borrowed positions, so it isn't used.
+- **Both on the same coins.** `AddGroup` with `oco`, short for one-cancels-the-other. Kraken takes both or neither, ties up the coins once, and lets only one sell. Cancelling one cancels both.
+- **Not on a buy that is still waiting.** Kraken only takes them together with a new buy. An order can later change its price or size, and nothing else.
+- **Before Yes.** The server checks the coins are free and the person's own, the size, that the price is on the right side of the market, the Kraken key and the sign-in code. If anything is wrong, no Yes is offered and the assistant says why. It is all checked again on Yes.
+- **After Yes.** The order is saved against that one request, then sent, then looked up. If Kraken gives no clear answer, the person is told so, and no other can be placed until it is known. An order Kraken doesn't list after four minutes was never placed, because Kraken refuses it after 30 seconds.
+- **Beside automatic trading.** Its coins are left out. When one of these sells, automatic trading is told how much, so it doesn't think its own coins have gone.
+- **Beside the fund.** Only one at a time, as under "Living with the rule" below.
+
+### Not built yet
 
 **One path.** The assistant creates a *proposal*, from the chat or from one of its ideas beside the chart. Only a Yes on the proposal sends anything:
 
@@ -121,11 +137,11 @@ All of these work with the *Create & modify orders* permission. Any market price
 2. A card shows it: "**Real money.** Buy about 0.00106 Bitcoin for no more than £40.00, including about £0.32 in fees. Worst price: £37,900."
 3. **Yes** sends exactly what was saved. The proposal is marked used in the same step, so a second press does nothing.
 4. The server looks the order up and shows what really happened, including part-filled orders.
-5. Under it, in the loudest style on the site, the server tells the person to check the order themselves on Kraken, now, with a link. It shows after failures too, because an order that seemed to fail may have arrived. The chat already does this for `sell_real_bitcoin_and_stop`.
+5. Under it, in the loudest style on the site, the server tells the person to check the order themselves on Kraken, now, with a link. It shows after failures too, because an order that seemed to fail may have arrived. The chat already does this for `sell_real_bitcoin_and_stop`, stop-losses and take-profits.
 
 "Now" proposals expire after 2 minutes and the others after 10. This replaces the chat's current approval step for real trades, because that step describes a trade before its price is known. The assistant can create proposals, but has no tool that accepts one.
 
-**The assistant's tools.** Two new ones, making eight in all with step 4's:
+**The assistant's tools.** Two new ones. `propose_trade` replaces `place_stop_loss_or_take_profit`:
 
 | Tool | Takes |
 | --- | --- |
@@ -147,7 +163,7 @@ All of these work with the *Create & modify orders* permission. Any market price
 
 If any is missing, nothing can be bought. Raising a waiting buy's price or size is checked as if it were new. Sales aren't capped, so you can always get out, but you can't sell more than is free.
 
-**Code.** `broker::place`, `broker::amend` and `broker::cancel` become the only functions that can change anything on Kraken. Today `place` only handles instant BTC/GBP orders, so `Ticket` gains the pair and whether it waits. If an amend or cancel gets no clear answer, read the order again before showing a result.
+**Code.** `broker::place`, `broker::amend` and `broker::cancel` become the only functions that can change anything on Kraken. `place` already handles instant orders in any market, and stop-losses and take-profits. It still needs a limit order that waits. If an amend or cancel gets no clear answer, read the order again before showing a result.
 
 **Living with the rule.** The rule uses the account's total Bitcoin to work out whether its own orders went through. Trading by hand at the same time could mislead it or make it halt. So only one of them runs at a time:
 
@@ -188,4 +204,4 @@ Borrowing, moving money in or out, more than one Kraken account per copy, price 
 
 ## Kraken references
 
-[Balances](https://docs.kraken.com/api/docs/rest-api/get-extended-balance) · [Open orders](https://docs.kraken.com/api/docs/rest-api/get-open-orders) · [Trades](https://docs.kraken.com/api/docs/rest-api/get-trade-history) · [Add](https://docs.kraken.com/api/docs/rest-api/add-order) · [Amend](https://docs.kraken.com/api/docs/rest-api/amend-order) · [Cancel](https://docs.kraken.com/api/docs/rest-api/cancel-order) · [Rate limits](https://docs.kraken.com/api/docs/guides/spot-rest-ratelimits)
+[Balances](https://docs.kraken.com/api/docs/rest-api/get-extended-balance) · [Open orders](https://docs.kraken.com/api/docs/rest-api/get-open-orders) · [Trades](https://docs.kraken.com/api/docs/rest-api/get-trade-history) · [Add](https://docs.kraken.com/api/docs/rest-api/add-order) · [Add a pair](https://docs.kraken.com/api-reference/trading/add-group) · [Pairs explained](https://docs.kraken.com/exchange/guides/general/group-orders) · [Amend](https://docs.kraken.com/api/docs/rest-api/amend-order) · [Cancel](https://docs.kraken.com/api/docs/rest-api/cancel-order) · [Rate limits](https://docs.kraken.com/api/docs/guides/spot-rest-ratelimits)

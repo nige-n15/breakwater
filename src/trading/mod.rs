@@ -4,6 +4,7 @@ pub mod bench;
 pub mod bots;
 pub mod broker;
 pub mod desk;
+pub mod exits;
 pub mod history;
 pub mod kraken;
 pub mod live;

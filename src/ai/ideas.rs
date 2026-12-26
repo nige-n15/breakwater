@@ -273,7 +273,7 @@ fn called(order: &OpenOrder) -> &'static str {
     }
 }
 
-fn describe(order: &OpenOrder, decimals: u32) -> String {
+pub(crate) fn describe(order: &OpenOrder, decimals: u32) -> String {
     let buying = order.side == "buy";
     let what = format!(
         "{} {} {}",
@@ -297,7 +297,7 @@ fn describe(order: &OpenOrder, decimals: u32) -> String {
     }
 }
 
-fn away(price: i64, now: i64) -> String {
+pub(crate) fn away(price: i64, now: i64) -> String {
     let percent = (price as f64 / now as f64 - 1.0) * 100.0;
 
     format!(
@@ -308,7 +308,7 @@ fn away(price: i64, now: i64) -> String {
 }
 
 /// Drops the zeros at the end: 0.0015, not 0.00150000.
-fn coins(amount: i64) -> String {
+pub(crate) fn coins(amount: i64) -> String {
     let text = format!("{}.{:08}", amount / SCALE, amount % SCALE);
 
     text.trim_end_matches('0').trim_end_matches('.').to_owned()

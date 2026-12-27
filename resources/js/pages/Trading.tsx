@@ -523,7 +523,17 @@ function Suggestion({
     );
 }
 
-function Group({ icon, title, note, children }: { icon: Shape; title: string; note: string; children: ReactNode }) {
+export function Group({
+    icon,
+    title,
+    note,
+    children,
+}: {
+    icon: Shape;
+    title: string;
+    note: string;
+    children: ReactNode;
+}) {
     return (
         <section className="panel group" aria-label={title}>
             <header>
@@ -545,7 +555,7 @@ interface Editing {
     changes: Difference[];
 }
 
-function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+export function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
     return (
         <label className="toggle">
             <input type="checkbox" role="switch" checked={on} onChange={(event) => onChange(event.target.checked)} />

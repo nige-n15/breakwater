@@ -2,6 +2,17 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.19.0 - 2026-12-27 - Make and change strategies in one place
+
+### Added
+
+- Press "New strategy" on the Strategies page to make one, with its own name and settings.
+- Press "Change" on a strategy to edit it there. It tells you which practice bots use it.
+
+### Changed
+
+- The strategy your real money follows is still changed on the Trading page, with its code and its wait.
+
 ## 0.18.0 - 2026-12-27 - Today as a picture
 
 ### Added

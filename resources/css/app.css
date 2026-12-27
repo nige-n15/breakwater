@@ -1851,7 +1851,7 @@ figcaption .note {
     width: 12rem;
     margin-top: 0.3rem;
 }
-:is(.trading, .trading > form, .levels) {
+:is(.trading, .trading > form, .strategy-form, .levels) {
     display: grid;
     align-content: start;
     gap: var(--gap);
@@ -2035,7 +2035,7 @@ figcaption .note {
 .warnings .note:not(:first-child) {
     margin-top: 0.4rem;
 }
-.save-bar > :is(.problem, .changes, .warnings) {
+.save-bar > :is(.problem, .hitch, .changes, .warnings, .follows) {
     flex-basis: 100%;
 }
 .save-bar .changes {
@@ -2151,6 +2151,9 @@ figcaption .note {
     .group:nth-child(1) {
         grid-row: 1 / 3;
     }
+    .strategy-form .group:nth-child(1) {
+        grid-row: 1 / 4;
+    }
     .group:nth-child(3) {
         grid-area: 2 / 2 / 4 / 3;
     }
@@ -2168,7 +2171,11 @@ figcaption .note {
     align-content: start;
     gap: 0.6rem;
 }
-.drop input[type='text'] {
+.strategy > label {
+    max-width: 24rem;
+    font-weight: 500;
+}
+:is(.drop, .strategy > label) input[type='text'] {
     display: block;
     width: 100%;
     margin-top: 0.3rem;

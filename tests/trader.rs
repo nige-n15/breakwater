@@ -2766,6 +2766,13 @@ async fn a_bot_follows_its_strategy_and_says_its_test_is_old(app: Application) -
             .assert_inertia()
     };
     page().await.component("Bots").equals("bots.0.changed", false);
+    app.get("/settings/strategies")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("bots.2.0", "Copy")
+        .equals("most", Strategy::MOST);
 
     let careful = Rules {
         stop_loss: 3,

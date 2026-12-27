@@ -34,6 +34,10 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
     let trader = Trader::current().await?;
     let rules = trader.asked().await?;
     let strategies = Strategy::query().order_by(Strategy::id).get().await?;
+    let mut bots: HashMap<i64, Vec<String>> = HashMap::new();
+    for bot in Bot::query().order_by(Bot::id).get().await? {
+        bots.entry(bot.strategy_id).or_default().push(bot.name);
+    }
     let fee = pilot::settings()?.fee_bps;
     let findings: HashMap<i64, Vec<Finding>> = strategies
         .iter()
@@ -49,6 +53,9 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
             findings => findings,
             breakEven => sense::percent(sense::break_even_bps(fee)),
             using => trader.strategy_id,
+            // The practice bots that follow each one. They pick up any change to it.
+            bots => bots,
+            most => Strategy::MOST,
             rules => &rules,
             // When the riskier part of the one in use starts.
             waiting => trader.waiting().map(|(_, at)| at),

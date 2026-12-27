@@ -6,12 +6,28 @@ import type { Colours } from '../colours';
 import { explain } from '../components/Ask';
 import Icon from '../components/Icon';
 import { gain, money, type Past } from '../components/PastPrices';
+import { useOutlook } from '../components/NextCheck';
 import Problem, { Hitch } from '../components/Problem';
 import SettingsPage from '../components/SettingsPage';
 import Summary from '../components/Summary';
 import Warnings from '../components/Warnings';
 import { when } from '../format';
-import { describe, twin, withSignals, type Finding, type Rules, type Strategy } from '../trading';
+import {
+    average,
+    buying,
+    describe,
+    differences,
+    draftOf,
+    rulesOf,
+    selling,
+    twin,
+    withSignals,
+    type Draft,
+    type Finding,
+    type Rules,
+    type Strategy,
+} from '../trading';
+import { Group, Level, Toggle } from './Trading';
 
 export interface Props {
     colours: Colours | null;
@@ -19,6 +35,10 @@ export interface Props {
     strategies: Strategy[];
     /** The one automatic trading follows. */
     using: number | null;
+    /** Names of the practice bots that follow each strategy, by its id. */
+    bots: Record<number, string[]>;
+    /** How many strategies can be kept. */
+    most: number;
     rules: Rules;
     /** What to know about each strategy, by its id. */
     findings: Record<number, Finding[]>;
@@ -29,7 +49,13 @@ export interface Props {
 }
 
 export default function Strategies(props: Props) {
-    const { colours, canChange, strategies, using, rules, waiting, findings, breakEven } = props;
+    const { colours, canChange, strategies, using, bots, most, rules, waiting, findings, breakEven } = props;
+    // One form at a time, so nothing half-typed is ever out of sight.
+    const [opened, setEditing] = useState<number | 'new' | null>(null);
+    const free = strategies.some(({ id }) => id === opened && id !== using);
+    const editing = opened === 'new' || free ? opened : null;
+    const [added, setAdded] = useState<string | null>(null);
+    const close = () => setEditing(null);
     const http = useHttp<Record<string, never>, { id: number; past: Past | null }[]>({});
     const [compared, setCompared] = useState<{ key: string; past: Map<number, Past | null> } | null>(null);
     const [problem, setProblem] = useState<string | null>(null);
@@ -60,28 +86,208 @@ export default function Strategies(props: Props) {
                 <Warnings findings={[]} breakEven={breakEven} />
                 {canChange && (
                     <div className="actions">
+                        {strategies.length < most && editing !== 'new' && (
+                            <button
+                                className="button"
+                                disabled={editing !== null}
+                                onClick={() => {
+                                    setAdded(null);
+                                    setEditing('new');
+                                }}
+                            >
+                                <Icon shape="decide" />
+                                New strategy
+                            </button>
+                        )}
                         <button className="quiet" disabled={http.processing} onClick={compare}>
                             <Icon shape="history" />
                             {http.processing ? 'Trying them all…' : 'Compare on past prices'}
                         </button>
                     </div>
                 )}
+                {canChange && strategies.length >= most && (
+                    <p className="note">You can keep {most} strategies. Delete one to make room for another.</p>
+                )}
+                {typeof editing === 'number' && (
+                    <p className="note">Save or cancel the one you are changing before you start another.</p>
+                )}
+                {added && <p role="status">“{added}” is saved. It is the last one on this page.</p>}
                 {problem && <Hitch role="alert">{problem}</Hitch>}
                 {past && <Compared past={past} biggestBuy={rules.biggest_buy} />}
             </section>
-            {strategies.map((one) => (
-                <One
-                    key={one.id}
-                    strategy={one}
-                    canChange={canChange}
-                    using={one.id === using}
-                    waiting={waiting}
-                    past={past?.get(one.id)}
-                    findings={findings[one.id]}
-                    same={twin(withSignals(rules, one.signals), strategies, one.id)}
+            {editing === 'new' && (
+                <Editor
+                    strategies={strategies}
+                    rules={rules}
+                    onSaved={(name) => {
+                        setAdded(name);
+                        close();
+                    }}
+                    onCancel={close}
                 />
-            ))}
+            )}
+            {strategies.map((one) =>
+                one.id === editing ? (
+                    <Editor
+                        key={one.id}
+                        strategy={one}
+                        bots={bots[one.id]}
+                        strategies={strategies}
+                        rules={rules}
+                        onSaved={close}
+                        onCancel={close}
+                    />
+                ) : (
+                    <One
+                        key={one.id}
+                        strategy={one}
+                        canChange={canChange}
+                        using={one.id === using}
+                        waiting={waiting}
+                        past={past?.get(one.id)}
+                        findings={findings[one.id]}
+                        same={twin(withSignals(rules, one.signals), strategies, one.id)}
+                        locked={editing !== null}
+                        onChange={() => {
+                            setAdded(null);
+                            setEditing(one.id);
+                        }}
+                    />
+                ),
+            )}
         </SettingsPage>
+    );
+}
+
+/** Makes a strategy, or changes one that automatic trading doesn't use. */
+export function Editor({
+    strategy,
+    bots = [],
+    strategies,
+    rules,
+    onSaved,
+    onCancel,
+}: {
+    /** Left out for a new one. */
+    strategy?: Strategy;
+    /** The practice bots that follow it. */
+    bots?: string[];
+    strategies: Strategy[];
+    /** What automatic trading uses. A new one starts from its signals, and its coins and amounts are never changed. */
+    rules: Rules;
+    onSaved: (name: string) => void;
+    onCancel: () => void;
+}) {
+    const { busy, errors, options } = useAction();
+    // Kept from when it was opened, so a later change to the page's settings doesn't look like one made here.
+    const [before] = useState(() => (strategy ? withSignals(rules, strategy.signals) : rules));
+    const [name, setName] = useState(strategy?.name ?? '');
+    const [draft, setDraft] = useState<Draft>(() => draftOf(before));
+    const typed = rulesOf(draft);
+    const seen = useOutlook(typed ?? before, '');
+    const changes = strategy && typed ? differences(before, typed, []) : [];
+    const unsaved = !strategy || !typed || changes.length > 0 || name.trim() !== strategy.name;
+    const field = { draft, setDraft, errors, changes };
+    const title = strategy ? `Change “${strategy.name}”` : 'New strategy';
+
+    const save = (rules: Rules) => {
+        const done = { ...options, onSuccess: () => onSaved(name.trim()) };
+        const form = { name, rules: { ...rules } };
+        if (strategy) {
+            router.put(`/settings/strategies/${strategy.id}`, form, done);
+        } else {
+            router.post('/settings/strategies', form, done);
+        }
+    };
+
+    return (
+        <form
+            className="strategy-form"
+            aria-label={title}
+            onSubmit={(event) => {
+                event.preventDefault();
+                if (typed) {
+                    save(typed);
+                }
+            }}
+        >
+            <section className="panel strategy">
+                <h2>
+                    <Icon shape="decide" />
+                    {title}
+                </h2>
+                <label>
+                    Its name
+                    <input
+                        type="text"
+                        required
+                        // The button that opened this has gone, so carry on from here.
+                        autoFocus
+                        maxLength={40}
+                        disabled={busy}
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                    />
+                </label>
+                {!strategy && <p className="note">It starts with the settings from your Trading page.</p>}
+            </section>
+            <fieldset className="levels" disabled={busy}>
+                <Group icon="buy" title="When it buys" note="Everything switched on here must agree.">
+                    {buying.map((one) => (
+                        <Level key={one.key} field={one} {...field} />
+                    ))}
+                    <div className="level">
+                        <Toggle
+                            label="The assistant can hold back a buy"
+                            on={draft.second_look}
+                            onChange={(second_look) => setDraft({ ...draft, second_look })}
+                        />
+                        <p className="note">It looks at each buy first. It can never start one.</p>
+                    </div>
+                </Group>
+                <Group icon="sell" title="When it sells" note="Any one of these is enough.">
+                    {selling.map((one) => (
+                        <Level key={one.key} field={one} {...field} />
+                    ))}
+                </Group>
+                <Group icon="chart" title="The average" note="Used for buying and selling.">
+                    <Level field={average} {...field} />
+                </Group>
+            </fieldset>
+            <div className="panel save-bar">
+                {Object.entries(errors).map(([key, why]) => (
+                    <Problem key={key}>Not saved. {why}</Problem>
+                ))}
+                {typed && (
+                    <Warnings
+                        findings={seen.outlook?.findings ?? []}
+                        same={twin(typed, strategies, strategy?.id ?? null)}
+                    />
+                )}
+                {typed && seen.problem && !Object.values(errors).includes(seen.problem) && (
+                    <Hitch role="status">{seen.problem}</Hitch>
+                )}
+                {bots.length > 0 && (
+                    <p className="follows">
+                        <Icon shape="robot" />
+                        <span>
+                            {bots.length === 1 ? 'A practice bot uses' : 'Practice bots use'} this strategy:{' '}
+                            {bots.join(', ')}. {bots.length === 1 ? 'It follows' : 'They follow'} your changes from the
+                            next check.
+                        </span>
+                    </p>
+                )}
+                <button className="button" disabled={busy || !unsaved}>
+                    <Icon shape="save" />
+                    {busy ? 'Saving…' : 'Save strategy'}
+                </button>
+                <button type="button" className="plain" disabled={busy} onClick={onCancel}>
+                    <Icon shape="no" />
+                    Cancel
+                </button>
+                <p className="note">This doesn&apos;t change automatic trading.</p>
+            </div>
+        </form>
     );
 }
 
@@ -114,6 +320,8 @@ export function One({
     past,
     findings = [],
     same,
+    locked = false,
+    onChange,
 }: {
     strategy: Strategy;
     canChange: boolean;
@@ -124,6 +332,9 @@ export function One({
     findings?: Finding[];
     /** Another strategy that is exactly like it. */
     same?: string;
+    /** Whether another one is being changed. */
+    locked?: boolean;
+    onChange?: () => void;
 }) {
     const { busy, problem, options } = useAction();
     const [name, setName] = useState(strategy.name);
@@ -160,40 +371,54 @@ export function One({
             </div>
             <Warnings findings={findings} same={same} />
             {problem && <Problem>{problem}</Problem>}
+            {canChange && using && (
+                <p className="note">
+                    Real money follows this one, so riskier changes need a code and wait a day. Only the Trading page
+                    can do that.
+                </p>
+            )}
             {canChange && (
                 <div className="actions">
-                    <Link className="quiet" href={`/settings/trading?strategy=${strategy.id}`}>
-                        <Icon shape="choose" />
-                        {using ? 'Change it' : 'Use or change it'}
+                    {!using && (
+                        <button className="quiet" disabled={locked || busy} onClick={onChange}>
+                            <Icon shape="change" />
+                            Change
+                        </button>
+                    )}
+                    <Link className={using ? 'quiet' : 'plain'} href={`/settings/trading?strategy=${strategy.id}`}>
+                        <Icon shape="real" />
+                        {using ? 'Change it on the Trading page' : 'Use it with real money'}
                     </Link>
                     <button className="plain" disabled={busy} onClick={() => router.post(`${url}/copy`, {}, options)}>
                         <Icon shape="copy" />
                         Copy
                     </button>
-                    <details className="drop">
-                        <Summary icon="change">Rename</Summary>
-                        <form
-                            onSubmit={(event) => {
-                                event.preventDefault();
-                                router.put(url, { name }, options);
-                            }}
-                        >
-                            <label>
-                                Its name
-                                <input
-                                    type="text"
-                                    required
-                                    maxLength={40}
-                                    value={name}
-                                    onChange={(event) => setName(event.target.value)}
-                                />
-                            </label>
-                            <button className="button" disabled={busy || name.trim() === strategy.name}>
-                                <Icon shape="save" />
-                                Save name
-                            </button>
-                        </form>
-                    </details>
+                    {using && (
+                        <details className="drop">
+                            <Summary icon="change">Rename</Summary>
+                            <form
+                                onSubmit={(event) => {
+                                    event.preventDefault();
+                                    router.put(url, { name }, options);
+                                }}
+                            >
+                                <label>
+                                    Its name
+                                    <input
+                                        type="text"
+                                        required
+                                        maxLength={40}
+                                        value={name}
+                                        onChange={(event) => setName(event.target.value)}
+                                    />
+                                </label>
+                                <button className="button" disabled={busy || name.trim() === strategy.name}>
+                                    <Icon shape="save" />
+                                    Save name
+                                </button>
+                            </form>
+                        </details>
+                    )}
                     {!using && (
                         <details className="drop">
                             <Summary icon="remove">Delete</Summary>

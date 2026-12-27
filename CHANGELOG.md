@@ -2,6 +2,13 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.18.0 - 2026-12-27 - Today as a picture
+
+### Added
+
+- "Paint", beside the Ask button, turns today's market into a picture with a few lines of prose. It is just for fun.
+- The scene and style are picked at random, so no two are alike. Save the ones you like, because they aren't kept.
+
 ## 0.17.0 - 2026-12-26 - Automatic trading protected on Kraken
 
 ### Added

@@ -17,7 +17,7 @@ use super::markets::money;
 use super::plan::in_pounds;
 use super::portfolio::{self, Pair};
 use super::trader;
-use crate::models::{Guard, Position, Rules, TraderOrder};
+use crate::models::{Guard, Position, Rules, Trader, TraderOrder};
 
 /// Seconds after which one Kraken doesn't list was never placed. Kraken refuses it after 30.
 const LOST_AFTER: i64 = 240;
@@ -102,12 +102,10 @@ pub(super) async fn let_go() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Marks them to be cancelled, for one coin or for all. `let_go` does it, and keeps trying.
-pub(super) async fn unwanted(coin: Option<&str>) -> laravel::Result<()> {
-    for mut guard in Guard::query().filter(Guard::unfinished()).get().await? {
-        if coin.is_none_or(|coin| guard.coin == coin) {
-            update!(guard { wanted: false }).await?;
-        }
+/// Marks one to be cancelled. `let_go` does it, and keeps trying.
+pub(super) async fn unwanted(coin: &str) -> laravel::Result<()> {
+    if let Some(mut guard) = Guard::of(coin).await? {
+        update!(guard { wanted: false }).await?;
     }
 
     Ok(())
@@ -133,22 +131,26 @@ pub(super) async fn release(guard: &Guard) -> laravel::Result<Release> {
     Ok(Release::Unclear)
 }
 
-/// Makes sure every coin it holds has one, at the right price. Returns anything the person should know.
-pub(super) async fn protect(rules: &Rules) -> laravel::Result<Option<String>> {
+/// Makes sure every coin the bots hold has one, at the price its own bot's rules ask for. Returns anything the person
+/// should know about each bot.
+pub(super) async fn protect(rules: &HashMap<i64, Rules>) -> laravel::Result<HashMap<i64, String>> {
     let positions = Position::query()
         .filter(Position::unguarded.eq(false))
         .order_by(Position::id)
         .get()
         .await?;
+    let mut notices = HashMap::new();
     if positions.is_empty() {
-        return Ok(None);
+        return Ok(notices);
     }
     let names = portfolio::names().await?;
     let wanted: Vec<(&str, &str)> = positions.iter().map(|one| (&*one.coin, &*one.currency)).collect();
     let prices = trader::prices(&names, &wanted).await?;
 
-    let mut notice = None;
     for position in &positions {
+        let Some(rules) = rules.get(&position.trader_id) else {
+            continue;
+        };
         let Some(pair) = names.market(&position.coin, &position.currency) else {
             continue;
         };
@@ -164,18 +166,27 @@ pub(super) async fn protect(rules: &Rules) -> laravel::Result<Option<String>> {
 
         // One that fails must not leave the next coin without its own.
         match guard(position, pair, levels).await {
-            Ok(said) => notice = said.or(notice),
-            Err(error) => notice = Some(error.to_string()),
+            Ok(said) => notices.extend(said.map(|said| (position.trader_id, said))),
+            Err(error) => {
+                notices.insert(position.trader_id, error.to_string());
+            }
         }
     }
 
-    Ok(notice)
+    Ok(notices)
 }
 
-/// What is waiting on Kraken now, as last known.
-pub async fn shown() -> laravel::Result<Vec<Shown>> {
-    let guards = Guard::query().filter(Guard::unfinished()).get().await?;
-    let positions = Position::query().order_by(Position::id).get().await?;
+/// What is waiting on Kraken now for one bot, as last known.
+pub async fn shown(bot: i64) -> laravel::Result<Vec<Shown>> {
+    let guards = Guard::query()
+        .filter(Guard::unfinished() & Guard::trader_id.eq(bot))
+        .get()
+        .await?;
+    let positions = Position::query()
+        .filter(Position::trader_id.eq(bot))
+        .order_by(Position::id)
+        .get()
+        .await?;
     if guards.is_empty() && positions.is_empty() {
         return Ok(Vec::new());
     }
@@ -240,10 +251,11 @@ async fn guard(position: &Position, pair: &Pair, levels: Levels) -> laravel::Res
 async fn place(position: &Position, pair: &Pair, levels: Levels) -> laravel::Result<Option<String>> {
     let sent_at = laravel::now().timestamp().as_second();
     let guard = db::transaction_with_attempts(3, async |_| {
-        let trader = trader::lock().await?;
+        trader::lock().await?;
+        let trader = Trader::find_or_fail(position.trader_id).await?;
         let same = trader::position(&position.coin)
             .await?
-            .is_some_and(|now| now.units == position.units && !now.unguarded);
+            .is_some_and(|now| now.units == position.units && now.trader_id == position.trader_id && !now.unguarded);
         // An order already on its way may be selling these coins.
         let selling = trader::in_flight()
             .await?
@@ -253,6 +265,7 @@ async fn place(position: &Position, pair: &Pair, levels: Levels) -> laravel::Res
         }
 
         create!(Guard {
+            trader_id: position.trader_id,
             coin: position.coin.clone(),
             currency: position.currency.clone(),
             volume: position.units,
@@ -419,8 +432,9 @@ async fn finish(guard: &Guard, done: Done, took: bool, never: bool) -> laravel::
     };
     let release = if done.filled > 0 { Release::Sold } else { Release::Free };
     let adds_up = db::transaction_with_attempts(3, async |_| {
-        let mut trader = trader::lock().await?;
+        trader::lock().await?;
         let mut guard = Guard::find_or_fail(guard.id).await?;
+        let mut trader = Trader::find_or_fail(guard.trader_id).await?;
         if !["sent", "waiting"].contains(&&*guard.state) {
             return Ok(true);
         }
@@ -441,6 +455,7 @@ async fn finish(guard: &Guard, done: Done, took: bool, never: bool) -> laravel::
             _ => (&guard.stop_id, guard.stop_price, "stop-loss"),
         };
         create!(TraderOrder {
+            trader_id: guard.trader_id,
             client_id: id.clone(),
             coin: guard.coin.clone(),
             currency: guard.currency.clone(),

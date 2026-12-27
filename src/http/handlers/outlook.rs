@@ -3,7 +3,7 @@
 use laravel::prelude::*;
 use serde::Serialize;
 
-use super::trading::{Change, check};
+use super::trading::{Change, check, check_coins};
 use crate::models::{Rules, Trader};
 use crate::trading::plan::Decision;
 use crate::trading::sense::Finding;
@@ -22,22 +22,32 @@ pub struct Outlook {
     break_even: String,
 }
 
+#[laravel::query]
+pub struct Which {
+    /// Which live bot. The first one if it is left out.
+    bot: Option<i64>,
+}
+
 /// With the saved settings.
-pub async fn show() -> laravel::Result<Json<Outlook>> {
-    outlook(&Trader::current().await?.rules_now().await?).await
+pub async fn show(Query(which): Query<Which>) -> laravel::Result<Json<Outlook>> {
+    let trader = Trader::pick(which.bot).await?;
+    let rules = trader.rules_now().await?;
+
+    outlook(&trader, &rules).await
 }
 
 /// With settings that haven't been saved. Nothing is kept.
 pub async fn store(form: Valid<Change>) -> laravel::Result<Json<Outlook>> {
-    check(&form.rules, &Trader::current().await?).await?;
+    let trader = Trader::pick(form.bot).await?;
+    check(&form.rules, &trader).await?;
+    check_coins(&form.rules, Some(trader.id)).await?;
 
-    outlook(&form.rules).await
+    outlook(&trader, &form.rules).await
 }
 
-async fn outlook(rules: &Rules) -> laravel::Result<Json<Outlook>> {
-    let trader = Trader::current().await?;
+async fn outlook(trader: &Trader, rules: &Rules) -> laravel::Result<Json<Outlook>> {
     let delayed = trader.delays(&trader.settled().await?, rules);
-    let decisions = trader::outlook(rules).await.map_err(|error| {
+    let decisions = trader::outlook(trader.id, rules).await.map_err(|error| {
         let why = error.to_string();
         laravel::report(error);
 

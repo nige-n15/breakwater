@@ -16,7 +16,9 @@ use serde_json::{Value, json};
 
 use super::advice::{look_at_trading_settings, suggest_trading_settings, try_trading_settings};
 use super::news;
-use crate::models::{Control, Desk, DeskTrade, Exit, Fund, Guard, Order, Position, Pot, Settings, Trade, Trader, User};
+use crate::models::{
+    Control, Desk, DeskTrade, Exit, Fund, Guard, LiveLimit, Order, Position, Pot, Settings, Trade, Trader, User,
+};
 use crate::trading::exits::Wish;
 use crate::trading::portfolio::Origin;
 use crate::trading::{CHECK_MINUTES, SCALE, broker, desk, exits, kraken, live, market, pilot, portfolio, trader};
@@ -359,14 +361,30 @@ async fn look_at_accounts(assistant: &Assistant) -> laravel::Result<Value> {
 }
 
 async fn automatic_trading() -> laravel::Result<Value> {
-    let trader = Trader::current().await?;
+    let limit = LiveLimit::current().await?;
+    let mut bots = Vec::new();
+    for trader in Trader::live().await? {
+        bots.push(live_bot(&trader).await?);
+    }
+
+    Ok(json!({
+        "live_bots": bots,
+        "every_live_bot_stops_buying_after_they_lose_together_pounds": limit.now(),
+        "every_live_bot_stopped_because_of_that": limit.lost_out,
+        "open_trades": looked_after().await?,
+    }))
+}
+
+async fn live_bot(trader: &Trader) -> laravel::Result<Value> {
     let rules = trader.rules_now().await?;
-    let next = trader::outlook(&rules)
+    let next = trader::outlook(trader.id, &rules)
         .await
         .inspect_err(|error| tracing::warn!(%error, "No look ahead"))
         .ok();
 
     Ok(json!({
+        "name": trader.name,
+        "coins": rules.coins,
         "on": trader.buying,
         "ever_started": trader.started_at.is_some(),
         "stopped_buying_at_loss_limit": trader.lost_out,
@@ -374,7 +392,6 @@ async fn automatic_trading() -> laravel::Result<Value> {
         "last_check_problem": trader.problem,
         "last_check": trader.checked_at.map(time),
         "gain_or_loss_pounds_on_closed_trades": pounds(trader.made),
-        "open_trades": looked_after().await?,
         "what_its_next_check_would_do_if_it_is_on": next.map(|next| next
             .into_iter()
             .map(|one| json!({ "coin": one.name, "does": one.action, "amount": one.amount, "because": one.reason }))

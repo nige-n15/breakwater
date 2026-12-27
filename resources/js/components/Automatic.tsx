@@ -4,6 +4,8 @@ import Problem from './Problem';
 
 export interface AutomaticTrading {
     on: boolean;
+    /** How many live bots are on. */
+    count: number;
     lostOut: boolean;
     halted: string | null;
     problem: string | null;
@@ -38,9 +40,7 @@ export default function AutomaticProblems({
                     </ul>
                 </CheckKraken>
             )}
-            {lostOut && (
-                <Problem alert={false}>Automatic trading reached your loss limit, so it stopped buying.</Problem>
-            )}
+            {lostOut && <Problem alert={false}>Automatic trading reached a loss limit, so it stopped buying.</Problem>}
             {!halted && problem && (
                 <Problem alert={false}>The last automatic check didn&apos;t finish. {problem}</Problem>
             )}

@@ -218,9 +218,14 @@ export default function Home(props: Props) {
                             <Icon shape="robot" />
                             Bots
                         </Link>
-                        <Link className={props.automatic.on ? 'plain automatic' : 'plain'} href="/settings/trading">
+                        <Link
+                            className={props.automatic.on ? 'plain automatic' : 'plain'}
+                            href={props.automatic.count > 1 ? '/settings/bots' : '/settings/trading'}
+                        >
                             <Icon shape="auto" />
-                            Automatic trading is {props.automatic.halted ? 'halted' : props.automatic.on ? 'on' : 'off'}
+                            {props.automatic.count > 1 && !props.automatic.halted
+                                ? `${props.automatic.count} live bots are on`
+                                : `Automatic trading is ${props.automatic.halted ? 'halted' : props.automatic.on ? 'on' : 'off'}`}
                         </Link>
                     </div>
                     {/* Hidden rather than removed, so the chart stays where the person left it. */}

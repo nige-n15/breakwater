@@ -37,7 +37,7 @@ interface Seen {
  * Asks the server what the next check would do, soon after the settings stop changing and once a minute after that.
  * Pass null for the saved settings.
  */
-export function useOutlook(rules: Rules | null, saved: string) {
+export function useOutlook(rules: Rules | null, saved: string, bot = 1) {
     const key = rules ? JSON.stringify(rules) : saved;
     const http = useHttp<Record<string, never>, Outlook>({});
     const [seen, setSeen] = useState<Seen>({ key, outlook: null, problem: null });
@@ -58,9 +58,11 @@ export function useOutlook(rules: Rules | null, saved: string) {
             onNetworkError: () => fail("The website can't be reached."),
         };
         const url = '/settings/trading/outlook';
-        http.transform(() => (rules ? { rules } : {}) as Record<string, never>);
+        http.transform(() => (rules ? { rules, bot } : {}) as Record<string, never>);
         // Every failure is already shown by the callbacks above.
-        (rules ? http.post(url, callbacks) : http.get(url, callbacks)).catch(() => {});
+        (rules ? http.post(url, callbacks) : http.get(bot === 1 ? url : `${url}?bot=${bot}`, callbacks)).catch(
+            () => {},
+        );
     });
 
     useEffect(() => {

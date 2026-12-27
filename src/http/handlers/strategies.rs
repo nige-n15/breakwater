@@ -7,6 +7,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
+use serde::Serialize;
 
 use super::trading::check_signals;
 use crate::models::{Bot, Rules, Strategy, Trader, User};
@@ -30,6 +31,15 @@ pub struct Change {
     rules: Option<Rules>,
 }
 
+/// A live bot that follows a strategy.
+#[derive(Serialize)]
+struct Following {
+    id: i64,
+    name: String,
+    /// When the riskier part of a change to it starts.
+    waiting: Option<i64>,
+}
+
 pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
     let trader = Trader::current().await?;
     let rules = trader.asked().await?;
@@ -37,6 +47,16 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
     let mut bots: HashMap<i64, Vec<String>> = HashMap::new();
     for bot in Bot::query().order_by(Bot::id).get().await? {
         bots.entry(bot.strategy_id).or_default().push(bot.name);
+    }
+    let mut using: HashMap<i64, Vec<Following>> = HashMap::new();
+    for bot in Trader::live().await? {
+        if let Some(strategy) = bot.strategy_id {
+            using.entry(strategy).or_default().push(Following {
+                id: bot.id,
+                waiting: bot.waiting().map(|(_, at)| at),
+                name: bot.name,
+            });
+        }
     }
     let fee = pilot::settings()?.fee_bps;
     let findings: HashMap<i64, Vec<Finding>> = strategies
@@ -52,13 +72,12 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
             strategies => strategies,
             findings => findings,
             breakEven => sense::percent(sense::break_even_bps(fee)),
-            using => trader.strategy_id,
+            // The live bots that follow each one. Those are changed on the Trading page only.
+            using => using,
             // The practice bots that follow each one. They pick up any change to it.
             bots => bots,
             most => Strategy::MOST,
             rules => &rules,
-            // When the riskier part of the one in use starts.
-            waiting => trader.waiting().map(|(_, at)| at),
         },
     ))
 }
@@ -85,7 +104,7 @@ pub async fn update(
     let Valid(Change { name, rules }) = form;
     if let Some(rules) = &rules {
         check_signals(rules, &[rules.with_signals(&strategy.signals)])?;
-        if Trader::current().await?.strategy_id == Some(strategy.id) {
+        if !Trader::following(strategy.id).await?.is_empty() {
             invalid!(strategy => "Automatic trading uses this one. Change it with Save settings.");
         }
     }
@@ -104,7 +123,7 @@ pub async fn update(
 }
 
 pub async fn destroy(user: Authenticated<User>, strategy: Strategy) -> laravel::Result<Redirect> {
-    if Trader::current().await?.strategy_id == Some(strategy.id) {
+    if !Trader::following(strategy.id).await?.is_empty() {
         invalid!(strategy => "Automatic trading uses this one. Choose another for it first.");
     }
     if let Some(bot) = Bot::query().filter(Bot::strategy_id.eq(strategy.id)).first().await? {

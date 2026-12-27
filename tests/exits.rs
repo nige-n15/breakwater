@@ -757,6 +757,7 @@ async fn says_when_the_coins_are_already_in_another_order(app: Application) -> l
 
 async fn bought_by_automatic_trading(units: i64) -> laravel::Result<Position> {
     create!(Position {
+        trader_id: 1,
         coin: "XBT",
         currency: "GBP",
         units: units,
@@ -776,6 +777,7 @@ async fn counts_coins_kraken_holds_for_automatic_trading_once(app: Application) 
     let units = SCALE * 3 / 1_000;
     bought_by_automatic_trading(units).await?;
     create!(Guard {
+        trader_id: 1,
         coin: "XBT",
         currency: "GBP",
         volume: units,
@@ -832,6 +834,7 @@ async fn never_touches_coins_automatic_trading_bought(app: Application) -> larav
 
     // While it is in the middle of an order, nobody knows whose the coins are.
     create!(TraderOrder {
+        trader_id: 1,
         client_id: "in-flight",
         coin: "XBT",
         currency: "GBP",

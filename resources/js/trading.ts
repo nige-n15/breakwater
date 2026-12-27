@@ -26,6 +26,10 @@ export interface Rules {
     below_average: number | null;
     trail: number | null;
     take_profit: number | null;
+    /** How many buy triggers must be met. All that are on when it is null. */
+    buy_needs: number | null;
+    /** How many sell triggers must be met, besides the stop-loss. Any one when it is null. */
+    sell_needs: number | null;
 }
 
 /** The settings that say when to trade. The others are how much it may use. */
@@ -41,6 +45,8 @@ const signals = [
     'below_average',
     'trail',
     'take_profit',
+    'buy_needs',
+    'sell_needs',
 ] as const satisfies (keyof Rules)[];
 
 export type Signals = Pick<Rules, (typeof signals)[number]>;
@@ -73,7 +79,7 @@ export interface Choice {
     name: string;
 }
 
-type Key = Exclude<keyof Rules, 'currency' | 'coins' | 'second_look'>;
+type Key = Exclude<keyof Rules, 'currency' | 'coins' | 'second_look' | 'buy_needs' | 'sell_needs'>;
 
 export interface Field {
     key: Key;
@@ -89,11 +95,18 @@ export interface Field {
 
 // The server checks the same ranges in src/models/trader.rs. `calm` is in tenths there, and in whole ones here.
 export const limits: Field[] = [
-    { key: 'biggest_buy', label: 'Biggest single buy', unit: '£', min: 5, max: 10_000 },
-    { key: 'most_a_day', label: 'Most to spend in 24 hours', unit: '£', min: 5, max: 10_000 },
-    { key: 'max_loss', label: 'Stop buying after losing', unit: '£', min: 1, max: 10_000 },
-    { key: 'most_in_coins', label: 'Most of your account in coins', unit: '%', min: 1, max: 100 },
-    { key: 'most_in_one', label: 'Most of your account in one coin', unit: '%', min: 1, max: 100 },
+    { key: 'biggest_buy', label: 'Max order', unit: '£', min: 5, max: 10_000 },
+    { key: 'most_a_day', label: 'Max total spend in 24 hours', unit: '£', min: 5, max: 10_000 },
+    { key: 'max_loss', label: 'Stop loss limit', unit: '£', min: 1, max: 10_000, help: 'Disables new buys.' },
+    {
+        key: 'most_in_coins',
+        label: '% Crypto',
+        unit: '%',
+        min: 1,
+        max: 100,
+        help: "It won't buy past this. It never sells to get back to it.",
+    },
+    { key: 'most_in_one', label: 'Max % in one coin', unit: '%', min: 1, max: 100 },
 ];
 
 export const average: Field = {
@@ -142,7 +155,14 @@ export const buying: Field[] = [
         start: 5,
         help: 'Waits for a dip.',
     },
-    { key: 'wait_hours', label: 'Wait between trades', unit: ' hours', min: 1, max: 168 },
+    {
+        key: 'wait_hours',
+        label: 'Wait between trades',
+        unit: ' hours',
+        min: 1,
+        max: 168,
+        help: "Always applies. It isn't a trigger.",
+    },
 ];
 
 export const selling: Field[] = [
@@ -152,7 +172,7 @@ export const selling: Field[] = [
         unit: '%',
         min: 1,
         max: 50,
-        help: 'The stop-loss. Always on.',
+        help: 'The stop-loss. Always on, and always sells by itself.',
     },
     {
         key: 'below_average',
@@ -183,6 +203,32 @@ export const selling: Field[] = [
     },
 ];
 
+/** The two groups of triggers. The stop-loss and the wait aren't counted, because they always apply. */
+export const triggers = {
+    buy_needs: buying.filter(({ start }) => start !== undefined),
+    sell_needs: selling.filter(({ start }) => start !== undefined),
+};
+export type Needs = keyof typeof triggers;
+
+/** How many must be met, or null for the usual: all of them to buy, and any one to sell. */
+const usual = (which: Needs, needs: number | null, on: number) => {
+    const count = needs === null ? null : Math.min(needs, on);
+    return count === (which === 'buy_needs' ? on : 1) || on < 2 ? null : count;
+};
+
+/** What the number means, in a sentence. */
+export function needing(which: Needs, needs: number | null, on: number) {
+    const count = usual(which, needs, on);
+    if (which === 'buy_needs') {
+        return count === null
+            ? 'All conditions must be met for buys to be enabled.'
+            : `At least ${count} of the ${on} conditions must be met for buys to be enabled.`;
+    }
+    return count === null
+        ? 'Any one condition triggers a sell.'
+        : `At least ${count} of the ${on} conditions must be met to trigger a sell. The stop-loss still sells by itself.`;
+}
+
 const fields = [...limits, average, ...buying, ...selling];
 const scale = (key: Key) => (key === 'calm' ? 10 : 1);
 
@@ -191,6 +237,8 @@ export interface Draft {
     currency: string;
     coins: string[];
     second_look: boolean;
+    buy_needs: number | null;
+    sell_needs: number | null;
     levels: Record<Key, string>;
     on: Record<Key, boolean>;
 }
@@ -202,10 +250,15 @@ export function draftOf(rules: Rules): Draft {
         currency: rules.currency,
         coins: rules.coins,
         second_look: rules.second_look,
+        buy_needs: rules.buy_needs,
+        sell_needs: rules.sell_needs,
         levels: each(({ key, start }) => String(rules[key] === null ? start : rules[key] / scale(key))),
         on: each(({ key }) => rules[key] !== null),
     };
 }
+
+/** How many of a group's triggers are switched on. */
+export const switchedOn = (draft: Draft, which: Needs) => triggers[which].filter(({ key }) => draft.on[key]).length;
 
 /** Null while something is missing or out of range. */
 export function rulesOf(draft: Draft): Rules | null {
@@ -220,7 +273,11 @@ export function rulesOf(draft: Draft): Rules | null {
         levels[key] = draft.on[key] ? whole : null;
     }
     const { currency, coins, second_look } = draft;
-    return coins.length ? ({ currency, coins, second_look, ...levels } as Rules) : null;
+    const needs = {
+        buy_needs: usual('buy_needs', draft.buy_needs, switchedOn(draft, 'buy_needs')),
+        sell_needs: usual('sell_needs', draft.sell_needs, switchedOn(draft, 'sell_needs')),
+    };
+    return coins.length ? ({ currency, coins, second_look, ...needs, ...levels } as Rules) : null;
 }
 
 export interface Difference {
@@ -234,11 +291,13 @@ export function differences(before: Rules, after: Rules, coins: Choice[]): Diffe
         rules.coins.map((code) => coins.find((coin) => coin.code === code)?.name ?? code).join(', ') || 'none';
     const words = (rules: Rules): [keyof Rules, string, string][] => [
         ['coins', 'Coins', list(rules)],
-        ['currency', 'Pays with', currencyName(rules.currency)],
+        ['currency', 'Trading currency', currencyName(rules.currency)],
         ...fields.map(({ key, label, unit }): [keyof Rules, string, string] => {
             const level = rules[key];
             return [key, label, level === null ? 'off' : show(level / scale(key), unit)];
         }),
+        ['buy_needs', 'Buy triggers needed', rules.buy_needs === null ? 'all' : `any ${rules.buy_needs}`],
+        ['sell_needs', 'Sell triggers needed', `any ${rules.sell_needs ?? 1}`],
         ['second_look', 'The assistant can hold back a buy', rules.second_look ? 'on' : 'off'],
     ];
     const now = words(before);
@@ -259,5 +318,14 @@ export function describe({ signals }: Strategy) {
             return level === null ? [] : [`${label}: ${show(level / scale(key), unit)}`];
         });
     const look = signals.second_look ? ['The assistant can hold back a buy'] : [];
-    return { buys: [...each(buying), ...look], sells: each(selling), average: each([average]) };
+    const on = (which: Needs) => triggers[which].filter(({ key }) => signals[key as keyof Signals] !== null).length;
+    const count = (which: Needs) => usual(which, signals[which], on(which));
+    const [buy, sell] = [count('buy_needs'), count('sell_needs')];
+    return {
+        buysWhen: buy === null ? 'Buys when all agree' : `Buys when any ${buy} of ${on('buy_needs')} agree`,
+        sellsWhen: sell === null ? 'Sells for any one' : `Sells at the stop-loss, or for any ${sell} of the others`,
+        buys: [...each(buying), ...look],
+        sells: each(selling),
+        average: each([average]),
+    };
 }

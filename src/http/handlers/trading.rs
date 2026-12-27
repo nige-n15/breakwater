@@ -141,6 +141,9 @@ pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> larave
             bot => trader.id,
             bots => bots,
             rules => &rules,
+            // Nobody has chosen any settings yet, so the page may suggest a currency.
+            untouched => trader.rules.is_none(),
+            mostCash => portfolio::most_cash().await?,
             waiting => waiting.map(|(rules, at)| Waiting { rules, at }),
             suggestion => suggestion.as_ref().map(|one| Suggested {
                 id: one.id,

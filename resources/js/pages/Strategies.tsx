@@ -28,7 +28,7 @@ import {
     type Rules,
     type Strategy,
 } from '../trading';
-import { Group, Level, Toggle } from './Trading';
+import { Group, HowMany, Level, needingNow, Toggle } from './Trading';
 
 export interface Props {
     colours: Colours | null;
@@ -238,7 +238,8 @@ export function Editor({
                 {!strategy && <p className="note">It starts with the settings from your Trading page.</p>}
             </section>
             <fieldset className="levels" disabled={busy}>
-                <Group icon="buy" title="When it buys" note="Everything switched on here must agree.">
+                <Group icon="buy" title="Buy triggers" note={needingNow(draft, 'buy_needs')}>
+                    <HowMany which="buy_needs" {...field} />
                     {buying.map((one) => (
                         <Level key={one.key} field={one} {...field} />
                     ))}
@@ -251,7 +252,8 @@ export function Editor({
                         <p className="note">It looks at each buy first. It can never start one.</p>
                     </div>
                 </Group>
-                <Group icon="sell" title="When it sells" note="Any one of these is enough.">
+                <Group icon="sell" title="Sell triggers" note={needingNow(draft, 'sell_needs')}>
+                    <HowMany which="sell_needs" {...field} />
                     {selling.map((one) => (
                         <Level key={one.key} field={one} {...field} />
                     ))}
@@ -343,7 +345,7 @@ export function One({
 }) {
     const { busy, problem, options } = useAction();
     const [name, setName] = useState(strategy.name);
-    const { buys, sells, average } = describe(strategy);
+    const { buys, buysWhen, sells, sellsWhen, average } = describe(strategy);
     const url = `/settings/strategies/${strategy.id}`;
     const live = using.length > 0;
     const starts = using.flatMap(({ waiting }) => waiting ?? []);
@@ -372,8 +374,8 @@ export function One({
                 </p>
             )}
             <div className="terms-of">
-                <Terms title="Buys when all agree" terms={buys} />
-                <Terms title="Sells for any one" terms={sells} />
+                <Terms title={buysWhen} terms={buys} />
+                <Terms title={sellsWhen} terms={sells} />
                 <Terms title="The average" terms={average} />
             </div>
             <Warnings findings={findings} same={same} />

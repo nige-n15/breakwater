@@ -228,6 +228,22 @@ async fn within(seconds: i64) -> laravel::Result<Option<Snapshot>> {
     result.map(Some)
 }
 
+/// The currency with the most free cash, as last fetched. Never calls Kraken.
+pub async fn most_cash() -> laravel::Result<Option<String>> {
+    let account = saved().await?.and_then(|snapshot| snapshot.account);
+    let free = |asset: &Asset| {
+        let free = i128::from((asset.amount - asset.in_orders).max(0));
+        free * i128::from(asset.value.unwrap_or_default()) / i128::from(asset.amount.max(1))
+    };
+
+    Ok(account
+        .iter()
+        .flat_map(|account| &account.assets)
+        .filter(|asset| ["GBP", "USD", "EUR"].contains(&asset.code.as_str()) && free(asset) > 0)
+        .max_by_key(|asset| free(asset))
+        .map(|asset| asset.code.clone()))
+}
+
 /// Whatever was last fetched. Never calls Kraken.
 pub async fn saved() -> laravel::Result<Option<Snapshot>> {
     match broker::key_name() {

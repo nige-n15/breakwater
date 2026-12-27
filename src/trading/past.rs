@@ -583,7 +583,7 @@ impl Run<'_> {
         };
         let at_high = ask(|range| range.1)?;
         let open = |range: &Option<(i64, i64)>| range.is_some();
-        let passes = |decision: &Decision| decision.checks.iter().all(|check| check.ok);
+        let passes = |decision: &Decision| decision.checks.iter().all(|check| check.ok || !check.needed);
         if at_high
             .iter()
             .zip(&ranges)
@@ -599,13 +599,18 @@ impl Run<'_> {
             };
             let yesterday = self.coins[at].closes.last().copied().unwrap_or_default();
             let around = low < yesterday && yesterday < high;
-            let never = at_low[at]
-                .checks
-                .iter()
-                .zip(&at_high[at].checks)
-                .any(|(low, high)| !low.ok && !high.ok && !(around && low.name == "Today's move"));
+            // The count can be higher in between than at either end, so it is taken from the triggers themselves.
+            let (mut could, mut never) = (0, false);
+            for (low, high) in at_low[at].checks.iter().zip(&at_high[at].checks) {
+                let possible = low.ok || high.ok || (around && low.name == "Today's move");
+                if !low.needed {
+                    could += i64::from(possible);
+                } else if low.name != plan::COUNT {
+                    never |= !possible;
+                }
+            }
 
-            !never
+            !never && (self.rules.buys_at() == self.rules.buy_triggers() || could >= self.rules.buys_at())
         }))
     }
 
@@ -751,13 +756,12 @@ fn first_sale(
         return Ok(Found::Peak(held.peak));
     };
     if steps.len() > 1 {
-        // It keeps a coin between a highest stop and a lowest gain, and a higher peak only raises the stop. If the
-        // lowest and highest prices are both kept at the highest peak, so is everything before.
+        // A higher peak only raises the stop, so if nothing could sell at the highest one, nothing could before.
         let top = Held {
             peak: held.peak.max(high),
             ..held
         };
-        if skips && !sells(rules, coin, top, low)? && !sells(rules, coin, top, high)? {
+        if skips && !plan::could_sell(rules, coin, top, (low, high)) {
             return Ok(Found::Peak(top.peak));
         }
         let middle = steps.start + steps.len() / 2;
@@ -777,7 +781,15 @@ fn first_sale(
     if sells(rules, coin, held, candle.open)? {
         return Ok(Found::Sale(step, candle.open));
     }
-    for reached in [candle.low, candle.high] {
+    // When it takes two triggers, one may need a fall and the other a rise, so they can be met only in between.
+    let between: Vec<i64> = if rules.sells_at() > 1 {
+        plan::turning_points(rules, coin, held)
+            .filter(|price| (candle.low..=candle.high).contains(price))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for reached in [candle.low].into_iter().chain(between).chain([candle.high]) {
         if sells(rules, coin, held, reached)? {
             return Ok(Found::Sale(step, level(rules, coin, held, candle.open, reached)?));
         }
@@ -975,7 +987,7 @@ mod tests {
             ((seed >> 33) % most as u64) as i64
         };
         let mut trades = 0;
-        for round in 0..6 {
+        for round in 0..10 {
             let markets = made_up(&mut random);
             let prices = Prices::new(&markets, None, 30).unwrap();
             let mut maybe = |least: i64, most: i64| (random(2) == 0).then(|| least + random(most - least + 1));
@@ -989,6 +1001,8 @@ mod tests {
                 below_average: maybe(0, 3),
                 trail: maybe(1, 10),
                 take_profit: maybe(1, 12),
+                buy_needs: maybe(1, 3),
+                sell_needs: maybe(2, 3),
                 stop_loss: maybe(1, 9).unwrap_or(15),
                 wait_hours: maybe(1, 60).unwrap_or(1),
                 biggest_buy: maybe(5, 60).unwrap_or(20),

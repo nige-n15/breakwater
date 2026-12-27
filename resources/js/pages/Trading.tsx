@@ -1,5 +1,5 @@
 import { Link, router, usePoll } from '@inertiajs/react';
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 
 import { useAction } from '../action';
 import { coinTone, type Colours } from '../colours';
@@ -25,15 +25,18 @@ import {
     draftOf,
     follows,
     limits,
+    needing,
     rulesOf,
     withSignals,
     selling,
+    switchedOn,
     tradingPage,
     twin,
     type Choice,
     type Difference,
     type Draft,
     type Field,
+    type Needs,
     type Rules,
     type Strategy,
 } from '../trading';
@@ -71,6 +74,10 @@ export interface Props {
     bot: number;
     bots: { id: number; name: string; strategy: number | null }[];
     rules: Rules;
+    /** Nobody has saved any settings yet. */
+    untouched: boolean;
+    /** The currency with the most free cash, if that is known. */
+    mostCash: string | null;
     /** Riskier settings that start later. */
     waiting: { rules: Rules; at: number } | null;
     /** From the assistant, for this person only. Nothing uses it until it is saved. */
@@ -288,7 +295,10 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     } = props;
     const filled = strategies.find(({ id }) => id === props.fill);
     const [draft, setDraft] = useState<Draft>(() =>
-        draftOf(filled ? withSignals(asked, filled.signals) : (suggestion?.rules ?? asked)),
+        draftOf({
+            ...(filled ? withSignals(asked, filled.signals) : (suggestion?.rules ?? asked)),
+            ...(props.untouched && !suggestion && props.mostCash && { currency: props.mostCash }),
+        }),
     );
     const [strategy, setStrategy] = useState(filled?.id ?? using);
     const [code, setCode] = useState('');
@@ -396,12 +406,10 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                     )}
                     <fieldset className="levels" disabled={!canChange || saving}>
                         <Group icon="limit" title="Your limits" note="It never buys past any of these.">
-                            <Coins {...field} coins={coins} />
-                            {limits.map((one) => (
-                                <Level key={one.key} field={one} {...field} />
-                            ))}
+                            <Limits {...field} coins={coins} mostCash={props.mostCash} />
                         </Group>
-                        <Group icon="buy" title="When it buys" note="Everything switched on here must agree.">
+                        <Group icon="buy" title="Buy triggers" note={needingNow(draft, 'buy_needs')}>
+                            <HowMany which="buy_needs" {...field} />
                             {buySignals.map((one) => (
                                 <Level key={one.key} field={one} {...field} />
                             ))}
@@ -414,7 +422,8 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                 <p className="note">It looks at each buy first. It can never start one.</p>
                             </div>
                         </Group>
-                        <Group icon="sell" title="When it sells" note="Any one of these is enough.">
+                        <Group icon="sell" title="Sell triggers" note={needingNow(draft, 'sell_needs')}>
+                            <HowMany which="sell_needs" {...field} />
                             {selling.map((one) => (
                                 <Level key={one.key} field={one} {...field} />
                             ))}
@@ -666,7 +675,92 @@ export function Level({ field, draft, setDraft, errors, changes }: Editing & { f
     );
 }
 
-export function Coins({ draft, setDraft, errors, coins }: Editing & { coins: Choice[] }) {
+export const needingNow = (draft: Draft, which: Needs) => needing(which, draft[which], switchedOn(draft, which));
+
+/** Chooses how many of a group's triggers must be met. There is nothing to choose with fewer than two switched on. */
+export function HowMany({ which, draft, setDraft, errors, changes }: Editing & { which: Needs }) {
+    const on = switchedOn(draft, which);
+    if (on < 2) {
+        return null;
+    }
+    const buys = which === 'buy_needs';
+    const needs = Math.min(draft[which] ?? (buys ? on : 1), on);
+    const problem = errors[`rules.${which}`];
+
+    return (
+        <div className={`level ${changes.some((one) => one.key === which) ? 'new' : ''}`}>
+            <label htmlFor={which}>{buys ? 'Triggers needed to buy' : 'Triggers needed to sell'}</label>
+            <select
+                id={which}
+                value={needs}
+                onChange={(event) => {
+                    const count = Number(event.target.value);
+                    setDraft({ ...draft, [which]: count === (buys ? on : 1) ? null : count });
+                }}
+            >
+                {Array.from({ length: on }, (_, i) => i + 1).map((count) => (
+                    <option key={count} value={count}>
+                        {count === on ? `All ${on}` : `Any ${count}`}
+                    </option>
+                ))}
+            </select>
+            {!buys && needs > 1 && (
+                <p className="note">
+                    Only the stop-loss waits on Kraken then. This website checks the others every five minutes.
+                </p>
+            )}
+            {problem && <p className="wrong">{problem}</p>}
+        </div>
+    );
+}
+
+/** Coins, currency and amounts. What isn't allowed in crypto stays as cash, so changing either moves the other. */
+export function Limits({ coins, mostCash, ...field }: Editing & { coins: Choice[]; mostCash: string | null }) {
+    const { draft, setDraft } = field;
+    const crypto = draft.levels.most_in_coins;
+    const rest = (typed: string) => (typed.trim() === '' ? '' : String(100 - Number(typed)));
+
+    return (
+        <>
+            <Coins {...field} coins={coins} mostCash={mostCash} />
+            {limits.map((one) => (
+                <Fragment key={one.key}>
+                    <Level field={one} {...field} />
+                    {one.key === 'most_in_coins' && (
+                        <div className="level">
+                            <label htmlFor="fiat">% Fiat</label>
+                            <span className="amount">
+                                <input
+                                    id="fiat"
+                                    type="number"
+                                    inputMode="numeric"
+                                    required
+                                    min={0}
+                                    max={99}
+                                    step={1}
+                                    aria-describedby="fiat-help"
+                                    value={rest(crypto)}
+                                    onChange={(event) =>
+                                        setDraft({
+                                            ...draft,
+                                            levels: { ...draft.levels, most_in_coins: rest(event.target.value) },
+                                        })
+                                    }
+                                />
+                                <span>%</span>
+                            </span>
+                            <p id="fiat-help" className="note">
+                                Left as cash. The two always add up to 100.
+                            </p>
+                        </div>
+                    )}
+                </Fragment>
+            ))}
+        </>
+    );
+}
+
+function Coins({ draft, setDraft, errors, coins, mostCash }: Editing & { coins: Choice[]; mostCash: string | null }) {
     const choose = (code: string, on: boolean) => {
         const chosen = coins.map((coin) => coin.code).filter((one) => (one === code ? on : draft.coins.includes(one)));
         setDraft({ ...draft, coins: chosen });
@@ -693,7 +787,7 @@ export function Coins({ draft, setDraft, errors, coins }: Editing & { coins: Cho
                 <p className="note">To add another, watch it on the front page first.</p>
             </fieldset>
             <div className="level">
-                <label htmlFor="currency">Pays with your</label>
+                <label htmlFor="currency">Trading currency</label>
                 <select
                     id="currency"
                     value={draft.currency}
@@ -705,6 +799,9 @@ export function Coins({ draft, setDraft, errors, coins }: Editing & { coins: Cho
                         </option>
                     ))}
                 </select>
+                {mostCash && mostCash !== draft.currency && (
+                    <p className="note">Most of your free cash is in {currencyName(mostCash)}.</p>
+                )}
             </div>
         </>
     );

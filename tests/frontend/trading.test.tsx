@@ -55,6 +55,8 @@ const rules: Rules = {
     below_average: 1,
     trail: null,
     take_profit: null,
+    buy_needs: null,
+    sell_needs: null,
 };
 const coins = [
     { code: 'XBT', name: 'Bitcoin' },
@@ -67,6 +69,8 @@ const props: Props = {
     bot: 1,
     bots: [{ id: 1, name: 'First bot', strategy: null }],
     rules,
+    untouched: false,
+    mostCash: null,
     waiting: null,
     suggestion: null,
     strategies: [],
@@ -117,6 +121,39 @@ describe('the settings form', () => {
         expect(rulesOf(draftOf(others))).toEqual(others);
     });
 
+    it('counts triggers among the ones that are on', () => {
+        const three = { ...rules, trail: 10, take_profit: 20 };
+        const asking = { ...three, buy_needs: 2, sell_needs: 2 };
+        expect(rulesOf(draftOf(asking))).toEqual(asking);
+        // Two of two is all of them, and with one sell trigger there is nothing to count.
+        const fewer = rulesOf({ ...draftOf(asking), on: { ...draftOf(asking).on, greed: false, trail: false } });
+        expect(fewer).toMatchObject({ buy_needs: null, sell_needs: 2 });
+        const one = draftOf({ ...rules, sell_needs: 2 });
+        expect(rulesOf(one)?.sell_needs).toBeNull();
+
+        const words = page({ rules: asking });
+        expect(words).toContain('At least 2 of the 3 conditions must be met for buys to be enabled.');
+        expect(words).toContain('At least 2 of the 3 conditions must be met to trigger a sell.');
+        expect(words).toContain('Only the stop-loss waits on Kraken then.');
+        expect(page()).toContain('All conditions must be met for buys to be enabled.');
+        expect(page()).toContain('Any one condition triggers a sell.');
+        expect(differences(three, asking, coins).map(({ text }) => text)).toEqual([
+            'Buy triggers needed: all to any 2',
+            'Sell triggers needed: any 1 to any 2',
+        ]);
+    });
+
+    it('keeps crypto and fiat at 100 between them, and suggests a currency only at first', () => {
+        const fiat = (html: string) => /id="fiat"[^>]*value="(\d+)"/.exec(html)?.[1];
+        expect(fiat(page())).toBe('40');
+        expect(fiat(page({ rules: { ...rules, most_in_coins: 100 } }))).toBe('0');
+        const dollars = /<option value="USD" selected="">/;
+        expect(page({ mostCash: 'USD', untouched: true })).toMatch(dollars);
+        expect(page({ mostCash: 'USD' })).not.toMatch(dollars);
+        expect(page({ mostCash: 'USD' })).toContain('Most of your free cash is in');
+        expect(page({ mostCash: 'GBP' })).not.toContain('Most of your free cash');
+    });
+
     it('waits until everything typed makes sense', () => {
         const typing = (key: 'biggest_buy' | 'calm' | 'dip', level: string) => {
             const draft = draftOf(rules);
@@ -138,7 +175,7 @@ describe('the settings form', () => {
         const after = { ...rules, coins: ['XBT', 'ETH'], biggest_buy: 1500, calm: 20, greed: null, second_look: false };
         expect(differences(rules, after, coins).map(({ text }) => text)).toEqual([
             'Coins: Bitcoin to Bitcoin, Ethereum',
-            'Biggest single buy: £10 to £1,500',
+            'Max order: £10 to £1,500',
             "Today's move is at most: 1.5 times usual to 2 times usual",
             'Fear & Greed Index is at most: 75 to off',
             'The assistant can hold back a buy: on to off',
@@ -189,7 +226,7 @@ describe('the Trading page', () => {
 
     it('shows riskier settings that are waiting', () => {
         const waiting = page({ waiting: { rules: { ...rules, biggest_buy: 15 }, at: 1_800_000_000 } });
-        expect(waiting).toContain('Biggest single buy: £10 to £15');
+        expect(waiting).toContain('Max order: £10 to £15');
         expect(waiting).toContain('Cancel these');
         expect(waiting).not.toContain('it buys nothing');
     });
@@ -205,7 +242,7 @@ describe('the Trading page', () => {
     it('fills in what the assistant suggests, with its reasons, but saves nothing', () => {
         const suggestion = { id: 1, rules: { ...rules, max_loss: 15 }, reasons: { max_loss: 'You can spare £15.' } };
         const suggested = page({ suggestion });
-        expect(suggested).toContain('Stop buying after losing: £20 to £15');
+        expect(suggested).toContain('Stop loss limit: £20 to £15');
         expect(suggested).toContain('You can spare £15.');
         expect(suggested).toMatch(/id="max_loss"[^>]*value="15"/);
         expect(suggested).toContain('Nothing changes until you save.');
@@ -304,8 +341,8 @@ describe('the next check-in', () => {
         reason: 'A reason.',
         sums: [],
         checks: [
-            { name: 'Total loss', ok: true, detail: 'Fine', sum: null },
-            { name: 'Fear & Greed', ok: false, detail: 'Too high', sum: greed },
+            { name: 'Total loss', ok: true, needed: true, detail: 'Fine', sum: null },
+            { name: 'Fear & Greed', ok: false, needed: true, detail: 'Too high', sum: greed },
         ],
     });
     const next = (action: Decision['action'], more: Partial<Parameters<typeof NextCheck>[0]> = {}) =>
@@ -421,6 +458,8 @@ describe('strategies', () => {
             below_average: 1,
             trail: null,
             take_profit: null,
+            buy_needs: null,
+            sell_needs: null,
         },
     };
     const dips: Strategy = { id: 2, name: 'Dips', signals: { ...calm.signals, above_average: null, dip: 7 } };
@@ -503,7 +542,7 @@ describe('strategies', () => {
         }
         expect(made).toMatch(/id="stop_loss"[^>]*value="13"/);
         // How much it may use belongs to the Trading page.
-        expect(made).not.toContain('Biggest single buy');
+        expect(made).not.toContain('Max order');
         expect(saving(made)).not.toContain('disabled');
     });
 
@@ -693,6 +732,7 @@ describe('practice bots', () => {
                     hasTwoFactor
                     taken={['XBT']}
                     mostReal={6}
+                    mostCash={null}
                     coins={coins}
                     strategies={[{ id: 1, name: 'Calm', signals: rules }]}
                     rules={rules}
@@ -713,6 +753,7 @@ describe('the protection check', () => {
         loss: { at: '£35,244.2', amount: '£0.95' },
         profit: { at: '£42,139.9', amount: '£0.83' },
         trail: null,
+        together: null,
         breakEven: '£38,929.6',
     };
     const card = (more: Partial<Plan> = {}) =>

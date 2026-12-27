@@ -19,7 +19,7 @@ export interface Decision {
     reason: string;
     /** The reason as figures. Empty when only words will do. */
     sums: Sum[];
-    checks: { name: string; ok: boolean; detail: string; sum: Sum | null }[];
+    checks: { name: string; ok: boolean; needed: boolean; detail: string; sum: Sum | null }[];
 }
 
 export interface Outlook {
@@ -153,7 +153,8 @@ export default function NextCheck({
                                 {checks.length > 0 && (
                                     <details>
                                         <Summary icon="choose">
-                                            {checks.filter(({ ok }) => ok).length} of {checks.length} checks
+                                            {checks.filter(({ ok, needed }) => ok && needed).length} of{' '}
+                                            {checks.filter(({ needed }) => needed).length} checks
                                         </Summary>
                                         <ul className="checks">
                                             {checks.map(({ name, ok, detail, sum }) => (

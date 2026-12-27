@@ -163,7 +163,7 @@ async fn rehearse(id: i64, rules: &Rules) -> laravel::Result<()> {
         let size = plan::buy_size(coin, most)?;
         if !plan::accepted(coin, size) {
             return Err(Error::msg(format!(
-                "£{} is less than Kraken accepts for {}. Raise your biggest buy.",
+                "£{} is less than Kraken accepts for {}. Raise your max order.",
                 most / SCALE,
                 coin.name
             )));

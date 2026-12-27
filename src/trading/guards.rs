@@ -338,8 +338,10 @@ fn not_moved(guard: &Guard, error: &Error) -> String {
     )
 }
 
-/// The same levels `plan.rs` sells at, except for the average, which moves every day.
+/// The same levels `plan.rs` sells at, except for the average, which moves every day. When selling takes more than one
+/// trigger, only the stop-loss waits there, because Kraken would act on any other by itself.
 fn levels(rules: &Rules, position: &Position, tick: i64) -> Levels {
+    let rules = rules.selling_alone();
     let part = |price: i64, percent: i64| (i128::from(price) * i128::from(percent) / 100) as i64;
     let stop = part(position.price, 100 - rules.stop_loss);
     let trail = rules.trail.map_or(0, |trail| part(position.peak, 100 - trail));

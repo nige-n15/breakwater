@@ -16,6 +16,8 @@ export interface Watch {
     canComment: boolean;
     /** False until X is connected. */
     canShowPosts: boolean;
+    /** False until there is a key for pictures. */
+    canPaint: boolean;
 }
 
 export default function Desk({

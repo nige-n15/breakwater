@@ -19,6 +19,7 @@ const watch: Watch = {
     commenting: true,
     canComment: true,
     canShowPosts: true,
+    canPaint: true,
 };
 const bitcoin: Quote = {
     code: 'XBT',

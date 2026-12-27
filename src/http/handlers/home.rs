@@ -2,7 +2,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::ai::watcher;
+use crate::ai::{painter, watcher};
 use crate::models::{Bot, Briefing, Desk, DeskTrade, Fund, Order, Settings, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::{self, CURRENCIES};
 use crate::trading::portfolio::{self, Asset, Fill, OpenOrder, Origin};
@@ -125,6 +125,8 @@ struct WatchView {
     can_comment: bool,
     /// False without a key for X.
     can_show_posts: bool,
+    /// False without the keys for pictures.
+    can_paint: bool,
 }
 
 /// The person's own Kraken account. Only there when a key is set.
@@ -313,6 +315,7 @@ async fn watch_view() -> laravel::Result<WatchView> {
         commenting: watch.commenting,
         can_comment: watcher::is_set_up(),
         can_show_posts: posts::is_set_up(),
+        can_paint: painter::is_set_up(),
     })
 }
 

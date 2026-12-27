@@ -1,5 +1,5 @@
 import { Link, router, useHttp } from '@inertiajs/react';
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
 import Icon, { type Shape } from './Icon';
 import Problem from './Problem';
@@ -67,7 +67,16 @@ export function explain(status: number, body: string) {
     return 'Something went wrong. Please try again in a few minutes.';
 }
 
-export default function Ask({ canChange, draft = null }: { canChange: boolean; draft?: Draft | null }) {
+export default function Ask({
+    canChange,
+    draft = null,
+    children,
+}: {
+    canChange: boolean;
+    draft?: Draft | null;
+    /** Goes beside the button. */
+    children?: ReactNode;
+}) {
     const [open, setOpen] = useState(false);
     const [chat, setChat] = useState<Chat>(empty);
     const [question, setQuestion] = useState('');
@@ -180,15 +189,18 @@ export default function Ask({ canChange, draft = null }: { canChange: boolean; d
 
     return (
         <>
-            <button
-                ref={button}
-                className="ask-button"
-                aria-expanded={open}
-                onClick={open ? close : () => setOpen(true)}
-            >
-                <Icon shape="talk" />
-                Ask a question
-            </button>
+            <div className="foot">
+                <button
+                    ref={button}
+                    className="ask-button"
+                    aria-expanded={open}
+                    onClick={open ? close : () => setOpen(true)}
+                >
+                    <Icon shape="talk" />
+                    Ask a question
+                </button>
+                {children}
+            </div>
             {/* Always there, so it can slide out as well as in. */}
             <section
                 ref={panel}

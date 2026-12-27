@@ -10,6 +10,7 @@ import type { Briefing } from '../components/Briefing';
 import ChangeSettings from '../components/ChangeSettings';
 import Desk, { type Watch } from '../components/Desk';
 import Icon, { type Shape } from '../components/Icon';
+import Picture from '../components/Picture';
 import Problem from '../components/Problem';
 import { date, pounds, when } from '../format';
 
@@ -264,7 +265,9 @@ export default function Home(props: Props) {
                     </a>
                 </p>
             </footer>
-            <Ask canChange={canChange} draft={draft} />
+            <Ask canChange={canChange} draft={draft}>
+                {props.watch.canPaint && <Picture />}
+            </Ask>
         </div>
     );
 }

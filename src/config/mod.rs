@@ -39,11 +39,15 @@ pub struct Pilot {
     pub fee_bps: i64,
 }
 
-/// Posts from X. No `Debug`, so the key cannot be printed by accident.
+/// Posts from X, and pictures from its Grok Imagine. No `Debug`, so the key cannot be printed by accident.
 #[derive(Clone, Section)]
 pub struct X {
     #[env("X_BEARER_TOKEN")]
     pub key: Option<String>,
+
+    /// For pictures. It comes from console.x.ai, and isn't the same as the key for posts.
+    #[env("X_API_KEY")]
+    pub pictures: Option<String>,
 
     /// Whose posts to show, separated by commas. News sites rather than everyone, because an open
     /// search for a coin is mostly scams and hype.

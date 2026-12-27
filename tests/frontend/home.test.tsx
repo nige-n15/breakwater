@@ -46,6 +46,7 @@ const props: Props = {
         commenting: true,
         canComment: true,
         canShowPosts: true,
+        canPaint: true,
     },
     briefings: [],
     account: null,

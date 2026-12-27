@@ -1736,20 +1736,31 @@ figcaption .note {
     text-align: left;
     white-space: normal;
 }
+/* Chat bubbles: the person's on the right in their own colour, the assistant's on the left. */
 :is(.mine, .reply) {
+    max-width: 85%;
+    padding: 0.5rem 0.85rem;
+    font-size: 0.9375rem;
+    line-height: 1.45;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
 .mine {
     align-self: flex-end;
-    max-width: 85%;
-    padding: 0.5rem 0.85rem;
     border-radius: 1.1rem 1.1rem 0.3rem;
+    background: var(--main);
+    color: var(--on-main);
+}
+.reply {
+    align-self: flex-start;
+    max-width: 92%;
+    border-radius: 1.1rem 1.1rem 1.1rem 0.3rem;
     background: var(--raised);
 }
 .sources {
     padding-top: 0.6rem;
     border-top: 1px solid var(--line);
+    font-size: 0.9375rem;
     overflow-wrap: anywhere;
 }
 .sources a {

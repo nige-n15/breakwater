@@ -10,7 +10,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - `src/http/`, `src/routes/web.rs` — Pages and actions. Every signed-in route goes through `block_read_only_changes`, except asking the assistant, asking for a picture, choosing your own colours, your own two-step sign-in and signing out.
 - `src/two_factor.rs` — Sign-in codes and recovery codes. `session.rs` checks the password, then `sign_in_code.rs` asks for the code before anyone is signed in. Never sign someone in any other way.
 - `src/console/mod.rs` — Commands. Accounts are only ever created here.
-- `resources/js/pages/` — React pages, written for a 68-year-old reader: plain English, problems first, few words. Main text is 16px and nothing is under 13px.
+- `resources/js/pages/` — React pages, written for a 68-year-old reader: plain English, problems first, few words. Main text is 16px, chat bubbles are 15px and nothing is under 13px.
 - `resources/js/components/Icon.tsx` — Every icon, from Phosphor's duotone set, named by what it means here. Add new ones here and don't mix in another set. Never leave an icon to explain itself: put words beside it. Figures against a limit use `Compare.tsx`: a short label, the two figures and a sign, and a bubble saying where they come from. `plan.rs` writes them all.
 - `resources/css/app.css` — One layout with two looks. Light and dark differ only in the lists at the top and the few rules that name a theme, so nothing moves between them. Check both when you change a page.
 - `resources/js/theme.ts` — Whether this device shows light or dark. It is kept in the browser, not on the account.

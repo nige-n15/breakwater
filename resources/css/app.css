@@ -2097,8 +2097,46 @@ figcaption .note {
 .checks {
     padding-bottom: 0.25rem;
 }
+/* Two figures side by side, and a bubble that says where they come from. */
+.sum {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+.sum button {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+    min-height: max(var(--tap), 2.4rem);
+    text-align: left;
+}
+.sum .what {
+    flex: 1;
+    min-width: 0;
+    text-decoration: underline dotted var(--edge);
+    text-underline-offset: 0.3em;
+}
+.sum .figures {
+    font-size: 1.0625rem;
+    font-weight: 600;
+    text-align: right;
+}
+.tip {
+    position: absolute;
+    z-index: 2;
+    inset: 100% 0 auto;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--edge);
+    border-radius: var(--soft);
+    background: var(--raised);
+    box-shadow: var(--shadow);
+    font-size: 0.9375rem;
+    line-height: 1.4;
+}
 .checks li {
     display: flex;
+    justify-content: space-between;
     padding-block: 0.3rem;
     border-top: 1px solid var(--line);
     font-size: 0.9375rem;

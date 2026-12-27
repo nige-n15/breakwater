@@ -6,6 +6,7 @@ import { when } from '../format';
 import type { Finding, Rules } from '../trading';
 import { Coin } from './Account';
 import { explain } from './Ask';
+import Compare, { type Sum } from './Compare';
 import Icon, { type Shape } from './Icon';
 import { Hitch } from './Problem';
 import Summary from './Summary';
@@ -16,7 +17,9 @@ export interface Decision {
     action: 'buy' | 'sell' | 'hold' | 'wait';
     amount: string | null;
     reason: string;
-    checks: { name: string; ok: boolean; detail: string }[];
+    /** The reason as figures. Empty when only words will do. */
+    sums: Sum[];
+    checks: { name: string; ok: boolean; detail: string; sum: Sum | null }[];
 }
 
 export interface Outlook {
@@ -130,7 +133,7 @@ export default function NextCheck({
                 {!outlook && !problem && <p>Looking at the prices…</p>}
                 {outlook && (
                     <ul className={current && ready ? 'cards' : 'cards old'}>
-                        {outlook.decisions.map(({ code, name, action, amount, reason, checks }) => (
+                        {outlook.decisions.map(({ code, name, action, amount, reason, sums, checks }) => (
                             <li key={code} className={`card ${action}`} style={coinTone(code)}>
                                 <Coin code={code} />
                                 <b>{name}</b>
@@ -138,22 +141,36 @@ export default function NextCheck({
                                     <Icon shape={does[action].icon} />
                                     {does[action][real(action) ? 'now' : 'would']} {amount}
                                 </p>
-                                <p>{reason}</p>
+                                {sums.length > 0 ? (
+                                    <div>
+                                        {sums.map((sum) => (
+                                            <Compare key={sum.label} sum={sum} />
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <p>{reason}</p>
+                                )}
                                 {checks.length > 0 && (
                                     <details>
                                         <Summary icon="choose">
-                                            {checks.filter(({ ok }) => ok).length} of {checks.length} checks agree
+                                            {checks.filter(({ ok }) => ok).length} of {checks.length} checks
                                         </Summary>
                                         <ul className="checks">
-                                            {checks.map(({ name, ok, detail }) => (
+                                            {checks.map(({ name, ok, detail, sum }) => (
                                                 <li key={name}>
-                                                    <Icon shape={ok ? 'yes' : 'no'} />
-                                                    <span>
-                                                        <b>{name}</b>
-                                                        <span className="sr-only">{ok ? ', yes' : ', no'}</span>
-                                                        <br />
-                                                        {detail}.
-                                                    </span>
+                                                    {sum ? (
+                                                        <Compare sum={sum} ok={ok} />
+                                                    ) : (
+                                                        <>
+                                                            <span>
+                                                                <b>{name}</b>
+                                                                <br />
+                                                                {detail}.
+                                                            </span>
+                                                            <Icon shape={ok ? 'yes' : 'no'} />
+                                                            <span className="sr-only">{ok ? 'Yes' : 'No'}</span>
+                                                        </>
+                                                    )}
                                                 </li>
                                             ))}
                                         </ul>

@@ -752,6 +752,61 @@ async fn buys_only_when_every_signal_and_limit_agrees(_app: Application) -> lara
         assert_eq!(no.reason, reason);
     }
 
+    // The same as figures, which must be true however close they are.
+    let shown = |change: Change| {
+        let (mut rules, mut money, mut coin) = (rules(), money(), coin());
+        change(&mut rules, &mut money, &mut coin);
+        let decision = decide(&rules, &money, &coin);
+        let sums: Vec<String> = decision
+            .sums
+            .iter()
+            .map(|one| format!("{} {} {} {}", one.label, one.now, one.sign, one.limit))
+            .collect();
+        (decision, sums.join(", "))
+    };
+    assert_eq!(
+        shown(|_, _, _| ()).1,
+        "Against 50-day average 1.5% > 1%, Today's move 1.0% < 1.5%, Fear & Greed 40 < 75"
+    );
+    for (sum, change) in [
+        (
+            "Below 30-day high 0.0% < 5%",
+            (|rules, _, _| rules.dip = Some(5)) as Change,
+        ),
+        ("Below 30-day high 4.98% < 5.00%", |rules, _, coin| {
+            rules.above_average = None;
+            rules.calm = None;
+            rules.dip = Some(5);
+            coin.bid = 38_008 * SCALE;
+            coin.ask = coin.bid;
+        }),
+        ("Against 50-day average −0.5% < 1%", |_, _, coin| {
+            coin.bid = 39_601 * SCALE;
+            coin.ask = coin.bid;
+        }),
+        ("Fear & Greed 80 > 75", |_, money, _| money.greed = Some(80)),
+        ("Last trade 23 hours < 24 hours", |_, money, _| {
+            money.last_trade = Some(24 * 3_600 - 1)
+        }),
+        ("Lost so far £20.00 = £20", |_, money, _| money.lost = 20 * SCALE),
+        ("", |_, money, _| money.greed = None),
+        ("", |_, _, coin| coin.open = false),
+    ] {
+        assert_eq!(shown(change).1, sum);
+    }
+    let (_, broke) = shown(|_, money, _| money.free = SCALE / 100);
+    assert!(broke.starts_with("Free to spend £0.01 < £"), "{broke}");
+    // Either side of the least Kraken takes, the sign says the same as the answer.
+    let mut answers = Vec::new();
+    for free in (0..400).map(|step| step * SCALE / 100 + 7) {
+        let money = Money { free, ..money() };
+        let decision = decide(&rules(), &money, &coin());
+        let room = decision.checks.iter().find(|one| one.name == "Your limits").unwrap();
+        assert_eq!(room.ok, room.sum.as_ref().unwrap().sign != "<", "{room:?}");
+        answers.push(room.ok);
+    }
+    assert!(answers.contains(&true) && answers.contains(&false));
+
     // It spends less when less is allowed.
     for (room, change) in [
         (6, (|_, money, _| money.bought_today = 14 * SCALE) as Change),
@@ -822,6 +877,19 @@ async fn sells_for_the_first_reason_that_applies(_app: Application) -> laravel::
         "It sells if the price falls to £39,402.00, 2.5% below now, or rises to £48,000.00."
     );
 
+    let levels: Vec<_> = keep
+        .sums
+        .iter()
+        .map(|one| (&*one.label, one.sign, &*one.limit))
+        .collect();
+    assert_eq!(
+        levels,
+        [
+            ("Fall below average", ">", "£39,402.00"),
+            ("Take-profit", "<", "£48,000.00")
+        ]
+    );
+
     // A stop-loss needs no history.
     let coin = Coin {
         closes: vec![],
@@ -878,6 +946,7 @@ async fn takes_one_coin_at_a_time_and_sells_first(_app: Application) -> laravel:
     let sale = plan::decide(&rules(), &money(), &[ether, falling])?;
     assert_eq!((sale[0].action, sale[1].action), (Action::Wait, Action::Sell));
     assert_eq!(sale[0].reason, "It sells first.");
+    assert!(sale[0].sums.is_empty());
     Ok(())
 }
 

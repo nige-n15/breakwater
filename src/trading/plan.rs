@@ -3,6 +3,8 @@
 //! The page's preview and the real check both use `decide`, so they can't disagree. It only looks at what it is
 //! given, and writes every word and figure it shows.
 
+use std::cmp::Ordering;
+
 use serde::{Deserialize, Serialize};
 
 use super::account::{ceil, scaled};
@@ -100,6 +102,8 @@ pub struct Decision {
     /// The same, or about what a sale would bring in.
     pub amount: Option<String>,
     pub reason: String,
+    /// The reason as figures. Empty when only words will do.
+    pub sums: Vec<Sum>,
     /// Everything looked at before buying.
     pub checks: Vec<Check>,
 }
@@ -109,6 +113,21 @@ pub struct Check {
     pub name: &'static str,
     pub ok: bool,
     pub detail: String,
+    /// The same as figures, when there are two to compare.
+    pub sum: Option<Sum>,
+}
+
+/// Two figures side by side, such as "2.2% < 10%".
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Sum {
+    /// A name from `Icon.tsx`.
+    pub icon: &'static str,
+    pub label: String,
+    pub now: String,
+    pub sign: &'static str,
+    pub limit: String,
+    /// Where both figures come from.
+    pub from: String,
 }
 
 /// What an order asks Kraken for.
@@ -134,6 +153,7 @@ pub fn decide(rules: &Rules, money: &Money, coins: &[Coin]) -> laravel::Result<V
         if taken {
             decision.action = Action::Wait;
             decision.amount = None;
+            decision.sums.clear();
             decision.reason = if selling {
                 "It sells first.".into()
             } else {
@@ -147,7 +167,7 @@ pub fn decide(rules: &Rules, money: &Money, coins: &[Coin]) -> laravel::Result<V
 }
 
 fn keep_or_sell(rules: &Rules, coin: &Coin, held: Held) -> Decision {
-    let decision = |action, reason: String| Decision {
+    let decision = |action, reason: String, sums| Decision {
         code: coin.code.clone(),
         name: coin.name.clone(),
         action,
@@ -158,69 +178,150 @@ fn keep_or_sell(rules: &Rules, coin: &Coin, held: Held) -> Decision {
             2,
         )),
         reason,
+        sums,
         checks: Vec::new(),
     };
-    if let Some(why) = reason_to_sell(rules, coin, held) {
-        return decision(Action::Sell, why);
+    if let Some((why, sum)) = reason_to_sell(rules, coin, held) {
+        return decision(Action::Sell, why, vec![sum]);
     }
 
-    let average = average(&coin.closes, rules.average_days);
+    let peak = held.peak.max(coin.bid);
     let levels = [
-        Some(part(held.price, 100 - rules.stop_loss)),
-        rules.trail.map(|percent| part(held.peak.max(coin.bid), 100 - percent)),
-        rules
-            .below_average
-            .and_then(|percent| Some(part(average?, 100 - percent))),
+        Some(stop_loss(rules, coin, held)),
+        rules.trail.map(|most| trail(coin, peak, most)),
+        below_average(rules, coin),
     ];
-    let floor = levels.into_iter().flatten().max().unwrap_or_default();
-    let show = |price| money(price, &coin.currency, coin.decimals);
-    let gain = rules.take_profit.map_or_else(String::new, |percent| {
-        format!(", or rises to {}", show(part(held.price, 100 + percent)))
+    // The highest is the one it would reach first.
+    let (floor, stop) = levels
+        .into_iter()
+        .flatten()
+        .max_by_key(|(price, _)| *price)
+        .expect("there is always a stop-loss");
+    let target = rules.take_profit.map(|least| take_profit(coin, held, least));
+    let gain = target.as_ref().map_or_else(String::new, |(price, _)| {
+        format!(", or rises to {}", price_of(coin, *price))
     });
 
     decision(
         Action::Hold,
         format!(
             "It sells if the price falls to {}, {} below now{gain}.",
-            show(floor),
+            price_of(coin, floor),
             percent(gap(floor, coin.bid)),
         ),
+        [Some(stop), target.map(|(_, sum)| sum)].into_iter().flatten().collect(),
     )
 }
 
+fn price_of(coin: &Coin, price: i64) -> String {
+    money(price, &coin.currency, coin.decimals)
+}
+
+/// The price now against one it sells at.
+fn level(coin: &Coin, icon: &'static str, label: &str, price: i64, from: String) -> (i64, Sum) {
+    let sum = Sum {
+        icon,
+        label: label.into(),
+        now: price_of(coin, coin.bid),
+        sign: sign(coin.bid, price),
+        limit: price_of(coin, price),
+        from: format!("The first figure is Kraken's price now. {from}"),
+    };
+
+    (price, sum)
+}
+
+fn stop_loss(rules: &Rules, coin: &Coin, held: Held) -> (i64, Sum) {
+    let from = format!(
+        "It sells at {}% below the {} it paid. That is your stop-loss.",
+        rules.stop_loss,
+        price_of(coin, held.price)
+    );
+
+    level(
+        coin,
+        "falling",
+        "Stop-loss",
+        part(held.price, 100 - rules.stop_loss),
+        from,
+    )
+}
+
+fn trail(coin: &Coin, peak: i64, most: i64) -> (i64, Sum) {
+    let from = format!(
+        "It sells at {most}% below {}, the best price since it was bought. The {most}% is your setting.",
+        price_of(coin, peak)
+    );
+
+    level(coin, "falling", "Fall from its best", part(peak, 100 - most), from)
+}
+
+fn below_average(rules: &Rules, coin: &Coin) -> Option<(i64, Sum)> {
+    let most = rules.below_average?;
+    let average = average(&coin.closes, rules.average_days)?;
+    let from = format!(
+        "It sells below {most}% under its {}-day average of {}. Both are your settings.",
+        rules.average_days,
+        price_of(coin, average)
+    );
+
+    Some(level(
+        coin,
+        "falling",
+        "Fall below average",
+        part(average, 100 - most),
+        from,
+    ))
+}
+
+fn take_profit(coin: &Coin, held: Held, least: i64) -> (i64, Sum) {
+    let from = format!(
+        "It sells at {least}% above the {} it paid. That is your take-profit.",
+        price_of(coin, held.price)
+    );
+
+    level(coin, "rising", "Take-profit", part(held.price, 100 + least), from)
+}
+
 /// The first reason to close an open trade.
-fn reason_to_sell(rules: &Rules, coin: &Coin, held: Held) -> Option<String> {
+fn reason_to_sell(rules: &Rules, coin: &Coin, held: Held) -> Option<(String, Sum)> {
     let change = gap(coin.bid, held.price);
-    if coin.bid <= part(held.price, 100 - rules.stop_loss) {
-        return Some(format!(
+    let (price, sum) = stop_loss(rules, coin, held);
+    if coin.bid <= price {
+        let why = format!(
             "Down {} since it was bought. Your stop-loss is {}%.",
             percent(change),
             rules.stop_loss
-        ));
+        );
+        return Some((why, sum));
     }
-    if let Some(most) = rules.trail.filter(|&most| coin.bid <= part(held.peak, 100 - most)) {
-        let fall = percent(gap(coin.bid, held.peak));
-        return Some(format!(
-            "Down {fall} from its best price since then. Your limit is {most}%."
-        ));
+    if let Some(most) = rules.trail {
+        let (price, sum) = trail(coin, held.peak, most);
+        if coin.bid <= price {
+            let fall = percent(gap(coin.bid, held.peak));
+            let why = format!("Down {fall} from its best price since then. Your limit is {most}%.");
+            return Some((why, sum));
+        }
     }
-    if let (Some(most), Some(average)) = (rules.below_average, average(&coin.closes, rules.average_days))
-        && coin.bid < part(average, 100 - most)
+    if let (Some(most), Some(average), Some((price, sum))) = (
+        rules.below_average,
+        average(&coin.closes, rules.average_days),
+        below_average(rules, coin),
+    ) && coin.bid < price
     {
-        return Some(format!(
+        let why = format!(
             "{} its {}-day average. Your limit is {most}% below.",
             above_or_below(gap(coin.bid, average)),
             rules.average_days,
-        ));
+        );
+        return Some((why, sum));
     }
-    if let Some(least) = rules
-        .take_profit
-        .filter(|&least| coin.bid >= part(held.price, 100 + least))
-    {
-        return Some(format!(
-            "Up {} since it was bought. You asked for {least}%.",
-            percent(change)
-        ));
+    if let Some(least) = rules.take_profit {
+        let (price, sum) = take_profit(coin, held, least);
+        if coin.bid >= price {
+            let why = format!("Up {} since it was bought. You asked for {least}%.", percent(change));
+            return Some((why, sum));
+        }
     }
 
     None
@@ -236,6 +337,7 @@ fn buy_or_wait(rules: &Rules, money: &Money, coin: &Coin) -> laravel::Result<Dec
             spend: 0,
             amount: None,
             reason: "Kraken isn't taking new orders for it.".into(),
+            sums: Vec::new(),
             checks: Vec::new(),
         });
     }
@@ -250,6 +352,7 @@ fn buy_or_wait(rules: &Rules, money: &Money, coin: &Coin) -> laravel::Result<Dec
             name: "The assistant",
             ok: false,
             detail: format!("Held back: {}", why.trim_end_matches('.')),
+            sum: None,
         });
     }
 
@@ -262,6 +365,10 @@ fn buy_or_wait(rules: &Rules, money: &Money, coin: &Coin) -> laravel::Result<Dec
         spend,
         amount: blocked.is_none().then(|| self::money(spend, "GBP", 2)),
         reason: blocked.map_or_else(|| format!("{}.", said.join(". ")), |check| format!("{}.", check.detail)),
+        sums: match blocked {
+            Some(check) => check.sum.iter().cloned().collect(),
+            None => signals.iter().filter_map(|check| check.sum.clone()).collect(),
+        },
         checks,
     })
 }
@@ -274,6 +381,14 @@ fn loss(rules: &Rules, money: &Money) -> Check {
         name: "Total loss",
         ok: money.lost < limit,
         detail: format!("Lost {lost} so far. Your limit is £{}", rules.max_loss),
+        sum: Some(Sum {
+            icon: "limit",
+            label: "Lost so far".into(),
+            now: lost,
+            sign: sign(money.lost.max(0), limit),
+            limit: format!("£{}", rules.max_loss),
+            from: "What its trades have lost since the limit began counting, against your loss limit.".into(),
+        }),
     }
 }
 
@@ -289,10 +404,20 @@ fn wait(rules: &Rules, money: &Money) -> Check {
         ),
     };
 
+    let sum = money.last_trade.filter(|_| !missed).map(|ago| Sum {
+        icon: "clock",
+        label: "Last trade".into(),
+        now: hours(ago / 3_600),
+        sign: sign(ago / 3_600, rules.wait_hours),
+        limit: hours(rules.wait_hours),
+        from: "Time since its last trade, against the wait you set between trades.".into(),
+    });
+
     Check {
         name: "Time since the last trade",
         ok: !missed && money.last_trade.is_none_or(|ago| ago >= rules.wait_hours * 3_600),
         detail,
+        sum,
     }
 }
 
@@ -302,6 +427,7 @@ fn signals(rules: &Rules, money: &Money, coin: &Coin) -> Vec<Check> {
         name,
         ok: false,
         detail: format!("There isn't enough history for its {what}"),
+        sum: None,
     };
     let mut signals = Vec::new();
 
@@ -322,6 +448,18 @@ fn signals(rules: &Rules, money: &Money, coin: &Coin) -> Vec<Check> {
                     name,
                     ok,
                     detail: format!("{} its {days}-day average{wanted}", above_or_below(away)),
+                    sum: Some(percents(
+                        "chart",
+                        format!("Against {days}-day average"),
+                        away,
+                        least * 100,
+                        format!(
+                            "Kraken's price now is {}. Its average over the last {days} days is {}. It buys at {least}% \
+                             above that or more, which is your setting.",
+                            price_of(coin, coin.bid),
+                            price_of(coin, average)
+                        ),
+                    )),
                 }
             }
         });
@@ -333,6 +471,20 @@ fn signals(rules: &Rules, money: &Money, coin: &Coin) -> Vec<Check> {
             (Some(&yesterday), Some(usual)) => {
                 let today = gap(coin.bid, yesterday);
                 let ok = today.abs() * 10 <= usual * most;
+                let sum = percents(
+                    "jumpy",
+                    "Today's move".into(),
+                    today.abs(),
+                    usual * most / 10,
+                    format!(
+                        "Kraken's price now is {}. Yesterday it finished at {}. It usually moves {} a day, and your \
+                         setting allows {} times that.",
+                        price_of(coin, coin.bid),
+                        price_of(coin, yesterday),
+                        percent(usual),
+                        most as f64 / 10.0
+                    ),
+                );
                 let (up, rise) = if today < 0 { ("Down", "fall") } else { ("Up", "rise") };
                 let (today, usual) = (percent(today), percent(usual));
                 Check {
@@ -343,6 +495,7 @@ fn signals(rules: &Rules, money: &Money, coin: &Coin) -> Vec<Check> {
                     } else {
                         format!("Today's {rise} is too big: {today}, against a usual {usual}")
                     },
+                    sum: Some(sum),
                 }
             }
             _ => unknown(name, "usual move"),
@@ -365,6 +518,18 @@ fn signals(rules: &Rules, money: &Money, coin: &Coin) -> Vec<Check> {
                     name,
                     ok,
                     detail: format!("{} below its {HIGH_DAYS}-day high{wanted}", percent(fall)),
+                    sum: Some(percents(
+                        "falling",
+                        format!("Below {HIGH_DAYS}-day high"),
+                        fall,
+                        least * 100,
+                        format!(
+                            "Kraken's price now is {}. Its highest daily finish in {HIGH_DAYS} days, or now if that is \
+                             higher, is {}. It buys after a fall of {least}% or more, which is your setting.",
+                            price_of(coin, coin.bid),
+                            price_of(coin, high.max(coin.bid))
+                        ),
+                    )),
                 }
             }
             _ => unknown(name, &format!("{HIGH_DAYS}-day high")),
@@ -377,11 +542,21 @@ fn signals(rules: &Rules, money: &Money, coin: &Coin) -> Vec<Check> {
                 name: "Fear & Greed",
                 ok: false,
                 detail: "The Fear & Greed Index can't be read".into(),
+                sum: None,
             },
             Some(index) => Check {
                 name: "Fear & Greed",
                 ok: index <= most,
                 detail: format!("The Fear & Greed Index is {index}. Your limit is {most}"),
+                sum: Some(Sum {
+                    icon: "gauge",
+                    label: "Fear & Greed".into(),
+                    now: index.to_string(),
+                    sign: sign(index, most),
+                    limit: most.to_string(),
+                    from: "Today's Fear & Greed Index, from 0 for fear to 100 for greed, against the most you set."
+                        .into(),
+                }),
             },
         });
     }
@@ -404,10 +579,14 @@ fn room(rules: &Rules, money: &Money, coin: &Coin) -> laravel::Result<(i64, Chec
         "USD" => "cash in dollars",
         _ => "cash in euros",
     };
+    let coins_limit = part(money.total, rules.most_in_coins);
+    let one_limit = part(money.total, rules.most_in_one);
+    // What is left under each limit, why that can stop a buy, and how to show it.
     let limits = [
         (
             rules.biggest_buy * SCALE,
             format!("Your biggest buy, £{}, is less than Kraken accepts", rules.biggest_buy),
+            ("buy", "Biggest buy".into(), "The first figure is your setting.".into()),
         ),
         (
             rules.most_a_day * SCALE - money.bought_today,
@@ -416,41 +595,98 @@ fn room(rules: &Rules, money: &Money, coin: &Coin) -> laravel::Result<(i64, Chec
                 pounds(money.bought_today),
                 rules.most_a_day
             ),
+            (
+                "clock",
+                "Left to spend today".into(),
+                format!(
+                    "Your limit is £{} a day. It bought {} in the last 24 hours.",
+                    rules.most_a_day,
+                    pounds(money.bought_today)
+                ),
+            ),
         ),
         (
-            part(money.total, rules.most_in_coins) - money.in_coins,
+            coins_limit - money.in_coins,
             format!(
                 "{:.0}% of your account is in coins. Your limit is {}%",
                 share(money.in_coins),
                 rules.most_in_coins
             ),
+            (
+                "share",
+                "Room for coins".into(),
+                format!(
+                    "Your limit is {}% of your account, which is {}. You have {} in coins.",
+                    rules.most_in_coins,
+                    pounds(coins_limit),
+                    pounds(money.in_coins)
+                ),
+            ),
         ),
         (
-            part(money.total, rules.most_in_one) - coin.worth,
+            one_limit - coin.worth,
             format!(
                 "{:.0}% of your account is in {}. Your limit is {}%",
                 share(coin.worth),
                 coin.name,
                 rules.most_in_one
             ),
+            (
+                "share",
+                format!("Room for {}", coin.name),
+                format!(
+                    "Your limit is {}% of your account, which is {}. You have {} in {}.",
+                    rules.most_in_one,
+                    pounds(one_limit),
+                    pounds(coin.worth),
+                    coin.name
+                ),
+            ),
         ),
         (
             money.free,
             format!("Only {} of your {cash} is free to spend", pounds(money.free)),
+            (
+                "real",
+                "Free to spend".into(),
+                format!("The first figure is your {cash} on Kraken that isn't tied up."),
+            ),
         ),
         match money.cap {
             Some(cap) => (
                 cap - money.at_work,
                 format!("The server's limit of £{} is in use", cap / SCALE),
+                (
+                    "limit",
+                    "Left of the server's limit".into(),
+                    format!(
+                        "The server allows £{} in all. {} is in use.",
+                        cap / SCALE,
+                        pounds(money.at_work)
+                    ),
+                ),
             ),
-            None => (0, "LIVE_MAX_GBP isn't set on the server, so it can't buy".into()),
+            None => (
+                0,
+                "LIVE_MAX_GBP isn't set on the server, so it can't buy".into(),
+                (
+                    "limit",
+                    "Server's limit".into(),
+                    "LIVE_MAX_GBP isn't set on the server, so it can't buy.".into(),
+                ),
+            ),
         },
     ];
-    let (most, why) = limits
+    let (most, why, (icon, label, from)) = limits
         .into_iter()
-        .min_by_key(|(most, _)| *most)
+        .min_by_key(|(most, ..)| *most)
         .expect("there are always some limits");
     let ok = most > 0 && accepted(coin, buy_size(coin, most)?);
+    let least = smallest_buy(coin)?;
+    // To the penny, rounded so the figures shown agree with the answer.
+    let penny = SCALE / 100;
+    let left = most.max(0) / penny * penny;
+    let needed = if ok { least / penny } else { (least + penny - 1) / penny } * penny;
 
     Ok((
         most.max(0),
@@ -462,23 +698,60 @@ fn room(rules: &Rules, money: &Money, coin: &Coin) -> laravel::Result<(i64, Chec
             } else {
                 why
             },
+            sum: Some(Sum {
+                icon,
+                label,
+                now: pounds(left),
+                sign: sign(left, needed),
+                limit: pounds(needed),
+                from: format!(
+                    "{from} The second is about the least Kraken lets you spend on {}, fee included.",
+                    coin.name
+                ),
+            }),
         },
     ))
 }
 
+/// About the fewest pounds that buy an order Kraken would take, fee included.
+fn smallest_buy(coin: &Coin) -> laravel::Result<i64> {
+    let price = i128::from(buy_size(coin, 0)?.limit_price);
+    let scale = i128::from(SCALE);
+    let step = i128::from(step(coin.lot_decimals));
+    let units = ceil(i128::from(coin.min_cost) * scale, price).max(i128::from(coin.min_units));
+    let cost = ceil(ceil(units, step) * step * price, scale);
+    let with_fee = ceil(cost * i128::from(10_000 + pilot::settings()?.fee_bps), 10_000);
+
+    Ok(ceil(with_fee * i128::from(coin.rate), scale) as i64)
+}
+
 /// Whether the market is fit to buy in, and wouldn't be sold again straight away.
 fn market(rules: &Rules, coin: &Coin) -> Check {
-    let check = |ok, detail: String| Check {
+    let check = |ok, detail: String, sum| Check {
         name: "The market",
         ok,
         detail,
+        sum,
     };
     let spread = gap(coin.ask, coin.bid);
+    let sum = percents(
+        "swap",
+        "Buy and sell gap".into(),
+        spread,
+        WIDEST,
+        format!(
+            "Buying costs {} on Kraken now, and selling brings {}. Breakwater never buys when the gap is over {}%.",
+            price_of(coin, coin.ask),
+            price_of(coin, coin.bid),
+            WIDEST / 100
+        ),
+    );
     if spread > WIDEST {
         let spread = percent(spread);
         return check(
             false,
             format!("Buying costs {spread} more than selling, which is too much"),
+            Some(sum),
         );
     }
     let bought = Held {
@@ -487,11 +760,12 @@ fn market(rules: &Rules, coin: &Coin) -> Check {
         peak: coin.ask,
     };
     match reason_to_sell(rules, coin, bought) {
-        Some(why) => check(
+        Some((why, _)) => check(
             false,
             format!("It would sell again at once. {}", why.trim_end_matches('.')),
+            None,
         ),
-        None => check(true, "Kraken is taking orders for it".into()),
+        None => check(true, "Kraken is taking orders for it".into(), Some(sum)),
     }
 }
 
@@ -571,6 +845,37 @@ fn part(amount: i64, percent: i64) -> i64 {
 
 fn percent(hundredths: i64) -> String {
     format!("{:.1}%", hundredths.abs() as f64 / 100.0)
+}
+
+fn sign(now: i64, limit: i64) -> &'static str {
+    match now.cmp(&limit) {
+        Ordering::Less => "<",
+        Ordering::Equal => "=",
+        Ordering::Greater => ">",
+    }
+}
+
+/// Compares two hundredths of a percent. A second decimal place appears when one would make them look equal.
+fn percents(icon: &'static str, label: String, now: i64, limit: i64, from: String) -> Sum {
+    let show = |value: i64, places: usize| {
+        let text = format!("{:.places$}", value.abs() as f64 / 100.0);
+        let below = value < 0 && text.contains(|digit: char| ('1'..='9').contains(&digit));
+        format!("{}{text}%", if below { "−" } else { "" })
+    };
+    let places = if now != limit && show(now, 1) == show(limit, 1) {
+        2
+    } else {
+        1
+    };
+
+    Sum {
+        icon,
+        label,
+        now: show(now, places),
+        sign: sign(now, limit),
+        limit: show(limit, places).replace(".0%", "%"),
+        from,
+    }
 }
 
 fn above_or_below(hundredths: i64) -> String {

@@ -2,6 +2,13 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.21.0 - 2026-12-27 - Fewer words at the next check-in
+
+### Changed
+
+- "Next check-in" shows each reason as two figures, such as "2.2% < 10%", in place of a sentence.
+- Press the figures, or point at them, to see where they come from.
+
 ## 0.20.0 - 2026-12-27 - Several live bots
 
 ### Added

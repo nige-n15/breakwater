@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import AutomaticProblems, { type AutomaticTrading } from '../../resources/js/components/Automatic';
+import type { Sum } from '../../resources/js/components/Compare';
 import NextCheck, { type Decision } from '../../resources/js/components/NextCheck';
 import Protection, { Advised, type Plan } from '../../resources/js/components/Protection';
 import { Result, type Past } from '../../resources/js/components/PastPrices';
@@ -294,15 +295,17 @@ describe('past prices', () => {
 });
 
 describe('the next check-in', () => {
+    const greed: Sum = { icon: 'gauge', label: 'Fear & Greed', now: '80', sign: '>', limit: '75', from: 'The index.' };
     const decision = (action: Decision['action']): Decision => ({
         code: 'XBT',
         name: 'Bitcoin',
         action,
         amount: action === 'wait' ? null : '£10.00',
         reason: 'A reason.',
+        sums: [],
         checks: [
-            { name: 'Total loss', ok: true, detail: 'Fine' },
-            { name: 'Fear & Greed', ok: false, detail: 'Too high' },
+            { name: 'Total loss', ok: true, detail: 'Fine', sum: null },
+            { name: 'Fear & Greed', ok: false, detail: 'Too high', sum: greed },
         ],
     });
     const next = (action: Decision['action'], more: Partial<Parameters<typeof NextCheck>[0]> = {}) =>
@@ -336,7 +339,29 @@ describe('the next check-in', () => {
         expect(next('buy', { changed: true })).toContain('Would buy £10.00');
         expect(next('sell', { buying: false, holding: true })).toContain('Sells £10.00');
         expect(next('buy', { buying: false, holding: true })).toContain('Would buy £10.00');
-        expect(next('wait')).toContain('1 of 2 checks agree');
+        expect(next('wait')).toContain('1 of 2 checks');
+    });
+
+    it('shows figures in place of the reason when there are some', () => {
+        const words = next('wait');
+        expect(words).toContain('A reason.');
+        const seen = {
+            key: '',
+            outlook: {
+                decisions: [{ ...decision('wait'), sums: [greed] }],
+                delayed: false,
+                needsCode: false,
+                findings: [],
+                breakEven: '1.6%',
+            },
+            problem: null,
+            current: true,
+        };
+        const figures = next('wait', { seen });
+        expect(figures).not.toContain('A reason.');
+        expect(figures).toContain('80 <span aria-hidden="true">&gt;</span>');
+        expect(figures).toContain('is more than');
+        expect(figures).toContain('aria-expanded="false"');
     });
 
     it('never passes off an old answer as a new one', () => {

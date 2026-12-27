@@ -93,13 +93,17 @@ Built, in `src/trading/trader.rs`. Every five minutes it looks at the coins a pe
 - It sells only what it bought. If coins leave the account, it counts its own as gone first.
 - One open trade for each coin, and one buy at each check. It sells before it buys.
 - After losing the chosen amount it stops buying until someone starts it again.
+- **A stop-loss waits on Kraken** for each coin it buys, in `src/trading/guards.rs`. With a take-profit in the settings they go as a pair, and only one can sell. It is placed as an order of its own straight after the buy. Kraken can attach one to the buy itself, but drops that on 1 February 2027.
+- When the trailing stop rises, the one on Kraken is moved up in steps of at least 0.2%.
+- To sell for any other reason it first cancels the one on Kraken, then asks Kraken whether that sold anything. It sells only when Kraken says the order is gone and sold nothing. Otherwise the sale could take the owner's coins.
+- If a person cancels one on Kraken, it isn't put back for that trade, and the page says so.
 - If an order's result isn't known, it looks it up. If Kraken still has no answer, it halts until a person has checked.
 - After each trade, the front page asks for it to be checked on Kraken.
 
 **What it can't do**
 
 - Promise a gain. The page can [try settings on past prices](settings-help.md), but only roughly, and that proves little.
-- Protect the coins it bought while this server is down. Its stop-loss is a check every five minutes, not an order at Kraken. The assistant can place a real one, but only on the person's own coins.
+- Move with the average or look at buys while this server is down. Its stop-loss and take-profit do work then, because they wait on Kraken.
 
 ## Step 3: change trades
 

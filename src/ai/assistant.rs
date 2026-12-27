@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::advice::{look_at_trading_settings, suggest_trading_settings, try_trading_settings};
 use super::news;
-use crate::models::{Control, Desk, DeskTrade, Exit, Fund, Order, Position, Pot, Settings, Trade, Trader, User};
+use crate::models::{Control, Desk, DeskTrade, Exit, Fund, Guard, Order, Position, Pot, Settings, Trade, Trader, User};
 use crate::trading::exits::Wish;
 use crate::trading::portfolio::Origin;
 use crate::trading::{CHECK_MINUTES, SCALE, broker, desk, exits, kraken, live, market, pilot, portfolio, trader};
@@ -52,7 +52,9 @@ whoever made it. This website refuses any Kraken key that could withdraw money.
 - The real-money fund, if one has been started, is a part of the Kraken account that a fixed daily rule trades. \
 It is already counted there. It can only be started from the server's terminal.
 - Automatic trading, if it is on, buys and sells coins in the Kraken account with real money. The settings a \
-person chose under Settings, Trading decide every trade, and it only sells what it bought. You can't start or stop \
+person chose under Settings, Trading decide every trade, and it only sells what it bought. For each coin it buys it \
+keeps a stop-loss waiting on Kraken, and a take-profit if the settings have one. They should leave those alone: \
+cancelling one leaves only this website's five-minute checks. You can't start or stop \
 it or save its settings, so tell them where to. You can suggest settings for them to save. When asked what it will do next, use what its next check would do now, and \
 say that prices can change that.
 - The practice account is pretend money for trying trades. Everyone who signs in shares it.
@@ -393,15 +395,24 @@ async fn automatic_trading() -> laravel::Result<Value> {
 /// The coins automatic trading bought and is watching.
 pub(super) async fn looked_after() -> laravel::Result<Vec<Value>> {
     let positions = Position::query().order_by(Position::id).get().await?;
+    let guards = Guard::query().filter(Guard::unfinished()).get().await?;
 
     Ok(positions
         .iter()
         .map(|one| {
+            let guard = guards
+                .iter()
+                .find(|guard| guard.coin == one.coin && guard.state == "waiting");
+
             json!({
                 "code": one.coin,
                 "amount": bitcoin(one.units),
                 "paid_pounds": pounds(one.paid),
                 "bought_at": time(one.opened_at),
+                "priced_in": one.currency,
+                "stop_loss_waiting_on_kraken_at": guard.map(|guard| market::price(guard.stop_price)),
+                "take_profit_waiting_on_kraken_at": guard.and_then(|guard| guard.take_price).map(market::price),
+                "someone_cancelled_its_stop_loss_on_kraken": one.unguarded,
             })
         })
         .collect())

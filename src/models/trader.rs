@@ -53,6 +53,9 @@ pub struct Position {
     /// How much of the coin the whole account had at the last check, the owner's included.
     pub held: i64,
     pub opened_at: i64,
+    /// Someone cancelled its stop-loss on Kraken. It isn't put back, as they may want the coins for something else.
+    #[default]
+    pub unguarded: bool,
 }
 
 /// Saved before it is sent. `state` is `sent` until Kraken confirms what happened, then `done`, `refused` or
@@ -80,6 +83,9 @@ pub struct TraderOrder {
     pub note: Option<String>,
     /// Whether a person says they have checked it on Kraken.
     pub seen: bool,
+    /// A stop-loss or take-profit that was waiting on Kraken, not an order sent at a check.
+    #[default]
+    pub by_kraken: bool,
 }
 
 /// Everything that decides whether it opens or closes a trade. A signal is off when it is `None`.

@@ -87,7 +87,7 @@ This trades real money by itself, inside limits you choose. It has not been test
 
 - Only one of this and the 50-day rule can use real money at a time.
 - It pays with the free cash in the currency you choose. It never sells coins you bought yourself.
-- Checks run every five minutes, and there is no stop-loss order at Kraken. If this server is down, nothing is sold.
+- Each coin it buys gets a stop-loss that waits on Kraken, so it still sells if this server is down. Leave those orders alone. Every other reason to sell is checked here every five minutes.
 - If it halts, look at your orders on Kraken, then press **I've checked** and switch it on again.
 - With "The assistant can hold back a buy" on, each possible buy is sent to Anthropic first. If it can't be reached, nothing is bought.
 

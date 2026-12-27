@@ -37,6 +37,8 @@ enum Fault {
     LostReply,
     /// The order never reaches Kraken.
     NeverArrives,
+    /// Only an order to trade at once goes missing. Everything else works.
+    TradeNeverArrives,
     /// Only this percent trades.
     Partial(i64),
     Refused,
@@ -51,6 +53,28 @@ struct Sent {
     filled: i64,
     cost: i64,
     fee: i64,
+}
+
+/// One half of what automatic trading has waiting on Kraken.
+#[derive(Clone, Debug)]
+struct Rest {
+    id: String,
+    pair: String,
+    stop: bool,
+    price: i64,
+    volume: i64,
+    open: bool,
+    /// The other half of a pair. Only one of them can sell.
+    twin: Option<String>,
+}
+
+/// What goes wrong when it is asked to cancel something.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cancel {
+    Works,
+    NeverArrives,
+    /// The price sets it off just before the request arrives.
+    TooLate,
 }
 
 struct Kraken {
@@ -71,6 +95,8 @@ struct Kraken {
     /// All of them sell the moment Kraken is asked for its open orders this many times.
     sell_exits_at: usize,
     exits_due: bool,
+    rests: Vec<Rest>,
+    cancel: Cancel,
     rehearsed: usize,
     nonce: u64,
 }
@@ -79,6 +105,102 @@ impl Kraken {
     /// Bitcoin tied up in the owner's stop-losses.
     fn waiting(&self) -> i64 {
         self.exits.iter().map(|(_, amount, sold)| amount - sold).sum()
+    }
+
+    fn price_of(&self, pair: &str) -> i64 {
+        match pair {
+            "XXBTZGBP" => self.price * SCALE,
+            "XETHZGBP" => self.ether_price * SCALE,
+            "XXBTZUSD" => (self.price as f64 * DOLLARS) as i64 * SCALE,
+            other => panic!("no such market: {other}"),
+        }
+    }
+
+    /// How much of a coin is held for what automatic trading has waiting. A pair holds its coins once.
+    fn guarded(&self, ether: bool) -> i64 {
+        self.rests
+            .iter()
+            .filter(|one| one.open && one.stop && (one.pair == "XETHZGBP") == ether)
+            .map(|one| one.volume)
+            .sum()
+    }
+
+    /// What can be sold without taking coins held for something else.
+    fn sellable(&self, ether: bool) -> i64 {
+        if ether {
+            self.ether - self.guarded(true)
+        } else {
+            self.bitcoin - self.tied - self.waiting() - self.guarded(false)
+        }
+    }
+
+    /// A person cancels what is waiting, on Kraken itself. Until then its coins can't be sold or moved.
+    fn cancel_by_hand(&mut self) {
+        for one in &mut self.rests {
+            one.open = false;
+        }
+    }
+
+    fn open_rests(&self) -> Vec<&Rest> {
+        self.rests.iter().filter(|one| one.open).collect()
+    }
+
+    fn close_rest(&mut self, id: &str) {
+        for one in &mut self.rests {
+            if one.id == id || one.twin.as_deref() == Some(id) {
+                one.open = false;
+            }
+        }
+    }
+
+    /// Sells whatever the price has reached, as Kraken does without being asked.
+    fn trigger(&mut self) {
+        while let Some(one) = self.rests.iter().find(|one| {
+            let now = self.price_of(&one.pair);
+            one.open && if one.stop { now <= one.price } else { now >= one.price }
+        }) {
+            let one = one.clone();
+            self.fire(&one);
+        }
+    }
+
+    fn fire(&mut self, one: &Rest) {
+        self.close_rest(&one.id);
+        self.trade(&one.id, &one.pair, "sell", one.volume, one.volume);
+    }
+
+    fn trade(&mut self, id: &str, pair: &str, side: &str, volume: i64, filled: i64) {
+        let cost = times(filled, self.price_of(pair));
+        let fee = cost / 125;
+        let (moved, paid) = if side == "buy" {
+            (filled, -cost - fee)
+        } else {
+            (-filled, cost - fee)
+        };
+        if pair == "XETHZGBP" {
+            self.ether += moved;
+        } else {
+            self.bitcoin += moved;
+        }
+        if pair.ends_with("ZUSD") {
+            self.dollars += paid;
+        } else {
+            self.pounds += paid;
+        }
+        assert!(self.pounds >= 0 && self.dollars >= 0 && self.bitcoin >= 0 && self.ether >= 0);
+        assert!(
+            self.orders.iter().all(|order| order.id != id),
+            "the same order was sent twice"
+        );
+        self.orders.push(Sent {
+            id: id.into(),
+            pair: pair.into(),
+            side: side.into(),
+            volume,
+            filled,
+            cost,
+            fee,
+        });
     }
 
     fn sell_exits(&mut self) {
@@ -101,6 +223,23 @@ impl Kraken {
                 });
                 (format!("TX-{id}"), order)
             })
+            .chain(
+                self.rests
+                    .iter()
+                    // One that sold is listed with the other trades.
+                    .filter(|one| (id.is_empty() || one.id == id) && one.open == open)
+                    .filter(|one| self.orders.iter().all(|order| order.id != one.id))
+                    .map(|one| {
+                        let pair = one.pair.replace("XXBTZ", "XBT").replace("XETHZ", "ETH");
+                        let kind = if one.stop { "stop-loss" } else { "take-profit" };
+                        let order = json!({
+                            "cl_ord_id": one.id, "status": if open { "open" } else { "canceled" },
+                            "vol": decimal(one.volume), "vol_exec": "0", "cost": "0", "fee": "0",
+                            "descr": { "pair": pair, "type": "sell", "ordertype": kind, "price": decimal(one.price) },
+                        });
+                        (format!("TX-{}", one.id), order)
+                    }),
+            )
             .collect()
     }
 }
@@ -149,10 +288,12 @@ impl Exchange {
         let data = request.data();
         let text = |key: &str| data[key].as_str().unwrap_or_default().to_owned();
         if url.contains("/private/") {
-            let nonce: u64 = text("nonce").parse().unwrap();
+            // A number in JSON, and text in a form.
+            let nonce = data["nonce"].as_u64().unwrap_or_else(|| text("nonce").parse().unwrap());
             assert!(nonce > kraken.nonce, "nonces must arrive in order");
             kraken.nonce = nonce;
         }
+        kraken.trigger();
         let asked = url.split("pair=").nth(1).unwrap_or("").split('&').next().unwrap();
         let result = match endpoint.as_str() {
             "Assets" => json!({
@@ -211,8 +352,8 @@ impl Exchange {
             "BalanceEx" => json!({
                 "ZGBP": { "balance": decimal(kraken.pounds), "hold_trade": "0.0000" },
                 "ZUSD": { "balance": decimal(kraken.dollars), "hold_trade": "0.0000" },
-                "XXBT": { "balance": decimal(kraken.bitcoin), "hold_trade": decimal(kraken.tied + kraken.waiting()) },
-                "XETH": { "balance": decimal(kraken.ether), "hold_trade": "0.0000" },
+                "XXBT": { "balance": decimal(kraken.bitcoin), "hold_trade": decimal(kraken.bitcoin - kraken.sellable(false)) },
+                "XETH": { "balance": decimal(kraken.ether), "hold_trade": decimal(kraken.guarded(true)) },
             }),
             "OpenOrders" => {
                 kraken.sell_exits_at = kraken.sell_exits_at.saturating_sub(1);
@@ -243,7 +384,26 @@ impl Exchange {
                 found.extend(kraken.listed(&text("cl_ord_id"), false));
                 json!({ "closed": found, "count": 0 })
             }
+            "AddOrder" if data["ordertype"] != "limit" => return rest(&mut kraken, &[&data]),
             "AddOrder" => return add(&mut kraken, &data),
+            "AddGroup" => {
+                assert_eq!(data["group_type"], "oco");
+                let orders: Vec<&Value> = data["orders"].as_array().unwrap().iter().collect();
+                assert_eq!(orders.len(), 2);
+                return rest(&mut kraken, &orders);
+            }
+            "CancelOrder" => return cancel(&mut kraken, &text("cl_ord_id")),
+            "AmendOrder" => {
+                let (id, price) = (text("cl_ord_id"), scaled(&text("trigger_price")));
+                if [Fault::NeverArrives, Fault::Refused].contains(&kraken.fault) {
+                    return client::response().status(502).body("Bad gateway");
+                }
+                let Some(one) = kraken.rests.iter_mut().find(|one| one.id == id && one.open) else {
+                    return client::response().json(json!({ "error": ["EOrder:Unknown order"] }));
+                };
+                one.price = price;
+                json!({ "amend_id": "AM" })
+            }
             other => panic!("unexpected call to {other}"),
         };
 
@@ -251,6 +411,67 @@ impl Exchange {
             .header("date", &now.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string())
             .json(json!({ "error": [], "result": result }))
     }
+}
+
+/// Takes a stop-loss, or a stop-loss and take-profit as a pair. Always a sale of coins nothing else is using.
+fn rest(kraken: &mut Kraken, orders: &[&Value]) -> FakeResponse {
+    match kraken.fault {
+        Fault::Refused => return client::response().json(json!({ "error": ["EOrder:Insufficient funds"] })),
+        Fault::NeverArrives => return client::response().status(502).body("Bad gateway"),
+        _ => {}
+    }
+    let text = |order: &Value, key: &str| order[key].as_str().unwrap_or_default().to_owned();
+    let ids: Vec<String> = orders.iter().map(|order| text(order, "cl_ord_id")).collect();
+    let ether = orders[0]["pair"] == "XETHZGBP";
+    if scaled(&text(orders[0], "volume")) > kraken.sellable(ether) {
+        return client::response().json(json!({ "error": ["EOrder:Insufficient funds"] }));
+    }
+    for (at, order) in orders.iter().enumerate() {
+        assert_eq!(
+            (&order["type"], &order["volume"]),
+            (&json!("sell"), &orders[0]["volume"])
+        );
+        assert!(
+            kraken.rests.iter().all(|one| one.id != ids[at]),
+            "the same one was sent twice"
+        );
+        let stop = order["ordertype"] == "stop-loss";
+        assert!(stop || order["ordertype"] == "take-profit");
+        kraken.rests.push(Rest {
+            id: ids[at].clone(),
+            pair: text(order, "pair"),
+            stop,
+            price: scaled(&text(order, "price")),
+            volume: scaled(&text(order, "volume")),
+            open: true,
+            twin: ids.get(1 - at.min(1)).filter(|_| orders.len() == 2).cloned(),
+        });
+    }
+    if kraken.fault == Fault::LostReply {
+        return client::response().status(504).body("Gateway timeout");
+    }
+
+    client::response().json(json!({ "error": [], "result": { "txid": ["TX"] } }))
+}
+
+fn cancel(kraken: &mut Kraken, id: &str) -> FakeResponse {
+    if kraken.cancel == Cancel::NeverArrives || kraken.fault == Fault::NeverArrives {
+        return client::response().status(502).body("Bad gateway");
+    }
+    if kraken.cancel == Cancel::TooLate
+        && let Some(one) = kraken.rests.iter().find(|one| one.id == id && one.open).cloned()
+    {
+        kraken.fire(&one);
+    }
+    if !kraken.rests.iter().any(|one| one.id == id && one.open) {
+        return client::response().json(json!({ "error": ["EOrder:Unknown order"] }));
+    }
+    kraken.close_rest(id);
+    if kraken.fault == Fault::LostReply {
+        return client::response().status(504).body("Gateway timeout");
+    }
+
+    client::response().json(json!({ "error": [], "result": { "count": 1 } }))
 }
 
 fn add(kraken: &mut Kraken, data: &Value) -> FakeResponse {
@@ -271,49 +492,18 @@ fn add(kraken: &mut Kraken, data: &Value) -> FakeResponse {
 
     let percent = match kraken.fault {
         Fault::Refused => return client::response().json(json!({ "error": ["EOrder:Insufficient funds"] })),
-        Fault::NeverArrives => return client::response().status(502).body("Bad gateway"),
+        Fault::NeverArrives | Fault::TradeNeverArrives => return client::response().status(502).body("Bad gateway"),
         Fault::Partial(percent) => percent,
         _ => 100,
     };
     let (volume, limit, pair) = (scaled(&text("volume")), scaled(&text("price")), text("pair"));
     let buying = text("type") == "buy";
-    let price = match pair.as_str() {
-        "XXBTZGBP" => kraken.price * SCALE,
-        "XETHZGBP" => kraken.ether_price * SCALE,
-        "XXBTZUSD" => (kraken.price as f64 * DOLLARS) as i64 * SCALE,
-        other => panic!("no such market: {other}"),
-    };
+    let price = kraken.price_of(&pair);
     assert!(if buying { price <= limit } else { price >= limit });
-    let filled = volume * percent / 100;
-    let cost = times(filled, price);
-    let fee = cost / 125;
-    let moved = if buying { filled } else { -filled };
-    if pair == "XETHZGBP" {
-        kraken.ether += moved;
-    } else {
-        kraken.bitcoin += moved;
+    if !buying && volume > kraken.sellable(pair == "XETHZGBP") {
+        return client::response().json(json!({ "error": ["EOrder:Insufficient funds"] }));
     }
-    let paid = if buying { -cost - fee } else { cost - fee };
-    if pair.ends_with("ZUSD") {
-        kraken.dollars += paid;
-    } else {
-        kraken.pounds += paid;
-    }
-    assert!(kraken.pounds >= 0 && kraken.dollars >= 0 && kraken.bitcoin >= 0 && kraken.ether >= 0);
-    let id = text("cl_ord_id");
-    assert!(
-        kraken.orders.iter().all(|order| order.id != id),
-        "the same order was sent twice"
-    );
-    kraken.orders.push(Sent {
-        id,
-        pair,
-        side: text("type"),
-        volume,
-        filled,
-        cost,
-        fee,
-    });
+    kraken.trade(&text("cl_ord_id"), &pair, &text("type"), volume, volume * percent / 100);
     if kraken.fault == Fault::LostReply {
         return client::response().status(504).body("Gateway timeout");
     }
@@ -338,6 +528,8 @@ fn exchange(app: &Application) -> Exchange {
             exits: vec![],
             sell_exits_at: 0,
             exits_due: false,
+            rests: vec![],
+            cancel: Cancel::Works,
             rehearsed: 0,
             nonce: 0,
         })),
@@ -901,6 +1093,7 @@ async fn an_order_kraken_never_shows_stops_everything_until_a_person_checks(app:
 #[laravel::test]
 async fn a_sale_that_never_arrived_or_part_filled_is_finished(app: Application) -> laravel::Result<()> {
     let exchange = holding(&app).await?;
+    exchange.with(Kraken::cancel_by_hand);
     exchange.price(36_000);
     exchange.fault(Fault::NeverArrives);
     app.travel(5.minutes());
@@ -934,6 +1127,7 @@ async fn a_refusal_is_shown_and_not_repeated_for_an_hour(app: Application) -> la
 async fn coins_the_owner_sold_count_as_its_own_so_theirs_are_never_sold(app: Application) -> laravel::Result<()> {
     let exchange = holding(&app).await?;
     let bought = exchange.with(|kraken| kraken.bitcoin) - OWN;
+    exchange.with(Kraken::cancel_by_hand);
     exchange.with(|kraken| kraken.bitcoin -= bought);
     exchange.price(36_000);
     check_later(&app).await?;
@@ -991,6 +1185,7 @@ async fn a_stop_loss_on_the_owners_coins_is_not_mistaken_for_its_own_going_missi
     assert_eq!(states, [("done".to_owned(), OWN / 2), ("done".to_owned(), OWN / 2)]);
 
     // Coins the owner moves by hand still count as its own.
+    exchange.with(Kraken::cancel_by_hand);
     exchange.with(|kraken| kraken.bitcoin -= bought / 2);
     check_later(&app).await?;
     assert_eq!(units().await?, bought - bought / 2);
@@ -1055,6 +1250,7 @@ async fn a_stop_loss_that_sold_before_it_was_switched_on_is_not_held_against_it(
     check_later(&app).await?;
     assert_eq!(units().await?, bought);
     // All of its own coins have gone, and only the owner's are left.
+    exchange.with(Kraken::cancel_by_hand);
     exchange.with(|kraken| kraken.bitcoin -= bought);
     exchange.price(36_000);
     check_later(&app).await?;
@@ -1065,6 +1261,7 @@ async fn a_stop_loss_that_sold_before_it_was_switched_on_is_not_held_against_it(
 #[laravel::test]
 async fn says_when_an_order_on_kraken_is_in_the_way_of_a_sale(app: Application) -> laravel::Result<()> {
     let exchange = holding(&app).await?;
+    exchange.with(Kraken::cancel_by_hand);
     exchange.with(|kraken| kraken.tied = kraken.bitcoin);
     exchange.price(36_000);
     check_later(&app).await?;
@@ -1509,6 +1706,11 @@ async fn stays_correct_through_random_failures(app: Application) -> laravel::Res
         exchange.with(|kraken| {
             kraken.price = 40_400 - 200 * random(12) as i64;
             kraken.ether_price = 2_020 - 10 * random(12) as i64;
+            kraken.cancel = match random(5) {
+                0 => Cancel::NeverArrives,
+                1 => Cancel::TooLate,
+                _ => Cancel::Works,
+            };
         });
         app.travel((300 + random(3_600) as i64).seconds());
         let _ = trader::tick().await;
@@ -1521,6 +1723,9 @@ async fn stays_correct_through_random_failures(app: Application) -> laravel::Res
         // Anything it has let go of, being too small to sell, is the owner's. It never sells more than it bought.
         let (bitcoin, ether) = exchange.with(|kraken| (kraken.bitcoin, kraken.ether));
         assert!(bitcoin >= OWN && ether >= 0, "step {step}");
+        // Never more waiting to be sold than it bought.
+        let (guarded, all_ether) = exchange.with(|kraken| (kraken.guarded(false), kraken.guarded(true)));
+        assert!(bitcoin - guarded >= OWN && all_ether <= ether, "step {step}");
         let day = laravel::now().timestamp().as_second() - DAY;
         let orders = TraderOrder::query().filter(TraderOrder::sent_at.gt(day)).get().await?;
         let bought: i64 = orders
@@ -2732,4 +2937,368 @@ async fn real_money_needs_a_way_to_take_a_gain(app: Application) -> laravel::Res
         .await
         .assert_invalid(&["rules.take_profit"]);
     Ok(())
+}
+
+// Stop-losses waiting on Kraken for the coins it bought.
+
+/// The prices waiting on Kraken now, in whole units of the currency, stop-loss first.
+fn waiting_at(exchange: &Exchange) -> Vec<i64> {
+    exchange.with(|kraken| kraken.open_rests().iter().map(|one| one.price / SCALE).collect())
+}
+
+#[laravel::test]
+async fn every_coin_it_buys_gets_a_stop_loss_on_kraken_at_once(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    // 8% below £40,400. The trailing stop, 15% below the best price, is further away.
+    assert_eq!(waiting_at(&exchange), [37_168]);
+    let bought = Position::query().first().await?.unwrap();
+    assert_eq!(exchange.with(|kraken| kraken.guarded(false)), bought.units);
+    let user = owner().await?;
+    let page = app.get("/settings/trading").acting_as(&user).await.assert_inertia();
+    let guard = &page.prop("guards").unwrap()[0];
+    assert!(guard["stop"].as_str().unwrap().starts_with("£37,168"), "{guard}");
+    assert_eq!((&guard["take"], &guard["cancelled"]), (&Value::Null, &json!(false)));
+
+    // It is left alone while nothing changes.
+    let before = exchange.with(|kraken| kraken.rests.len());
+    for _ in 0..3 {
+        check_later(&app).await?;
+    }
+    assert_eq!(exchange.with(|kraken| kraken.rests.len()), before);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn a_crash_while_this_server_is_down_still_sells(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    // Nothing here runs for two hours. The price falls and comes back.
+    exchange.price(37_000);
+    exchange.with(Kraken::trigger);
+    exchange.price(40_400);
+    app.travel(2.hours());
+    assert!(units().await? > 0, "it doesn't know yet");
+
+    trader::tick().await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(units().await?, 0);
+    let sale = TraderOrder::query()
+        .filter(TraderOrder::side.eq("sell"))
+        .first()
+        .await?
+        .unwrap();
+    assert!(sale.by_kraken && !sale.seen && sale.why.contains("stop-loss was waiting on Kraken"));
+    let bought = TraderOrder::query().first().await?.unwrap();
+    assert_eq!(trader_now().await?.made, sale.pounds - bought.pounds);
+    // The person is asked to check it, like any other automatic sale.
+    let user = owner().await?;
+    let home = app.get("/").acting_as(&user).await.assert_inertia();
+    assert_eq!(
+        home.prop("automatic").unwrap()["unchecked"].as_array().unwrap().len(),
+        2
+    );
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn a_take_profit_waits_beside_it_and_only_one_sells(app: Application) -> laravel::Result<()> {
+    let target = Rules {
+        take_profit: Some(10),
+        ..rules()
+    };
+    let exchange = started(&app, target).await?;
+    trader::tick().await?;
+    assert_eq!(waiting_at(&exchange), [37_168, 44_440]);
+
+    exchange.price(45_000);
+    exchange.with(Kraken::trigger);
+    exchange.price(30_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    let sale = TraderOrder::query()
+        .filter(TraderOrder::side.eq("sell"))
+        .first()
+        .await?
+        .unwrap();
+    assert!(sale.why.contains("take-profit"));
+    assert!(trader_now().await?.made > 0);
+    assert_books_match(&exchange).await
+}
+
+/// Below its average, so it sells, but well above its stop-loss.
+const BELOW_AVERAGE: i64 = 39_000;
+
+#[laravel::test]
+async fn cancels_the_one_on_kraken_before_it_sells_for_another_reason(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    exchange.price(BELOW_AVERAGE);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(waiting_at(&exchange), Vec::<i64>::new());
+    let sale = TraderOrder::query()
+        .filter(TraderOrder::side.eq("sell"))
+        .first()
+        .await?
+        .unwrap();
+    assert!(!sale.by_kraken && sale.why.contains("average"));
+    // The price keeps falling, and nothing is left that could take the owner's coins.
+    exchange.price(20_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.with(|kraken| kraken.bitcoin), OWN);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn what_is_left_of_a_part_filled_sale_is_protected_again(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    exchange.price(BELOW_AVERAGE);
+    exchange.fault(Fault::Partial(40));
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    let left = units().await?;
+    assert!(left > 0);
+    assert_eq!(exchange.with(|kraken| kraken.guarded(false)), left);
+    assert_books_match(&exchange).await?;
+    exchange.fault(Fault::None);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell", "sell"]);
+    assert_eq!(exchange.with(|kraken| kraken.bitcoin), OWN);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn none_is_placed_while_a_sale_may_still_be_on_its_way(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    exchange.price(BELOW_AVERAGE);
+    exchange.fault(Fault::TradeNeverArrives);
+    check_later(&app).await?;
+    // The first is cancelled, and nobody knows yet whether the sale got there. Both together could sell twice.
+    assert_eq!((exchange.sides().len(), waiting_at(&exchange).len()), (1, 0));
+    exchange.fault(Fault::None);
+    check_later(&app).await?;
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(exchange.with(|kraken| kraken.bitcoin), OWN);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn never_sells_while_kraken_may_still_have_the_other_one(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    exchange.with(|kraken| kraken.cancel = Cancel::NeverArrives);
+    exchange.price(BELOW_AVERAGE);
+    for _ in 0..2 {
+        check_later(&app).await?;
+        assert_eq!(exchange.sides(), ["buy"]);
+        assert!(
+            trader_now()
+                .await?
+                .problem
+                .unwrap()
+                .contains("hasn't said whether its stop-loss")
+        );
+    }
+    // It still protects the coins meanwhile.
+    assert_eq!(waiting_at(&exchange), [37_168]);
+
+    exchange.with(|kraken| kraken.cancel = Cancel::Works);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(exchange.with(|kraken| kraken.bitcoin), OWN);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn puts_one_back_if_the_reason_to_sell_has_gone(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    exchange.with(|kraken| kraken.cancel = Cancel::NeverArrives);
+    exchange.price(BELOW_AVERAGE);
+    check_later(&app).await?;
+    exchange.with(|kraken| kraken.cancel = Cancel::Works);
+    exchange.price(40_400);
+    check_later(&app).await?;
+    assert_eq!((exchange.sides().len(), waiting_at(&exchange)), (1, vec![37_168]));
+    assert_eq!(exchange.with(|kraken| kraken.rests.len()), 2, "the first was cancelled");
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn one_that_sells_as_it_is_being_cancelled_is_the_only_sale(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    exchange.with(|kraken| kraken.cancel = Cancel::TooLate);
+    exchange.price(BELOW_AVERAGE);
+    for _ in 0..3 {
+        check_later(&app).await?;
+    }
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(exchange.with(|kraken| kraken.bitcoin), OWN);
+    assert_eq!(units().await?, 0);
+    assert!(trader_now().await?.halted.is_none());
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn two_checks_at_once_never_sell_twice(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    exchange.price(BELOW_AVERAGE);
+    app.travel(5.minutes());
+    let (one, two, three) = laravel::task::join!(trader::tick(), trader::tick(), trader::tick());
+    let _ = (one, two, three);
+    check_later(&app).await?;
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(exchange.with(|kraken| kraken.bitcoin), OWN);
+    assert_eq!(waiting_at(&exchange), Vec::<i64>::new());
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn follows_the_price_up_and_never_down(app: Application) -> laravel::Result<()> {
+    let exchange = started(
+        &app,
+        Rules {
+            trail: Some(5),
+            ..rules()
+        },
+    )
+    .await?;
+    trader::tick().await?;
+    // 5% below the best price is closer than the 8% stop-loss.
+    assert_eq!(waiting_at(&exchange), [38_380]);
+    exchange.price(43_000);
+    check_later(&app).await?;
+    assert_eq!(waiting_at(&exchange), [40_850]);
+    // Too small a step to be worth moving, and then a fall.
+    for price in [43_050, 42_000] {
+        exchange.price(price);
+        check_later(&app).await?;
+        assert_eq!(waiting_at(&exchange), [40_850]);
+    }
+    assert_eq!(
+        exchange.with(|kraken| kraken.rests.len()),
+        1,
+        "it was moved, not replaced"
+    );
+
+    // If it can't be moved, the old one still stands and it tries again.
+    exchange.fault(Fault::NeverArrives);
+    exchange.price(45_000);
+    check_later(&app).await?;
+    assert_eq!(waiting_at(&exchange), [40_850]);
+    assert!(trader_now().await?.problem.unwrap().contains("couldn't be moved"));
+    exchange.fault(Fault::None);
+    check_later(&app).await?;
+    assert_eq!(waiting_at(&exchange), [42_750]);
+    assert_eq!(trader_now().await?.problem, None);
+    Ok(())
+}
+
+#[laravel::test]
+async fn new_settings_reach_the_one_on_kraken(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let user = owner().await?;
+    let mut tighter = Rules {
+        stop_loss: 5,
+        ..rules()
+    };
+    save(&app, &user, &tighter, None).await.assert_valid(&[]);
+    check_later(&app).await?;
+    assert_eq!(waiting_at(&exchange), [38_380]);
+
+    // A take-profit makes it a pair, which has to be placed afresh.
+    tighter.take_profit = Some(20);
+    save(&app, &user, &tighter, None).await.assert_valid(&[]);
+    check_later(&app).await?;
+    assert_eq!(waiting_at(&exchange), [38_380, 48_480]);
+    assert_eq!(exchange.sides(), ["buy"]);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn one_a_person_cancels_is_not_put_back_but_the_coins_are_still_watched(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let id = exchange.with(|kraken| kraken.rests[0].id.clone());
+    exchange.with(|kraken| kraken.close_rest(&id));
+    for _ in 0..3 {
+        check_later(&app).await?;
+    }
+    assert_eq!(waiting_at(&exchange), Vec::<i64>::new());
+    let user = owner().await?;
+    let page = app.get("/settings/trading").acting_as(&user).await.assert_inertia();
+    assert_eq!(page.prop("guards").unwrap()[0]["cancelled"], true);
+
+    exchange.price(37_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn leaving_the_coins_to_a_person_cancels_it_however_long_that_takes(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let user = owner().await?;
+    exchange.with(|kraken| kraken.cancel = Cancel::NeverArrives);
+    app.delete("/automatic-trading")
+        .acting_as(&user)
+        .json(json!({ "hand_over": true }))
+        .await
+        .assert_valid(&[]);
+    assert_eq!(units().await?, 0);
+    check_later(&app).await?;
+    let page = app.get("/settings/trading").acting_as(&user).await.assert_inertia();
+    assert_eq!(page.prop("guards").unwrap()[0]["leaving"], true);
+
+    exchange.with(|kraken| kraken.cancel = Cancel::Works);
+    check_later(&app).await?;
+    assert_eq!(waiting_at(&exchange), Vec::<i64>::new());
+    exchange.price(20_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy"], "the coins are the person's now");
+    assert!(!trader::is_busy().await?);
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_whose_answer_is_lost_is_looked_up_and_never_placed_twice(app: Application) -> laravel::Result<()> {
+    let exchange = started(&app, rules()).await?;
+    exchange.fault(Fault::LostReply);
+    trader::tick().await?;
+    check_later(&app).await?;
+    assert_eq!(exchange.with(|kraken| kraken.rests.len()), 1);
+
+    exchange.fault(Fault::None);
+    check_later(&app).await?;
+    assert_eq!(exchange.with(|kraken| kraken.rests.len()), 1);
+    assert_eq!(waiting_at(&exchange), [37_168]);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn the_owner_selling_their_own_coins_leaves_its_ones_alone(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let bought = units().await?;
+    // Kraken only lets them sell what isn't held for the stop-loss.
+    exchange.with(|kraken| kraken.bitcoin -= kraken.sellable(false));
+    check_later(&app).await?;
+    assert_eq!(units().await?, bought);
+    exchange.price(BELOW_AVERAGE);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(exchange.with(|kraken| kraken.bitcoin), 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_can_still_sell_while_everything_else_is_halted(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let mut trader = trader_now().await?;
+    update!(trader {
+        halted: Some("Kraken has no final answer for the last order")
+    })
+    .await?;
+    exchange.price(37_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
+    assert_eq!(units().await?, 0);
+    trader::clear().await?;
+    assert_books_match(&exchange).await
 }

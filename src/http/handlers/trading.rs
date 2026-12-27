@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
@@ -25,12 +26,16 @@ pub struct Change {
     /// The strategy to use from now on, if that changed. It is kept the same as these settings.
     #[validate(exists(Strategy::id))]
     strategy: Option<i64>,
+    /// Which live bot. The first one if it is left out.
+    pub(super) bot: Option<i64>,
     /// They have seen that these lost money on past prices.
     anyway: Option<bool>,
 }
 
 #[laravel::query]
 pub struct Fill {
+    /// Which live bot. The first one if it is left out.
+    bot: Option<i64>,
     /// A strategy to fill in. Nothing is saved.
     strategy: Option<i64>,
 }
@@ -57,6 +62,14 @@ impl From<String> for Choice {
     }
 }
 
+/// A live bot, for choosing between them.
+#[derive(Serialize)]
+struct Other {
+    id: i64,
+    name: String,
+    strategy: Option<i64>,
+}
+
 /// From the assistant. Filled in on the page, and saved only if the person presses Save.
 #[derive(Serialize)]
 struct Suggested<'a> {
@@ -80,18 +93,39 @@ struct Done {
 }
 
 pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> laravel::Result<Page> {
-    let trader = Trader::current().await?;
+    let trader = Trader::pick(fill.bot).await?;
     let rules = trader.rules_now().await?;
     let waiting = trader.waiting();
     let later = waiting.map(|(rules, _)| rules.coins.clone()).unwrap_or_default();
-    let coins = choices(&rules, later).await?;
-    let suggestion = Suggestion::waiting_for(&user, &trader.asked().await?).await?;
+    let taken = Trader::taken(Some(trader.id)).await?;
+    let mut coins = choices(&rules, later).await?;
+    coins.retain(|coin| !taken.iter().any(|(taken, _)| *taken == coin.code));
+    // The assistant only knows the first bot's settings.
+    let suggestion = if trader.id == 1 {
+        Suggestion::waiting_for(&user, &trader.asked().await?).await?
+    } else {
+        None
+    };
+    let bots: Vec<Other> = Trader::live()
+        .await?
+        .into_iter()
+        .map(|one| Other {
+            id: one.id,
+            name: one.name,
+            strategy: one.strategy_id,
+        })
+        .collect();
+    let holding = Position::query()
+        .filter(Position::trader_id.eq(trader.id))
+        .exists()
+        .await?;
     // The page is still useful if Kraken can't be reached to name them.
-    let guards = guards::shown()
+    let guards = guards::shown(trader.id)
         .await
         .inspect_err(|error| tracing::warn!(%error, "No stop-losses to show"))
         .unwrap_or_default();
     let orders = TraderOrder::query()
+        .filter(TraderOrder::trader_id.eq(trader.id))
         .filter(TraderOrder::filled.gt(0) | TraderOrder::state.eq("sent"))
         .order_by(TraderOrder::id.desc())
         .limit(10)
@@ -104,6 +138,8 @@ pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> larave
             colours => &user.colours,
             canChange => !user.read_only,
             hasTwoFactor => user.has_two_factor(),
+            bot => trader.id,
+            bots => bots,
             rules => &rules,
             waiting => waiting.map(|(rules, at)| Waiting { rules, at }),
             suggestion => suggestion.as_ref().map(|one| Suggested {
@@ -120,7 +156,7 @@ pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> larave
             halted => &trader.halted,
             problem => &trader.problem,
             started => trader.started_at.is_some(),
-            holding => Position::query().exists().await?,
+            holding => holding,
             guards => guards,
             // Pounds. No page can change it.
             cap => broker::limit().ok().map(|cap| cap / SCALE),
@@ -151,53 +187,117 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
         rules: new,
         code,
         strategy,
+        bot,
         anyway,
     }) = form;
-    let mut trader = Trader::current().await?;
+    let trader = Trader::pick(bot).await?;
     check(&new, &trader).await?;
-    let now = laravel::now().timestamp().as_second();
-    let current = trader.settled().await?;
+    check_coins(&new, Some(trader.id)).await?;
+    let id = trader.id;
     let strategy_id = strategy.or(trader.strategy_id);
     let signals = new.signals();
-    // The first change to wait has the one to go back to.
-    let previous = trader.waiting().and(trader.previous_strategy_id).or(trader.strategy_id);
+    let mut changes = vec![(trader, new)];
+    // Every other live bot that follows the strategy changes with it, by the same rules.
+    if let Some(strategy) = strategy_id {
+        for other in Trader::following(strategy).await? {
+            let asked = other.asked().await?;
+            let new = asked.with_signals(&signals);
+            if other.id != id && new != asked {
+                check_signals(&new, &[asked, other.settled().await?])?;
+                changes.push((other, new));
+            }
+        }
+    }
 
+    let mut needs_code = false;
+    for (trader, new) in &changes {
+        if trader.delays(&trader.settled().await?, new) && trader.already_waiting(new).is_none() {
+            needs_a_gain(new)?;
+            warn_if_lost(new, anyway).await?;
+            needs_code = true;
+        }
+    }
+    if needs_code {
+        confirm(&user, code.as_deref()).await?;
+    }
+
+    // All of them or none, so a strategy never differs from what runs it, except while a riskier part waits its day.
+    db::transaction(async |_| {
+        for (trader, new) in &changes {
+            let strategy = if trader.id == id {
+                strategy_id
+            } else {
+                trader.strategy_id
+            };
+            put(trader.clone(), new.clone(), strategy).await?;
+        }
+        if let Some(id) = strategy_id
+            && let Some(mut strategy) = Strategy::find(id).await?
+        {
+            update!(strategy {
+                signals: signals.clone()
+            })
+            .await?;
+        }
+
+        Ok(())
+    })
+    .await?;
+    Suggestion::forget(user.id).await?;
+    for (trader, new) in &changes {
+        tracing::info!(user = user.id, bot = trader.id, rules = ?new, "Automatic trading settings changed");
+    }
+
+    // Not back, which could fill a strategy in again over what was just saved.
+    Ok(Redirect::to(page(id)))
+}
+
+/// Saves one bot's settings. Whoever calls this must have checked a code if any part takes more risk.
+async fn put(mut trader: Trader, new: Rules, strategy_id: Option<i64>) -> laravel::Result<()> {
+    let current = trader.settled().await?;
     if !trader.delays(&current, &new) {
-        update!(trader {
+        return update!(trader {
             rules: Some(new),
             next_rules: None::<Rules>,
             next_at: None::<i64>,
             strategy_id: strategy_id,
             previous_strategy_id: None::<i64>
         })
-        .await?;
-    } else {
-        let waited = trader.already_waiting(&new);
-        if waited.is_none() {
-            needs_a_gain(&new)?;
-            warn_if_lost(&new, anyway).await?;
-            confirm(&user, code.as_deref()).await?;
-        }
-        update!(trader {
-            rules: Some(current.while_waiting_for(&new)),
-            next_rules: Some(new),
-            next_at: Some(waited.unwrap_or(now + DAY)),
-            strategy_id: strategy_id,
-            previous_strategy_id: previous
-        })
-        .await?;
+        .await;
     }
-    // The strategy and what runs it never differ, except while a riskier part waits its day.
-    if let Some(id) = strategy_id
-        && let Some(mut strategy) = Strategy::find(id).await?
-    {
-        update!(strategy { signals: signals }).await?;
-    }
-    Suggestion::forget(user.id).await?;
-    tracing::info!(user = user.id, rules = ?trader.rules, next = ?trader.next_rules, "Automatic trading settings changed");
+    // The first change to wait has the one to go back to.
+    let previous = trader.waiting().and(trader.previous_strategy_id).or(trader.strategy_id);
+    let at = trader
+        .already_waiting(&new)
+        .unwrap_or_else(|| laravel::now().timestamp().as_second() + DAY);
 
-    // Not back, which could fill a strategy in again over what was just saved.
-    Ok(redirect!(edit))
+    update!(trader {
+        rules: Some(current.while_waiting_for(&new)),
+        next_rules: Some(new),
+        next_at: Some(at),
+        strategy_id: strategy_id,
+        previous_strategy_id: previous
+    })
+    .await
+}
+
+/// Where a live bot's settings are.
+pub(super) fn page(bot: i64) -> String {
+    match bot {
+        1 => "/settings/trading".into(),
+        bot => format!("/settings/trading?bot={bot}"),
+    }
+}
+
+/// No two live bots may trade the same coin, or neither could say which were its own.
+pub(crate) async fn check_coins(rules: &Rules, bot: Option<i64>) -> laravel::Result<()> {
+    let taken = Trader::taken(bot).await?;
+    if let Some((coin, name)) = taken.iter().find(|(coin, _)| rules.coins.contains(coin)) {
+        let coin = portfolio::friendly(coin);
+        invalid!("rules.coins" => format!("The live bot “{name}” already trades {coin}. No two can share a coin."));
+    }
+
+    Ok(())
 }
 
 /// What one setting's own limits can't see.

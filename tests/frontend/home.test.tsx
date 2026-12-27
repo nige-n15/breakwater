@@ -52,7 +52,7 @@ const props: Props = {
     account: null,
     desk: null,
     live: null,
-    automatic: { on: false, lostOut: false, halted: null, problem: null, unchecked: [] },
+    automatic: { on: false, count: 0, lostOut: false, halted: null, problem: null, unchecked: [] },
     name: 'Wayne Smith',
     canChange: false,
     signal: { ...market[119], rising: true },

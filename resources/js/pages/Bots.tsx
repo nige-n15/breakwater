@@ -1,9 +1,11 @@
 import { Link, router } from '@inertiajs/react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { useAction } from '../action';
 import { coinTone, type Colours } from '../colours';
 import { Coin } from '../components/Account';
+import CheckKraken from '../components/CheckKraken';
+import CodeInput from '../components/CodeInput';
 import Icon from '../components/Icon';
 import Problem, { Hitch } from '../components/Problem';
 import { ProtectionCheck, useProtection } from '../components/Protection';
@@ -16,13 +18,14 @@ import {
     follows,
     limits,
     rulesOf,
+    tradingPage,
     withSignals,
     type Choice,
     type Draft,
     type Rules,
     type Strategy,
 } from '../trading';
-import { Coins, Level } from './Trading';
+import { Coins, Level, Stop } from './Trading';
 
 export interface Bot {
     id: number;
@@ -53,45 +56,218 @@ export interface Bot {
     }[];
 }
 
+/** A bot that trades real money. Its settings are on the Trading page. */
+export interface LiveBot {
+    id: number;
+    name: string;
+    on: boolean;
+    lostOut: boolean;
+    strategy: string | null;
+    coins: Choice[];
+    holding: string[];
+    /** Pounds made or lost on closed trades. Null until it is first switched on. */
+    made: number | null;
+}
+
+/** What they share. */
+export interface Together {
+    /** Whole pounds they may lose between them. Null while there is only one. */
+    maxLoss: number | null;
+    /** A higher limit that starts later. */
+    waiting: { maxLoss: number; at: number } | null;
+    lostOut: boolean;
+    halted: string | null;
+}
+
 export interface Props {
     colours: Colours | null;
     canChange: boolean;
+    hasTwoFactor: boolean;
     bots: Bot[];
-    /** The bot that trades real money, set up on the Trading page. */
-    real: { on: boolean; halted: boolean; strategy: string | null };
+    real: LiveBot[];
+    together: Together;
+    /** How many there can be. */
+    mostReal: number;
     coins: Choice[];
+    /** Coins that live bots trade already. No two can share one. */
+    taken: string[];
     strategies: Strategy[];
     rules: Rules;
 }
 
 export default function Bots(props: Props) {
-    const { colours, canChange, bots, real } = props;
+    const { colours, canChange, bots, real, together } = props;
 
     return (
         <SettingsPage colours={colours} current="/settings/bots">
-            <section className="panel strategy" aria-labelledby="real">
-                <header className="actions">
-                    <h2 id="real">
-                        <Icon shape="real" />
-                        Real money
-                    </h2>
+            {together.halted && (
+                <CheckKraken canChange={canChange}>
                     <p>
-                        <b>{real.halted ? 'Halted' : real.on ? 'On' : 'Off'}</b>
-                        {real.strategy && `, using ${real.strategy}`}
+                        {together.halted}. No live bot buys or sells until you have looked at your orders on Kraken,
+                        except by a stop-loss already waiting there.
                     </p>
-                </header>
-                <div className="actions">
-                    <Link className="quiet" href="/settings/trading">
-                        <Icon shape="settings" />
-                        {canChange ? 'Look at it or change it' : 'Look at it'}
-                    </Link>
-                </div>
-            </section>
+                </CheckKraken>
+            )}
+            {(real.length > 1 || together.maxLoss !== null) && <All {...props} />}
+            {real.map((bot) => (
+                <Live key={bot.id} bot={bot} halted={together.halted !== null} canChange={canChange} />
+            ))}
             {bots.map((bot) => (
                 <One key={bot.id} bot={bot} canChange={canChange} />
             ))}
-            {canChange && <Create key={bots.length} {...props} />}
+            {canChange && <Create key={`${bots.length} ${real.length}`} {...props} />}
         </SettingsPage>
+    );
+}
+
+/** What every live bot shares, and the one place that stops them all. */
+export function All({
+    real,
+    together,
+    canChange,
+    hasTwoFactor,
+}: Pick<Props, 'real' | 'together' | 'canChange' | 'hasTwoFactor'>) {
+    const { busy, errors, options } = useAction();
+    const [pounds, setPounds] = useState(String(together.maxLoss ?? ''));
+    const [code, setCode] = useState('');
+    const on = real.filter((bot) => bot.on).length;
+    const higher = Number(pounds) > (together.waiting?.maxLoss ?? together.maxLoss ?? 0);
+
+    return (
+        <section className="panel strategy" aria-labelledby="all">
+            <header className="actions">
+                <h2 id="all">
+                    <Icon shape="shield" />
+                    All your live bots
+                </h2>
+                <p>
+                    <b>{on === 0 ? 'None are on' : on === 1 ? '1 is on' : `${on} are on`}</b>
+                </p>
+            </header>
+            {together.lostOut && (
+                <Problem alert={false}>
+                    Together they reached this loss limit, so none of them buy. Switching one on again starts the count
+                    afresh.
+                </Problem>
+            )}
+            {together.maxLoss !== null && (
+                <p>
+                    If they lose <b>£{together.maxLoss}</b> between them, they all stop buying.
+                    {together.waiting &&
+                        ` That becomes £${together.waiting.maxLoss} ${when(together.waiting.at, { weekday: 'long', hour: '2-digit', minute: '2-digit' })}.`}
+                </p>
+            )}
+            {canChange && (
+                <div className="actions">
+                    <Stop buying={on > 0} holding={real.some((bot) => bot.holding.length > 0)} />
+                    {together.maxLoss !== null && (
+                        <details className="drop">
+                            <Summary icon="limit">Change the limit</Summary>
+                            <form
+                                onSubmit={(event) => {
+                                    event.preventDefault();
+                                    router.put(
+                                        '/settings/live-limit',
+                                        { max_loss: Number(pounds), code: code || null },
+                                        options,
+                                    );
+                                    setCode('');
+                                }}
+                            >
+                                <label>
+                                    Most they may lose together, in pounds
+                                    <input
+                                        type="number"
+                                        required
+                                        min={1}
+                                        max={10_000}
+                                        value={pounds}
+                                        onChange={(event) => setPounds(event.target.value)}
+                                    />
+                                </label>
+                                {Object.values(errors).map((why) => (
+                                    <Problem key={why}>Not saved. {why}</Problem>
+                                ))}
+                                {higher &&
+                                    (hasTwoFactor ? (
+                                        <>
+                                            <p>A higher limit needs a code and starts in 24 hours.</p>
+                                            <CodeInput
+                                                label="The 6 digits in your authenticator app"
+                                                value={code}
+                                                onChange={setCode}
+                                            />
+                                        </>
+                                    ) : (
+                                        <p>A higher limit needs two-step sign-in. Set that up first.</p>
+                                    ))}
+                                <button className="button" disabled={busy || (higher && !hasTwoFactor)}>
+                                    <Icon shape="save" />
+                                    Save limit
+                                </button>
+                            </form>
+                        </details>
+                    )}
+                </div>
+            )}
+        </section>
+    );
+}
+
+export function Live({ bot, halted, canChange }: { bot: LiveBot; halted: boolean; canChange: boolean }) {
+    const { busy, problem, options } = useAction();
+    const { id, name, on, lostOut, strategy, coins, holding, made } = bot;
+
+    return (
+        <section className="panel strategy" aria-labelledby={`live-${id}`}>
+            <header className="actions">
+                <h2 id={`live-${id}`}>
+                    <Icon shape="robot" />
+                    {name}
+                </h2>
+                <p>
+                    <Icon shape="real" />
+                    Real money. <b>{halted ? 'Halted' : on ? 'On' : 'Off'}</b>
+                </p>
+            </header>
+            {lostOut && <Problem alert={false}>It reached its own loss limit, so it stopped buying.</Problem>}
+            {made !== null && made !== 0 && (
+                <p>
+                    <b className={made > 0 ? 'rose' : 'fell'}>
+                        {made > 0 ? 'Made' : 'Lost'} {pounds(Math.abs(made))}
+                    </b>{' '}
+                    on finished trades, after fees.
+                </p>
+            )}
+            <p>
+                {holding.length > 0 && `Holding ${holding.join(', ')}. `}
+                {strategy ? `Follows ${strategy}` : 'Has settings of its own'}, trading{' '}
+                {coins.map(({ name }) => name).join(', ')}.
+            </p>
+            {problem && <Problem>{problem}</Problem>}
+            <div className="actions">
+                <Link className="quiet" href={tradingPage(id)}>
+                    <Icon shape="settings" />
+                    {canChange ? (on ? 'Look at it or change it' : 'Change it or switch it on') : 'Look at it'}
+                </Link>
+                {canChange && id !== 1 && !on && holding.length === 0 && (
+                    <details className="drop">
+                        <Summary icon="remove">Delete</Summary>
+                        <div>
+                            <p>Its past trades still count towards your loss limit. This can&apos;t be undone.</p>
+                            <button
+                                className="button stop"
+                                disabled={busy}
+                                onClick={() => router.delete(`/settings/live-bots/${id}`, options)}
+                            >
+                                <Icon shape="remove" />
+                                Delete it
+                            </button>
+                        </div>
+                    </details>
+                )}
+            </div>
+        </section>
     );
 }
 
@@ -192,7 +368,7 @@ export function One({ bot, canChange }: { bot: Bot; canChange: boolean }) {
     );
 }
 
-export function Create({ strategies, coins, rules }: Props) {
+export function Create({ strategies, coins, rules, real, taken, together, mostReal }: Props) {
     const { busy, errors, options } = useAction();
     const [simulated, setSimulated] = useState(true);
     const [name, setName] = useState('');
@@ -202,6 +378,7 @@ export function Create({ strategies, coins, rules }: Props) {
     const chosen = strategies.find(({ id }) => id === strategy);
     const typed = rulesOf(draft);
     const field = { draft, setDraft, errors, changes: [] };
+    const free = coins.filter(({ code }) => !taken.includes(code));
     const all = typed && chosen ? { ...withSignals(typed, chosen.signals) } : null;
     const protection = useProtection(simulated ? all : null);
     // Stop-losses and take-profits belong to a strategy, so better ones become a new strategy. The first is untouched.
@@ -242,7 +419,11 @@ export function Create({ strategies, coins, rules }: Props) {
             aria-labelledby="new-bot"
             onSubmit={(event) => {
                 event.preventDefault();
-                if (all && !protection.checked) {
+                if (!simulated) {
+                    if (typed) {
+                        router.post('/settings/live-bots', { name, strategy, rules: { ...typed } }, options);
+                    }
+                } else if (all && !protection.checked) {
                     protection.ask();
                 } else if (all) {
                     router.post(
@@ -270,7 +451,15 @@ export function Create({ strategies, coins, rules }: Props) {
                     Practice money
                 </label>
                 <label>
-                    <input type="radio" name="mode" checked={!simulated} onChange={() => setSimulated(false)} />
+                    <input
+                        type="radio"
+                        name="mode"
+                        checked={!simulated}
+                        onChange={() => {
+                            setSimulated(false);
+                            setDraft({ ...draft, coins: draft.coins.filter((code) => !taken.includes(code)) });
+                        }}
+                    />
                     Real money
                 </label>
             </fieldset>
@@ -341,14 +530,81 @@ export function Create({ strategies, coins, rules }: Props) {
                     </button>
                 </>
             ) : (
-                <>
-                    <p>There is one real-money bot. It needs a code from your phone and has limits of its own.</p>
-                    <Link className="button" href={`/settings/trading?strategy=${strategy}`}>
-                        <Icon shape="real" />
-                        Set up real money
-                    </Link>
-                </>
+                <Real
+                    room={real.length < mostReal}
+                    most={mostReal}
+                    free={free.length > 0}
+                    busy={busy}
+                    ready={typed !== null}
+                    limit={together.maxLoss ?? rules.max_loss}
+                >
+                    <label>
+                        Its name
+                        <input
+                            type="text"
+                            required
+                            maxLength={40}
+                            value={name}
+                            onChange={(event) => setName(event.target.value)}
+                        />
+                    </label>
+                    <div className="group">
+                        <Coins {...field} coins={free} />
+                        {limits.map((one) => (
+                            <Level key={one.key} field={one} {...field} />
+                        ))}
+                    </div>
+                    {Object.entries(errors).map(([key, why]) => (
+                        <Problem key={key}>Not added. {why}</Problem>
+                    ))}
+                </Real>
             )}
         </form>
+    );
+}
+
+/** The part of the form for a bot that will trade real money. It is added switched off. */
+function Real({
+    room,
+    most,
+    free,
+    busy,
+    ready,
+    limit,
+    children,
+}: {
+    room: boolean;
+    most: number;
+    /** Whether any coin is left for it. */
+    free: boolean;
+    busy: boolean;
+    ready: boolean;
+    limit: number;
+    children: ReactNode;
+}) {
+    if (!room) {
+        return <p>You can have {most} live bots. Delete one to make room for another.</p>;
+    }
+    if (!free) {
+        return (
+            <p>
+                Your live bots already trade every coin you watch, and no two can share one. Watch another coin on the
+                front page first.
+            </p>
+        );
+    }
+
+    return (
+        <>
+            {children}
+            <p>
+                It is added switched off. You switch it on from its own page, with a code from your phone. If all your
+                live bots lose £{limit} between them, they all stop buying.
+            </p>
+            <button className="button" disabled={busy || !ready}>
+                <Icon shape="real" />
+                {busy ? 'Adding…' : 'Add it, switched off'}
+            </button>
+        </>
     );
 }

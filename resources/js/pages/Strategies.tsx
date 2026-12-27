@@ -20,6 +20,7 @@ import {
     draftOf,
     rulesOf,
     selling,
+    tradingPage,
     twin,
     withSignals,
     type Draft,
@@ -33,8 +34,8 @@ export interface Props {
     colours: Colours | null;
     canChange: boolean;
     strategies: Strategy[];
-    /** The one automatic trading follows. */
-    using: number | null;
+    /** The live bots that follow each strategy, by its id. */
+    using: Record<number, Following[]>;
     /** Names of the practice bots that follow each strategy, by its id. */
     bots: Record<number, string[]>;
     /** How many strategies can be kept. */
@@ -44,15 +45,21 @@ export interface Props {
     findings: Record<number, Finding[]>;
     /** How far a price must rise to cover the fees, such as "1.6%". */
     breakEven: string;
-    /** When the riskier part of a change to that one starts. */
+}
+
+/** A live bot that follows a strategy. */
+export interface Following {
+    id: number;
+    name: string;
+    /** When the riskier part of a change to it starts. */
     waiting: number | null;
 }
 
 export default function Strategies(props: Props) {
-    const { colours, canChange, strategies, using, bots, most, rules, waiting, findings, breakEven } = props;
+    const { colours, canChange, strategies, using, bots, most, rules, findings, breakEven } = props;
     // One form at a time, so nothing half-typed is ever out of sight.
     const [opened, setEditing] = useState<number | 'new' | null>(null);
-    const free = strategies.some(({ id }) => id === opened && id !== using);
+    const free = strategies.some(({ id }) => id === opened && !using[id]);
     const editing = opened === 'new' || free ? opened : null;
     const [added, setAdded] = useState<string | null>(null);
     const close = () => setEditing(null);
@@ -142,8 +149,7 @@ export default function Strategies(props: Props) {
                         key={one.id}
                         strategy={one}
                         canChange={canChange}
-                        using={one.id === using}
-                        waiting={waiting}
+                        using={using[one.id]}
                         past={past?.get(one.id)}
                         findings={findings[one.id]}
                         same={twin(withSignals(rules, one.signals), strategies, one.id)}
@@ -159,7 +165,7 @@ export default function Strategies(props: Props) {
     );
 }
 
-/** Makes a strategy, or changes one that automatic trading doesn't use. */
+/** Makes a strategy, or changes one that no live bot uses. */
 export function Editor({
     strategy,
     bots = [],
@@ -315,8 +321,7 @@ export function Compared({ past, biggestBuy }: { past: Map<number, Past | null>;
 export function One({
     strategy,
     canChange,
-    using,
-    waiting,
+    using = [],
     past,
     findings = [],
     same,
@@ -325,8 +330,8 @@ export function One({
 }: {
     strategy: Strategy;
     canChange: boolean;
-    using: boolean;
-    waiting: number | null;
+    /** The live bots that follow it. */
+    using?: Following[];
     /** Undefined until they are compared. */
     past?: Past | null;
     findings?: Finding[];
@@ -340,6 +345,8 @@ export function One({
     const [name, setName] = useState(strategy.name);
     const { buys, sells, average } = describe(strategy);
     const url = `/settings/strategies/${strategy.id}`;
+    const live = using.length > 0;
+    const starts = using.flatMap(({ waiting }) => waiting ?? []);
 
     return (
         <section className="panel strategy" aria-labelledby={`strategy-${strategy.id}`}>
@@ -348,12 +355,12 @@ export function One({
                     <Icon shape="decide" />
                     {strategy.name}
                 </h2>
-                {using && (
+                {using.length > 0 && (
                     <p>
                         <Icon shape="auto" />
-                        Used by automatic trading
-                        {waiting !== null &&
-                            `. Its riskier changes start ${when(waiting, { weekday: 'long', hour: '2-digit', minute: '2-digit' })}`}
+                        Used with real money by {using.map(({ name }) => name).join(', ')}
+                        {starts.length > 0 &&
+                            `. Its riskier changes start ${when(Math.min(...starts), { weekday: 'long', hour: '2-digit', minute: '2-digit' })}`}
                     </p>
                 )}
             </header>
@@ -371,7 +378,7 @@ export function One({
             </div>
             <Warnings findings={findings} same={same} />
             {problem && <Problem>{problem}</Problem>}
-            {canChange && using && (
+            {canChange && live && (
                 <p className="note">
                     Real money follows this one, so riskier changes need a code and wait a day. Only the Trading page
                     can do that.
@@ -379,21 +386,21 @@ export function One({
             )}
             {canChange && (
                 <div className="actions">
-                    {!using && (
+                    {!live && (
                         <button className="quiet" disabled={locked || busy} onClick={onChange}>
                             <Icon shape="change" />
                             Change
                         </button>
                     )}
-                    <Link className={using ? 'quiet' : 'plain'} href={`/settings/trading?strategy=${strategy.id}`}>
+                    <Link className={live ? 'quiet' : 'plain'} href={tradingPage(using[0]?.id ?? 1, strategy.id)}>
                         <Icon shape="real" />
-                        {using ? 'Change it on the Trading page' : 'Use it with real money'}
+                        {live ? 'Change it on the Trading page' : 'Use it with real money'}
                     </Link>
                     <button className="plain" disabled={busy} onClick={() => router.post(`${url}/copy`, {}, options)}>
                         <Icon shape="copy" />
                         Copy
                     </button>
-                    {using && (
+                    {live && (
                         <details className="drop">
                             <Summary icon="change">Rename</Summary>
                             <form
@@ -419,7 +426,7 @@ export function One({
                             </form>
                         </details>
                     )}
-                    {!using && (
+                    {!live && (
                         <details className="drop">
                             <Summary icon="remove">Delete</Summary>
                             <div>

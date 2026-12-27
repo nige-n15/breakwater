@@ -29,7 +29,7 @@ Build each step when the one before it is in use. Each is small enough for one p
     1. Built. Named strategies. A bot follows its strategy: safer changes at once, riskier ones with a code and a day later.
     2. Built. Practice bots, each tried on [past prices](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data) first, with the assistant checking its protection.
     3. Built. Stop-losses and take-profits that wait on Kraken, so they work when this server is down. For coins a person holds, by asking. For the coins the real-money bot buys, [by itself](kraken-account.md#automatic-trading).
-    4. Next. Several live bots. Each has its own coins and amounts, and no two share a coin. A changed strategy reaches every bot that uses it, by the same rule. Limits for the whole account sit above them all, including a total loss limit. Orders still go one at a time, an unclear one halts every bot, and one button stops everything.
+    4. Built. [Several live bots](kraken-account.md#automatic-trading). Each has its own coins and amounts, and no two share a coin. A changed strategy reaches every bot that uses it, by the same rule. Limits for the whole account sit above them all, including a total loss limit. Orders still go one at a time, an unclear one halts every bot, and one button stops everything.
 
 Move to PostgreSQL if there is ever more than one replica, or if many bots start to wait for the database.
 

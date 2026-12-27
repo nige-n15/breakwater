@@ -28,6 +28,7 @@ import {
     rulesOf,
     withSignals,
     selling,
+    tradingPage,
     twin,
     type Choice,
     type Difference,
@@ -66,6 +67,9 @@ export interface Props {
     colours: Colours | null;
     canChange: boolean;
     hasTwoFactor: boolean;
+    /** Which live bot this is, and all of them with the strategy each follows. */
+    bot: number;
+    bots: { id: number; name: string; strategy: number | null }[];
     rules: Rules;
     /** Riskier settings that start later. */
     waiting: { rules: Rules; at: number } | null;
@@ -102,6 +106,7 @@ export default function Trading(props: Props) {
 
     return (
         <SettingsPage colours={colours} current="/settings/trading">
+            {props.bots.length > 1 && <Which bot={props.bot} bots={props.bots} />}
             <Status {...props}>
                 <button className="quiet help-choosing" onClick={() => setQuestion({ text: helpChoosing })}>
                     <Icon shape="talk" />
@@ -109,7 +114,7 @@ export default function Trading(props: Props) {
                 </button>
             </Status>
             {/* Starts again from what was saved or suggested. */}
-            <Change key={`${saved} ${suggestion?.id}`} {...props} asked={asked} saved={saved} />
+            <Change key={`${props.bot} ${saved} ${suggestion?.id}`} {...props} asked={asked} saved={saved} />
             {orders.length > 0 && <Orders orders={orders} />}
             <HowItWorks cap={props.cap} />
             <Ask canChange={canChange} draft={question} />
@@ -117,15 +122,31 @@ export default function Trading(props: Props) {
     );
 }
 
+/** Chooses between the live bots. Each has its own settings, coins and switch. */
+function Which({ bot, bots }: Pick<Props, 'bot' | 'bots'>) {
+    return (
+        <nav className="tabs which" aria-label="Live bots">
+            {bots.map(({ id, name }) => (
+                <Link key={id} href={tradingPage(id)} aria-current={id === bot ? 'page' : undefined}>
+                    <Icon shape="robot" />
+                    {name}
+                </Link>
+            ))}
+        </nav>
+    );
+}
+
 function Status({ children, ...props }: Props & { children: ReactNode }) {
-    const { canChange, buying, lostOut, halted, problem, holding, cap, made } = props;
+    const { canChange, buying, lostOut, halted, problem, holding, cap, made, bots } = props;
+    const name = bots.length > 1 ? bots.find(({ id }) => id === props.bot)?.name : undefined;
+    const it = name ? `“${name}”` : 'Automatic trading';
     const [icon, words]: [Shape, string] = halted
         ? ['stop', 'Automatic trading has halted']
         : buying
-          ? ['auto', 'Automatic trading is on']
+          ? ['auto', `${it} is on`]
           : holding
             ? ['pause', 'Not buying. It still sells what it bought']
-            : ['off', 'Automatic trading is off'];
+            : ['off', `${it} is off`];
 
     return (
         <section className="bare status" aria-label="Automatic trading">
@@ -161,7 +182,7 @@ function Status({ children, ...props }: Props & { children: ReactNode }) {
     );
 }
 
-function Start({ hasTwoFactor, cap, rules, coins }: Props) {
+function Start({ bot, hasTwoFactor, cap, rules, coins, bots }: Props) {
     const protection = useProtection(rules);
     const { busy, problem, errors, options } = useAction();
     const [code, setCode] = useState('');
@@ -175,13 +196,15 @@ function Start({ hasTwoFactor, cap, rules, coins }: Props) {
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
-                    router.post('/automatic-trading', { code, anyway: Boolean(errors.lost) }, options);
+                    router.post('/automatic-trading', { bot, code, anyway: Boolean(errors.lost) }, options);
                     setCode('');
                 }}
             >
                 <p>
                     It will buy and sell with <b>real money</b>, without asking you each time
-                    {cap !== null && `, using up to ${pounds(cap)} in total`}. You could lose it.
+                    {cap !== null &&
+                        `, using up to ${pounds(cap)} in total${bots.length > 1 ? ' between all your live bots' : ''}`}
+                    . You could lose it.
                 </p>
                 <ProtectionCheck seen={protection} rules={rules} coins={coins} />
                 {problem && <Problem>{problem}</Problem>}
@@ -208,9 +231,12 @@ function NeedsPhone({ children }: { children: ReactNode }) {
     );
 }
 
-function Stop({ buying, holding }: Props) {
+/** Leave `bot` out to stop every one of them. */
+export function Stop({ bot, buying, holding }: { bot?: number; buying: boolean; holding: boolean }) {
     const { busy, problem, options } = useAction();
-    const stop = (hand_over: boolean) => router.delete('/automatic-trading', { ...options, data: { hand_over } });
+    const all = bot === undefined;
+    const stop = (hand_over: boolean) =>
+        router.delete('/automatic-trading', { ...options, data: all ? { hand_over } : { bot, hand_over } });
 
     return (
         <>
@@ -218,16 +244,17 @@ function Stop({ buying, holding }: Props) {
             {buying && (
                 <button className="button stop" disabled={busy} onClick={() => stop(!holding)}>
                     <Icon shape="stop" />
-                    {holding ? 'Stop buying' : 'Switch it off'}
+                    {all ? 'Stop all buying' : holding ? 'Stop buying' : 'Switch it off'}
                 </button>
             )}
             {holding && (
                 <details className="drop">
-                    <Summary icon="off">Stop completely</Summary>
+                    <Summary icon="off">{all ? 'Stop everything completely' : 'Stop completely'}</Summary>
                     <div>
                         <p>
-                            It sells nothing. The coins it bought stay on Kraken, and you decide when to sell them.
-                            Their stop-losses on Kraken are cancelled, so nothing protects them after that.
+                            {all ? 'They sell nothing. The coins they' : 'It sells nothing. The coins it'} bought stay
+                            on Kraken, and you decide when to sell them. Their stop-losses on Kraken are cancelled, so
+                            nothing protects them after that.
                         </p>
                         <button className="button stop" disabled={busy} onClick={() => stop(true)}>
                             <Icon shape="off" />
@@ -256,6 +283,8 @@ function Change(props: Props & { asked: Rules; saved: string }) {
         started,
         asked,
         saved,
+        bot,
+        bots,
     } = props;
     const filled = strategies.find(({ id }) => id === props.fill);
     const [draft, setDraft] = useState<Draft>(() =>
@@ -271,8 +300,10 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     const unsaved = changed || strategy !== using;
     const picked = strategies.find(({ id }) => id === strategy);
     const edited = picked !== undefined && typed !== null && !follows(typed, picked);
+    // Other live bots follow a change to the strategy too.
+    const others = bots.filter((one) => one.id !== bot && one.strategy !== null && one.strategy === strategy);
     const protection = useProtection(canChange ? typed : null);
-    const seen = useOutlook(canChange && changed ? typed : null, saved);
+    const seen = useOutlook(canChange && changed ? typed : null, saved, bot);
     const needsCode = changed && ((seen.current && seen.outlook?.needsCode) || errors.code !== undefined);
     const field = { draft, setDraft, errors, changes };
     // The warning is about exactly these settings. Any others have to be tried first.
@@ -280,7 +311,11 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     const lost = errors.lost !== undefined && tried === JSON.stringify(typed);
 
     const save = (rules: Rules, strategy: number | null) => {
-        router.put('/settings/trading', { rules: { ...rules }, code: code || null, strategy, anyway: lost }, options);
+        router.put(
+            '/settings/trading',
+            { bot, rules: { ...rules }, code: code || null, strategy, anyway: lost },
+            options,
+        );
         setTried(JSON.stringify(rules));
         setCode('');
     };
@@ -341,7 +376,12 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                         type="button"
                                         className="plain"
                                         disabled={saving}
-                                        onClick={() => router.delete('/settings/trading/waiting', options)}
+                                        onClick={() =>
+                                            router.delete(
+                                                `/settings/trading/waiting${bot === 1 ? '' : `?bot=${bot}`}`,
+                                                options,
+                                            )
+                                        }
                                     >
                                         <Icon shape="undo" />
                                         Cancel these
@@ -396,6 +436,15 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                 <p>
                                     Automatic trading will use the strategy “{picked.name}”
                                     {edited && ', and your changes are saved to it'}.
+                                </p>
+                            )}
+                            {edited && others.length > 0 && (
+                                <p>
+                                    <b>
+                                        {others.map(({ name }) => `“${name}”`).join(', ')}{' '}
+                                        {others.length === 1 ? 'follows' : 'follow'} this strategy with real money, so{' '}
+                                        {others.length === 1 ? 'it changes' : 'they change'} too.
+                                    </b>
                                 </p>
                             )}
                             {typed && (

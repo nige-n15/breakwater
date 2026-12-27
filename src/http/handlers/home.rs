@@ -3,7 +3,9 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::ai::{painter, watcher};
-use crate::models::{Bot, Briefing, Desk, DeskTrade, Fund, Order, Settings, Trader, TraderOrder, User, Watch};
+use crate::models::{
+    Bot, Briefing, Desk, DeskTrade, Fund, LiveLimit, Order, Settings, Trader, TraderOrder, User, Watch,
+};
 use crate::trading::markets::{self, CURRENCIES};
 use crate::trading::portfolio::{self, Asset, Fill, OpenOrder, Origin};
 use crate::trading::{CHECK_MINUTES, broker, kraken, posts};
@@ -85,7 +87,9 @@ struct LiveView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AutomaticView {
+    /// Whether any live bot is on, and how many are.
     on: bool,
+    count: usize,
     lost_out: bool,
     halted: Option<String>,
     problem: Option<String>,
@@ -279,7 +283,16 @@ async fn live_view(now: i64, settings: &Settings) -> laravel::Result<Option<Live
 }
 
 async fn automatic_view() -> laravel::Result<AutomaticView> {
-    let trader = Trader::current().await?;
+    let all = Trader::live().await?;
+    let limit = LiveLimit::current().await?;
+    let mut problems: Vec<String> = Vec::new();
+    for one in &all {
+        if let Some(problem) = &one.problem
+            && !problems.contains(problem)
+        {
+            problems.push(problem.clone());
+        }
+    }
     let unchecked = TraderOrder::query()
         .filter(TraderOrder::seen.eq(false) & TraderOrder::filled.gt(0))
         .order_by(TraderOrder::id.desc())
@@ -288,10 +301,11 @@ async fn automatic_view() -> laravel::Result<AutomaticView> {
         .await?;
 
     Ok(AutomaticView {
-        on: trader.buying,
-        lost_out: trader.lost_out,
-        halted: trader.halted,
-        problem: trader.problem,
+        on: all.iter().any(|one| one.buying),
+        count: all.iter().filter(|one| one.buying).count(),
+        lost_out: limit.lost_out || all.iter().any(|one| one.lost_out),
+        halted: all.iter().find_map(|one| one.halted.clone()),
+        problem: (!problems.is_empty()).then(|| problems.join(" ")),
         unchecked: unchecked
             .into_iter()
             .map(|order| Unchecked {

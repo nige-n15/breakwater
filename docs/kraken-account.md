@@ -84,14 +84,23 @@ Built, in `src/trading/trader.rs`. Every five minutes it looks at the coins a pe
 | To buy | To sell |
 | --- | --- |
 | Every signal that is on must agree: above its average, a normal day, not too much greed, a dip | Any one is enough: the stop-loss, below its average, a fall from its best price, a big enough gain |
-| Every limit must have room: each buy, each day, each coin, all coins, the total loss, `LIVE_MAX_GBP` | No limit ever stops a sale |
+| Every limit must have room: each buy, each day, each coin, all coins, the bot's loss, what all the bots may lose together, `LIVE_MAX_GBP` | No limit ever stops a sale |
+
+**Several live bots.** Up to six, each with its own strategy, coins, amounts and switch. The first is always there, and the others are added on the Bots page.
+
+- No two can trade the same coin, so there is never a question of whose coins are whose.
+- They are checked together, in turn. Every sale comes before any buy, and there is one buy at each check between them all.
+- `LIVE_MAX_GBP` is shared. So is a limit on what they may lose together, which starts as the first bot's own. A lower one starts at once, and a higher one needs a code and a day. It counts bots that have been deleted.
+- If one bot's prices can't be read, the others still sell, but nothing is bought.
+- An order that isn't clear halts all of them, because they share one account.
+- Bots that follow the same strategy change together, with one code. Cancelling a waiting change for one of them leaves the others alone, and that one stops following the strategy.
 
 **What keeps it safe**
 
 - It is off until someone switches it on with a two-factor code. That first asks Kraken to check an order without placing it.
 - A setting that takes more risk needs a code and starts 24 hours later. Safer settings start at once, and stopping never needs a code.
 - It sells only what it bought. If coins leave the account, it counts its own as gone first.
-- One open trade for each coin, and one buy at each check. It sells before it buys.
+- One open trade for each coin, and one buy at each check, however many bots there are. It sells before it buys.
 - After losing the chosen amount it stops buying until someone starts it again.
 - **A stop-loss waits on Kraken** for each coin it buys, in `src/trading/guards.rs`. With a take-profit in the settings they go as a pair, and only one can sell. It is placed as an order of its own straight after the buy. Kraken can attach one to the buy itself, but drops that on 1 February 2027.
 - When the trailing stop rises, the one on Kraken is moved up in steps of at least 0.2%.

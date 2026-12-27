@@ -9,6 +9,8 @@ use laravel::model::model;
 #[model]
 pub struct Guard {
     pub id: i64,
+    /// The bot that bought the coins.
+    pub trader_id: i64,
     pub coin: String,
     pub currency: String,
     pub volume: i64,

@@ -39,7 +39,7 @@ pub async fn store(form: Valid<Change>) -> laravel::Result<Json<Advice>> {
             laravel::abort_with(424, "The assistant couldn't be asked just now.")
         })?;
 
-    let trader = Trader::current().await?;
+    let trader = Trader::pick(form.bot).await?;
     let mut new = rules.clone();
     let mut reasons = BTreeMap::new();
     for change in look.changes {

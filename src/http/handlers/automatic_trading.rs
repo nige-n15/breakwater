@@ -11,6 +11,8 @@ use crate::trading::trader;
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Start {
+    /// Which live bot. The first one if it is left out.
+    bot: Option<i64>,
     #[validate(max_length(40))]
     code: Option<String>,
     /// They have seen that its settings lost money on past prices.
@@ -20,23 +22,26 @@ pub struct Start {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Stop {
+    /// Which live bot. Every one of them if it is left out, so a mistake stops too much and never too little.
+    bot: Option<i64>,
     /// Whether the person takes over the coins it bought.
     hand_over: bool,
 }
 
 pub async fn store(Authenticated(user): Authenticated<User>, form: Valid<Start>) -> laravel::Result<Redirect> {
+    let bot = Trader::pick(form.bot).await?;
     // First, so a problem doesn't use up the code.
-    if let Err(error) = trader::check_ready().await {
+    if let Err(error) = trader::check_ready(bot.id).await {
         let why = error.to_string();
         laravel::report(error);
         invalid!(start => format!("Not switched on. {}.", why.trim_end_matches('.')));
     }
-    let rules = Trader::current().await?.rules_now().await?;
+    let rules = bot.rules_now().await?;
     needs_a_gain(&rules)?;
     warn_if_lost(&rules, form.anyway).await?;
     confirm(&user, form.code.as_deref()).await?;
-    trader::start().await?;
-    tracing::info!(user = user.id, "Automatic trading switched on");
+    trader::start(bot.id).await?;
+    tracing::info!(user = user.id, bot = bot.id, "Automatic trading switched on");
     // Runs on its own, so closing the browser can't interrupt an order.
     task::spawn(trader::tick());
 
@@ -45,9 +50,10 @@ pub async fn store(Authenticated(user): Authenticated<User>, form: Valid<Start>)
 
 /// Never asks for a code: stopping must always be easy.
 pub async fn destroy(user: Authenticated<User>, form: Valid<Stop>) -> laravel::Result<Redirect> {
-    trader::stop(form.hand_over).await?;
+    trader::stop(form.bot, form.hand_over).await?;
     tracing::info!(
         user = user.id,
+        bot = form.bot,
         hand_over = form.hand_over,
         "Automatic trading switched off"
     );

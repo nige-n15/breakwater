@@ -1,6 +1,12 @@
 import { currencyName } from './markets';
 
 /** The settings as the server keeps them. A signal is off when it is null. */
+/** Where a live bot's settings are. The first one needs no number. */
+export const tradingPage = (bot: number, strategy?: number) => {
+    const asks = [bot !== 1 && `bot=${bot}`, strategy !== undefined && `strategy=${strategy}`].filter(Boolean);
+    return `/settings/trading${asks.length ? `?${asks.join('&')}` : ''}`;
+};
+
 export interface Rules {
     currency: string;
     coins: string[];

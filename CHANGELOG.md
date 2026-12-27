@@ -2,6 +2,21 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.20.0 - 2026-12-27 - Several live bots
+
+### Added
+
+- Have up to six bots that trade real money, each with its own strategy, coins, amounts and stop-loss.
+- No two live bots can trade the same coin.
+- Set the most they may lose between them. If they reach it, they all stop buying.
+- "Stop all buying", on the Bots page, stops every live bot at once.
+- A new live bot is added switched off. Switching it on needs a code from your phone.
+
+### Changed
+
+- Your bot from before is now called "First bot". Its settings and trades haven't changed.
+- If two live bots follow the same strategy, changing it changes both. You are told before you save.
+
 ## 0.19.0 - 2026-12-27 - Make and change strategies in one place
 
 ### Added

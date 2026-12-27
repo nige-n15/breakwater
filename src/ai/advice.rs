@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::assistant::{Assistant, pounds, time};
-use crate::http::handlers::trading::check;
+use crate::http::handlers::trading::{check, check_coins};
 use crate::models::{Rules, Suggestion, Trader, Watch};
 use crate::trading::markets::STEADY;
 use crate::trading::past::Past;
@@ -160,7 +160,7 @@ pub struct Suggested {
     pub why: String,
 }
 
-/// See automatic trading's settings: each one's value now, what it means, its range and which way is safer. Also the
+/// See automatic trading's settings (the first live bot's, if there are several): each one's value now, what it means, its range and which way is safer. Also the
 /// account's total and how much of it is in each coin. Use it before helping someone choose settings.
 #[ai::tool]
 pub async fn look_at_trading_settings(assistant: &Assistant) -> laravel::Result<Value> {
@@ -173,6 +173,12 @@ pub async fn look_at_trading_settings(assistant: &Assistant) -> laravel::Result<
 
     Ok(json!({
         "this_person_can_save_settings": assistant.can_trade,
+        "these_are_for_the_live_bot": trader.name,
+        "other_live_bots_trade": Trader::taken(Some(trader.id))
+            .await?
+            .into_iter()
+            .map(|(coin, bot)| json!({ "coin": coin, "bot": bot }))
+            .collect::<Vec<_>>(),
         "automatic_trading_is_on": trader.buying,
         "most_it_may_ever_have_in_open_trades_pounds": broker::limit().ok().map(pounds),
         "settings": SETTINGS.iter().map(|one| json!({
@@ -237,7 +243,7 @@ pub async fn try_trading_settings(
             format!("It can't be tried just now. {}.", why.trim_end_matches('.')),
         )
     };
-    let next = trader::outlook(&new).await.map_err(unavailable)?;
+    let next = trader::outlook(trader.id, &new).await.map_err(unavailable)?;
     let past = trader::try_on_past(&new).await.map_err(unavailable)?;
     let before = trader::try_on_past(&now).await.map_err(unavailable)?;
 
@@ -355,6 +361,7 @@ async fn change(
     let rules: Rules = serde_json::from_value(all)?;
     rules.validate().await?;
     check(&rules, trader).await?;
+    check_coins(&rules, Some(trader.id)).await?;
 
     Ok(rules)
 }

@@ -1,4 +1,5 @@
-//! Bots that trade pretend money. The one that trades real money is set up in `trading.rs`.
+//! Bots that trade pretend money, beside a short look at the live ones. Those are set up in `trading.rs` and
+//! `live_bots.rs`.
 
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
@@ -9,7 +10,7 @@ use serde::Serialize;
 
 use super::past_prices::unavailable;
 use super::trading::{Choice, check, choices};
-use crate::models::{Bot, BotPosition, BotTrade, Rules, Strategy, Trader, User};
+use crate::models::{Bot, BotPosition, BotTrade, LiveLimit, Position, Rules, Strategy, Trader, User};
 use crate::trading::markets::money;
 use crate::trading::verdict::{Answer, Verdict};
 use crate::trading::{SCALE, bots, portfolio};
@@ -70,10 +71,34 @@ struct Done {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Real {
+    id: i64,
+    name: String,
     on: bool,
-    halted: bool,
+    lost_out: bool,
     strategy: Option<String>,
+    coins: Vec<Choice>,
+    holding: Vec<String>,
+    /// Pounds made or lost on closed trades. `None` until it is first switched on.
+    made: Option<f64>,
+}
+
+/// What they may lose together.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Together {
+    max_loss: Option<i64>,
+    waiting: Option<Later>,
+    lost_out: bool,
+    halted: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Later {
+    max_loss: i64,
+    at: i64,
 }
 
 pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
@@ -85,11 +110,32 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
             .find(|one| Some(one.id) == id)
             .map(|one| one.name.clone())
     };
-    let real = Real {
-        on: trader.buying,
-        halted: trader.halted.is_some(),
-        strategy: name(trader.strategy_id),
+    let held = Position::query().order_by(Position::id).get().await?;
+    let mut real = Vec::new();
+    for one in Trader::live().await? {
+        real.push(Real {
+            strategy: name(one.strategy_id),
+            coins: one.asked().await?.coins.into_iter().map(Choice::from).collect(),
+            holding: held
+                .iter()
+                .filter(|held| held.trader_id == one.id)
+                .map(|held| portfolio::friendly(&held.coin))
+                .collect(),
+            made: one.started_at.map(|_| one.made as f64 / SCALE as f64),
+            id: one.id,
+            name: one.name,
+            on: one.buying,
+            lost_out: one.lost_out,
+        });
+    }
+    let limit = LiveLimit::current().await?;
+    let together = Together {
+        max_loss: limit.now(),
+        waiting: limit.waiting().map(|(max_loss, at)| Later { max_loss, at }),
+        lost_out: limit.lost_out,
+        halted: trader.halted.clone(),
     };
+    let taken: Vec<String> = Trader::taken(None).await?.into_iter().map(|(coin, _)| coin).collect();
     let mut views = Vec::new();
     for bot in Bot::query().order_by(Bot::id).get().await? {
         views.push(view(bot, &strategies).await?);
@@ -103,6 +149,11 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
             canChange => !user.read_only,
             bots => views,
             real => real,
+            together => together,
+            hasTwoFactor => user.has_two_factor(),
+            // Coins live bots trade already, so a new one can't.
+            taken => taken,
+            mostReal => Trader::MOST,
             coins => choices(&rules, []).await?,
             strategies => &strategies,
             // What a new one starts with.

@@ -6,7 +6,7 @@ import AutomaticProblems, { type AutomaticTrading } from '../../resources/js/com
 import NextCheck, { type Decision } from '../../resources/js/components/NextCheck';
 import Protection, { Advised, type Plan } from '../../resources/js/components/Protection';
 import { Result, type Past } from '../../resources/js/components/PastPrices';
-import Bots, { One as OneBot, type Bot } from '../../resources/js/pages/Bots';
+import Bots, { All, Live, One as OneBot, type Bot, type LiveBot } from '../../resources/js/pages/Bots';
 import Warnings from '../../resources/js/components/Warnings';
 import VerdictOnPast, { type Verdict } from '../../resources/js/components/Verdict';
 import Strategies, { Editor, One } from '../../resources/js/pages/Strategies';
@@ -20,6 +20,7 @@ import {
     limits,
     rulesOf,
     selling,
+    tradingPage,
     twin,
     withSignals,
     type Rules,
@@ -62,6 +63,8 @@ const props: Props = {
     colours: null,
     canChange: true,
     hasTwoFactor: true,
+    bot: 1,
+    bots: [{ id: 1, name: 'First bot', strategy: null }],
     rules,
     waiting: null,
     suggestion: null,
@@ -354,7 +357,7 @@ describe('the next check-in', () => {
 });
 
 describe('the front page', () => {
-    const quiet: AutomaticTrading = { on: true, lostOut: false, halted: null, problem: null, unchecked: [] };
+    const quiet: AutomaticTrading = { on: true, count: 1, lostOut: false, halted: null, problem: null, unchecked: [] };
     const front = (changes: Partial<AutomaticTrading>, canChange = true) =>
         renderToStaticMarkup(<AutomaticProblems automatic={{ ...quiet, ...changes }} canChange={canChange} />);
     const unchecked = [{ id: 1, time: 1_800_000_000, side: 'buy', name: 'Bitcoin', amount: '£9.97' }];
@@ -369,11 +372,13 @@ describe('the front page', () => {
     });
 
     it('says when it has stopped by itself', () => {
-        expect(front({ lostOut: true })).toContain('reached your loss limit');
+        expect(front({ lostOut: true })).toContain('reached a loss limit');
         expect(front({ halted: 'Kraken is unsure' })).toContain('Automatic trading has halted. Kraken is unsure.');
         expect(front({ problem: 'Kraken is busy.' })).toContain('Kraken is busy.');
     });
 });
+
+const live = { id: 1, name: 'First bot', waiting: null };
 
 describe('strategies', () => {
     const calm: Strategy = {
@@ -432,11 +437,10 @@ describe('strategies', () => {
                     colours={null}
                     canChange={canChange}
                     strategies={strategies}
-                    using={1}
+                    using={{ 1: [live] }}
                     bots={{}}
                     most={most}
                     rules={rules}
-                    waiting={null}
                     findings={{ 2: [{ level: 'warn', field: 'dip', message: 'It may hardly ever buy.' }] }}
                     breakEven="1.6%"
                 />,
@@ -489,7 +493,7 @@ describe('strategies', () => {
 
     it('are changed only on the Trading page while real money follows them', () => {
         const one = (using: boolean) =>
-            renderToStaticMarkup(<One strategy={calm} canChange using={using} waiting={null} />);
+            renderToStaticMarkup(<One strategy={calm} canChange using={using ? [live] : []} />);
         expect(one(true)).toContain('Change it on the Trading page');
         expect(one(true)).toContain('need a code and wait a day');
         expect(one(true)).toContain('href="/settings/trading?strategy=1"');
@@ -500,8 +504,8 @@ describe('strategies', () => {
 
     it('never offer to delete the one in use', () => {
         const one = (using: boolean) =>
-            renderToStaticMarkup(<One strategy={calm} canChange using={using} waiting={null} />);
-        expect(one(true)).toContain('Used by automatic trading');
+            renderToStaticMarkup(<One strategy={calm} canChange using={using ? [live] : []} />);
+        expect(one(true)).toContain('Used with real money by First bot');
         expect(one(true)).not.toContain('Delete');
         expect(one(false)).toContain('Delete');
     });
@@ -524,6 +528,68 @@ describe('strategies', () => {
         expect(buys).toContain('At least this far below its 30-day high: 7%');
         expect(buys.join()).not.toContain('above its average');
         expect(sells).toEqual(['Falls this far below what it paid: 8%', 'Falls this far below its average: 1%']);
+    });
+});
+
+const real: LiveBot = {
+    id: 1,
+    name: 'First bot',
+    on: true,
+    lostOut: false,
+    strategy: 'Calm',
+    coins: [coins[0]],
+    holding: [],
+    made: null,
+};
+
+describe('live bots', () => {
+    const bots = [
+        { id: 1, name: 'First bot', strategy: 1 },
+        { id: 2, name: 'Ether', strategy: 1 },
+    ];
+    const strategies = [{ id: 1, name: 'Calm', signals: rules }];
+
+    it('each have their own page, and one alone needs no choosing', () => {
+        expect(page()).not.toContain('aria-label="Live bots"');
+        const second = page({ bots, bot: 2, buying: true });
+        expect(second).toContain('“Ether” is on');
+        expect(second).toMatch(/href="\/settings\/trading\?bot=2"[^>]*aria-current="page"/);
+        expect(second).toContain('href="/settings/trading"');
+        expect(tradingPage(2, 5)).toBe('/settings/trading?bot=2&strategy=5');
+    });
+
+    it('say which others a change to a shared strategy reaches', () => {
+        const suggestion = { id: 1, rules: { ...rules, stop_loss: 5 }, reasons: {} };
+        const alone = page({ strategies, using: 1, suggestion, bots: [bots[0]] });
+        expect(alone).not.toContain('follows this strategy with real money');
+        expect(page({ strategies, using: 1, suggestion, bots })).toMatch(/“Ether”.*follows.*it changes/);
+    });
+
+    it('show what they may lose together, and one button that stops them all', () => {
+        const all = (on: boolean, canChange = true) =>
+            renderToStaticMarkup(
+                <All
+                    real={[{ ...real, on, holding: ['Bitcoin'] }]}
+                    together={{ maxLoss: 20, waiting: { maxLoss: 50, at: 1780000000 }, lostOut: false, halted: null }}
+                    canChange={canChange}
+                    hasTwoFactor
+                />,
+            );
+        expect(all(true)).toContain('Stop all buying');
+        expect(all(false)).not.toContain('Stop all buying');
+        expect(all(false)).toContain('Stop everything completely');
+        expect(all(true)).toContain('£20');
+        expect(all(true)).toContain('That becomes £50');
+        expect(all(true, false)).not.toContain('<button');
+    });
+
+    it('can be deleted only when switched off with nothing left, and never the first', () => {
+        const one = (more: Partial<LiveBot>) =>
+            renderToStaticMarkup(<Live bot={{ ...real, ...more }} halted={false} canChange />);
+        expect(one({ id: 2, on: false })).toContain('Delete');
+        expect(one({ id: 1, on: false })).not.toContain('Delete');
+        expect(one({ id: 2, on: true })).not.toContain('Delete');
+        expect(one({ id: 2, on: false, holding: ['Bitcoin'] })).not.toContain('Delete');
     });
 });
 
@@ -597,7 +663,11 @@ describe('practice bots', () => {
                     colours={null}
                     canChange={canChange}
                     bots={[bot]}
-                    real={{ on: false, halted: false, strategy: 'Calm' }}
+                    real={[real]}
+                    together={{ maxLoss: null, waiting: null, lostOut: false, halted: null }}
+                    hasTwoFactor
+                    taken={['XBT']}
+                    mostReal={6}
                     coins={coins}
                     strategies={[{ id: 1, name: 'Calm', signals: rules }]}
                     rules={rules}

@@ -4,10 +4,11 @@ use serde::Serialize;
 
 use super::{Strategy, Watch};
 
-/// Automatic trading with real money. One row, off until a person starts it with a two-step code.
+/// A bot that trades real money, off until a person starts it with a two-step code. The first one is always there.
 #[model]
 pub struct Trader {
     pub id: i64,
+    pub name: String,
     /// May open trades. Open ones are still looked after when this is off.
     pub buying: bool,
     /// Buying stopped because the loss limit was reached.
@@ -25,7 +26,8 @@ pub struct Trader {
     pub previous_strategy_id: Option<i64>,
     pub started_at: Option<i64>,
     pub checked_at: Option<i64>,
-    /// An order's result isn't known, so nothing is sent until a person has checked Kraken.
+    /// An order's result isn't known, so nothing is sent until a person has checked Kraken. Every bot has the same,
+    /// because they share one account.
     pub halted: Option<String>,
     /// Why the last check failed, if it did.
     pub problem: Option<String>,
@@ -33,6 +35,8 @@ pub struct Trader {
     pub made: i64,
     /// What `made` was when the loss limit began counting.
     pub counted_from: i64,
+    /// Deleted by a person. The row stays, so what it made or lost still counts.
+    pub retired_at: Option<i64>,
 }
 
 /// Coins it bought and hasn't sold. Anything else in the account is the owner's, and never touched.
@@ -40,7 +44,9 @@ pub struct Trader {
 #[derive(PartialEq)]
 pub struct Position {
     pub id: i64,
-    /// Kraken's code. One open trade for each coin.
+    /// The bot that bought them.
+    pub trader_id: i64,
+    /// Kraken's code. One open trade for each coin, whichever bot has it.
     pub coin: String,
     pub currency: String,
     pub units: i64,
@@ -63,6 +69,7 @@ pub struct Position {
 #[model]
 pub struct TraderOrder {
     pub id: i64,
+    pub trader_id: i64,
     pub client_id: String,
     pub coin: String,
     pub currency: String,
@@ -153,8 +160,63 @@ pub struct Rules {
 }
 
 impl Trader {
+    /// Every order is one at a time, so more bots only wait longer for each other.
+    pub const MOST: usize = 6;
+
+    /// The first bot. Its settings are what new ones start with.
     pub async fn current() -> laravel::Result<Trader> {
         Trader::find_or_fail(1).await
+    }
+
+    /// The bot a page asked for, or the first one.
+    pub async fn pick(id: Option<i64>) -> laravel::Result<Trader> {
+        let trader = Trader::find_or_fail(id.unwrap_or(1)).await?;
+        laravel::abort_if(trader.retired_at.is_some(), 404)?;
+
+        Ok(trader)
+    }
+
+    /// Every bot that hasn't been deleted, the first one first.
+    pub async fn live() -> laravel::Result<Vec<Trader>> {
+        Trader::query()
+            .filter(Trader::retired_at.is_null())
+            .order_by(Trader::id)
+            .get()
+            .await
+    }
+
+    /// The live bots that follow a strategy.
+    pub async fn following(strategy: i64) -> laravel::Result<Vec<Trader>> {
+        let mut all = Trader::live().await?;
+        all.retain(|one| one.strategy_id == Some(strategy));
+
+        Ok(all)
+    }
+
+    /// Every coin it may buy, or will when riskier rules start.
+    pub async fn coins(&self) -> laravel::Result<Vec<String>> {
+        let mut coins = self.settled().await?.coins;
+        coins.extend(self.asked().await?.coins);
+
+        Ok(coins)
+    }
+
+    /// Coins every other bot buys or still holds, with that bot's name. No two may share one, or neither could say
+    /// which coins were its own.
+    pub async fn taken(except: Option<i64>) -> laravel::Result<Vec<(String, String)>> {
+        let positions = Position::query().get().await?;
+        let mut taken = Vec::new();
+        for one in Trader::live().await? {
+            if Some(one.id) == except {
+                continue;
+            }
+            let held = positions.iter().filter(|held| held.trader_id == one.id);
+            for coin in one.coins().await?.into_iter().chain(held.map(|held| held.coin.clone())) {
+                taken.push((coin, one.name.clone()));
+            }
+        }
+
+        Ok(taken)
     }
 
     /// The rules in force now. While riskier ones wait, their safer parts have started already.
@@ -198,6 +260,9 @@ impl Trader {
 
     /// Drops riskier rules that haven't started. The safer parts stay. The strategy from before that change is used
     /// again and gets the same signals, so the one that was waiting is left as it is unless they are the same one.
+    ///
+    /// Another live bot may follow that strategy. Then it is left alone and this bot keeps the signals without one,
+    /// because cancelling here must not change what another bot does.
     pub async fn cancel_waiting(mut self) -> laravel::Result<Trader> {
         if self.waiting().is_none() {
             return Ok(self);
@@ -208,6 +273,12 @@ impl Trader {
             if strategy.is_none() {
                 strategy = Strategy::find(id).await?;
             }
+        }
+        if let Some(one) = &strategy
+            && one.signals != signals
+            && Trader::following(one.id).await?.iter().any(|other| other.id != self.id)
+        {
+            strategy = None;
         }
         let strategy_id = strategy.as_ref().map(|one| one.id);
         update!(self {

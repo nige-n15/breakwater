@@ -2,6 +2,12 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.21.1 - 2026-12-27 - Chat bubbles
+
+### Changed
+
+- Your questions and the assistant's answers are in chat bubbles, yours on the right, in slightly smaller text.
+
 ## 0.21.0 - 2026-12-27 - Choose how many triggers it takes
 
 ### Added

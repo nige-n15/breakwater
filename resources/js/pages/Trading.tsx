@@ -20,6 +20,7 @@ import { date, pounds, when } from '../format';
 import { currencyName } from '../markets';
 import {
     average,
+    basis,
     buying as buySignals,
     differences,
     draftOf,
@@ -29,9 +30,12 @@ import {
     rulesOf,
     withSignals,
     selling,
+    signalsFrom,
+    stopLoss,
     switchedOn,
     tradingPage,
     twin,
+    workedOut,
     type Choice,
     type Difference,
     type Draft,
@@ -408,29 +412,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                         <Group icon="limit" title="Your limits" note="It never buys past any of these.">
                             <Limits {...field} coins={coins} mostCash={props.mostCash} />
                         </Group>
-                        <Group icon="buy" title="Buy triggers" note={needingNow(draft, 'buy_needs')}>
-                            <HowMany which="buy_needs" {...field} />
-                            {buySignals.map((one) => (
-                                <Level key={one.key} field={one} {...field} />
-                            ))}
-                            <div className="level">
-                                <Toggle
-                                    label="The assistant can hold back a buy"
-                                    on={draft.second_look}
-                                    onChange={(second_look) => setDraft({ ...draft, second_look })}
-                                />
-                                <p className="note">It looks at each buy first. It can never start one.</p>
-                            </div>
-                        </Group>
-                        <Group icon="sell" title="Sell triggers" note={needingNow(draft, 'sell_needs')}>
-                            <HowMany which="sell_needs" {...field} />
-                            {selling.map((one) => (
-                                <Level key={one.key} field={one} {...field} />
-                            ))}
-                        </Group>
-                        <Group icon="chart" title="The average" note="Used for buying and selling.">
-                            <Level field={average} {...field} />
-                        </Group>
+                        <SignalLevels {...field} />
                     </fieldset>
                     {canChange && (
                         <div className={unsaved ? 'panel save-bar changed' : 'panel save-bar'}>
@@ -520,6 +502,122 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                 </form>
             </div>
         </>
+    );
+}
+
+/** One number, and everything worked out from it. Each part can still be changed by hand. */
+export function SignalLevels({ setDraft, ...field }: Editing) {
+    const { draft } = field;
+    const [opened, setOpened] = useState(false);
+    const from = basis(draft);
+    const byHand = opened || from === null;
+    // Changing one by hand keeps them all in sight, even if they come to match again.
+    const change = (next: Draft) => {
+        setOpened(true);
+        setDraft(next);
+    };
+    const each = { ...field, setDraft: change };
+
+    return (
+        <>
+            <Group
+                icon="shield"
+                title="Your stop-loss"
+                note={from === null ? 'Always on.' : 'The one number to choose.'}
+            >
+                <Level
+                    field={{
+                        ...stopLoss,
+                        label: 'Sell if a coin falls this far below what it paid',
+                        help: 'Lower loses less each time, but sells more often.',
+                    }}
+                    {...field}
+                    setDraft={(next) => setDraft(from === null ? next : workedOut(next))}
+                />
+                {from === null ? (
+                    <div className="worked-out">
+                        <p>The other settings below were chosen by hand, so this number doesn&apos;t change them.</p>
+                        <button
+                            type="button"
+                            className="quiet"
+                            disabled={workedOut(draft) === draft}
+                            onClick={() => {
+                                setOpened(false);
+                                setDraft(workedOut(draft));
+                            }}
+                        >
+                            <Icon shape="choose" />
+                            Work them out for me
+                        </button>
+                    </div>
+                ) : (
+                    <WorkedOut from={from} />
+                )}
+                {!byHand && (
+                    <button type="button" className="plain" onClick={() => setOpened(true)}>
+                        <Icon shape="change" />
+                        Change each one yourself
+                    </button>
+                )}
+            </Group>
+            {byHand && (
+                <>
+                    <Group icon="buy" title="Buy triggers" note={needingNow(draft, 'buy_needs')}>
+                        <HowMany which="buy_needs" {...each} />
+                        {buySignals.map((one) => (
+                            <Level key={one.key} field={one} {...each} />
+                        ))}
+                        <div className="level">
+                            <Toggle
+                                label="The assistant can hold back a buy"
+                                on={draft.second_look}
+                                onChange={(second_look) => change({ ...draft, second_look })}
+                            />
+                            <p className="note">It looks at each buy first. It can never start one.</p>
+                        </div>
+                    </Group>
+                    <Group icon="sell" title="Sell triggers" note={needingNow(draft, 'sell_needs')}>
+                        <HowMany which="sell_needs" {...each} />
+                        {selling
+                            .filter((one) => one !== stopLoss)
+                            .map((one) => (
+                                <Level key={one.key} field={one} {...each} />
+                            ))}
+                    </Group>
+                    <Group icon="chart" title="The average" note="Used for buying and selling.">
+                        <Level field={average} {...each} />
+                    </Group>
+                </>
+            )}
+        </>
+    );
+}
+
+/** What follows from the stop-loss, in words. */
+function WorkedOut({ from }: { from: number }) {
+    const { take_profit, trail, average_days } = signalsFrom(from);
+
+    return (
+        <div className="worked-out" aria-live="polite">
+            <p>Worked out from that:</p>
+            <ul>
+                <li>
+                    Takes the gain once it is up <b>{take_profit}%</b>, twice your stop-loss.
+                </li>
+                {trail !== null && (
+                    <li>
+                        Sells if it falls <b>{trail}%</b> from its best price.
+                    </li>
+                )}
+                <li>
+                    Buys above its <b>{average_days}-day</b> average, and sells below it.
+                </li>
+            </ul>
+            <p className="note">
+                It also skips wild days and greedy markets, waits a day between trades, and lets the assistant hold back
+                a buy. These are rules of thumb, so try them on past prices first.
+            </p>
+        </div>
     );
 }
 

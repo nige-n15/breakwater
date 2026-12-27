@@ -13,22 +13,20 @@ import Summary from '../components/Summary';
 import Warnings from '../components/Warnings';
 import { when } from '../format';
 import {
-    average,
-    buying,
     describe,
     differences,
     draftOf,
     rulesOf,
-    selling,
     tradingPage,
     twin,
     withSignals,
+    workedOut,
     type Draft,
     type Finding,
     type Rules,
     type Strategy,
 } from '../trading';
-import { Group, HowMany, Level, needingNow, Toggle } from './Trading';
+import { SignalLevels } from './Trading';
 
 export interface Props {
     colours: Colours | null;
@@ -179,7 +177,7 @@ export function Editor({
     /** The practice bots that follow it. */
     bots?: string[];
     strategies: Strategy[];
-    /** What automatic trading uses. A new one starts from its signals, and its coins and amounts are never changed. */
+    /** What automatic trading uses. A new one starts from its stop-loss, and its coins and amounts are never changed. */
     rules: Rules;
     onSaved: (name: string) => void;
     onCancel: () => void;
@@ -188,7 +186,7 @@ export function Editor({
     // Kept from when it was opened, so a later change to the page's settings doesn't look like one made here.
     const [before] = useState(() => (strategy ? withSignals(rules, strategy.signals) : rules));
     const [name, setName] = useState(strategy?.name ?? '');
-    const [draft, setDraft] = useState<Draft>(() => draftOf(before));
+    const [draft, setDraft] = useState<Draft>(() => (strategy ? draftOf(before) : workedOut(draftOf(before))));
     const typed = rulesOf(draft);
     const seen = useOutlook(typed ?? before, '');
     const changes = strategy && typed ? differences(before, typed, []) : [];
@@ -235,32 +233,10 @@ export function Editor({
                         onChange={(event) => setName(event.target.value)}
                     />
                 </label>
-                {!strategy && <p className="note">It starts with the settings from your Trading page.</p>}
+                {!strategy && <p className="note">It starts with the stop-loss from your Trading page.</p>}
             </section>
             <fieldset className="levels" disabled={busy}>
-                <Group icon="buy" title="Buy triggers" note={needingNow(draft, 'buy_needs')}>
-                    <HowMany which="buy_needs" {...field} />
-                    {buying.map((one) => (
-                        <Level key={one.key} field={one} {...field} />
-                    ))}
-                    <div className="level">
-                        <Toggle
-                            label="The assistant can hold back a buy"
-                            on={draft.second_look}
-                            onChange={(second_look) => setDraft({ ...draft, second_look })}
-                        />
-                        <p className="note">It looks at each buy first. It can never start one.</p>
-                    </div>
-                </Group>
-                <Group icon="sell" title="Sell triggers" note={needingNow(draft, 'sell_needs')}>
-                    <HowMany which="sell_needs" {...field} />
-                    {selling.map((one) => (
-                        <Level key={one.key} field={one} {...field} />
-                    ))}
-                </Group>
-                <Group icon="chart" title="The average" note="Used for buying and selling.">
-                    <Level field={average} {...field} />
-                </Group>
+                <SignalLevels {...field} />
             </fieldset>
             <div className="panel save-bar">
                 {Object.entries(errors).map(([key, why]) => (

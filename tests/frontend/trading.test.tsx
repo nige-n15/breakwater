@@ -14,6 +14,7 @@ import Strategies, { Editor, One } from '../../resources/js/pages/Strategies';
 import Trading, { Guards, type Guard, type Props } from '../../resources/js/pages/Trading';
 import {
     average,
+    basis,
     buying,
     describe as describeStrategy,
     differences,
@@ -21,9 +22,12 @@ import {
     limits,
     rulesOf,
     selling,
+    signalsFrom,
     tradingPage,
     twin,
     withSignals,
+    workedOut,
+    type Draft,
     type Rules,
     type Strategy,
 } from '../../resources/js/trading';
@@ -440,6 +444,40 @@ describe('the front page', () => {
     });
 });
 
+describe('one number', () => {
+    const typing = (draft: Draft, stop_loss: string) => workedOut({ ...draft, levels: { ...draft.levels, stop_loss } });
+
+    it('works everything out for any stop-loss the server allows', () => {
+        for (let loss = 1; loss <= 50; loss++) {
+            const draft = typing(draftOf(rules), String(loss));
+            expect(rulesOf(draft)).toEqual({ ...rules, ...signalsFrom(loss) });
+            expect(basis(draft)).toBe(loss);
+            const { trail, take_profit } = signalsFrom(loss);
+            expect(trail ?? 51).toBeGreaterThan(loss);
+            expect(take_profit).toBe(loss * 2);
+        }
+    });
+
+    it('stays in charge while it is half typed, and never touches coins or amounts', () => {
+        const mine = { ...rules, coins: ['ETH'], biggest_buy: 12, most_in_coins: 45 };
+        const start = workedOut(draftOf(mine));
+        for (const half of ['', '0', '8.5', '99']) {
+            const draft = typing(start, half);
+            expect(basis(draft)).toBe(8);
+            expect(rulesOf(draft)).toBeNull();
+        }
+        expect(rulesOf(typing(typing(start, ''), '12'))).toEqual({ ...mine, ...signalsFrom(12) });
+        // An amount being typed has nothing to do with it.
+        expect(basis({ ...start, coins: [], levels: { ...start.levels, biggest_buy: '' } })).toBe(8);
+    });
+
+    it('is not in charge of anything chosen by hand', () => {
+        expect(basis(draftOf(rules))).toBeNull();
+        expect(basis(draftOf({ ...rules, ...signalsFrom(8), greed: 60 }))).toBeNull();
+        expect(basis(draftOf({ ...rules, ...signalsFrom(8), stop_loss: 9 }))).toBeNull();
+    });
+});
+
 const live = { id: 1, name: 'First bot', waiting: null };
 
 describe('strategies', () => {
@@ -534,16 +572,27 @@ describe('strategies', () => {
         );
     const saving = (shown: string) => shown.match(/<button class="button"([^>]*)>/)![1];
 
-    it('can be made here, starting from the settings in use', () => {
+    it('can be made here from one number, starting with the stop-loss in use', () => {
         const made = edit({ rules: { ...rules, stop_loss: 13 } });
         expect(made).toContain('New strategy');
-        for (const { key } of [...buying, ...selling, average]) {
-            expect(made).toContain(`id="${key}"`);
-        }
         expect(made).toMatch(/id="stop_loss"[^>]*value="13"/);
+        expect(made).toContain('<b>26%</b>');
+        expect(made).toContain('Change each one yourself');
+        for (const { key } of [...buying, average]) {
+            expect(made).not.toContain(`id="${key}"`);
+        }
         // How much it may use belongs to the Trading page.
         expect(made).not.toContain('Max order');
         expect(saving(made)).not.toContain('disabled');
+    });
+
+    it('show every setting that was chosen by hand, and leave them alone', () => {
+        const changed = edit({ strategy: dips });
+        for (const { key } of [...buying, ...selling, average]) {
+            expect(changed.split(`id="${key}"`)).toHaveLength(2);
+        }
+        expect(changed).toContain('Work them out for me');
+        expect(changed).not.toContain('Change each one yourself');
     });
 
     it('can be changed here, saying which practice bots follow them', () => {

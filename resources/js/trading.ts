@@ -1,12 +1,12 @@
 import { currencyName } from './markets';
 
-/** The settings as the server keeps them. A signal is off when it is null. */
 /** Where a live bot's settings are. The first one needs no number. */
 export const tradingPage = (bot: number, strategy?: number) => {
     const asks = [bot !== 1 && `bot=${bot}`, strategy !== undefined && `strategy=${strategy}`].filter(Boolean);
     return `/settings/trading${asks.length ? `?${asks.join('&')}` : ''}`;
 };
 
+/** The settings as the server keeps them. A signal is off when it is null. */
 export interface Rules {
     currency: string;
     coins: string[];
@@ -229,7 +229,12 @@ export function needing(which: Needs, needs: number | null, on: number) {
         : `At least ${count} of the ${on} conditions must be met to trigger a sell. The stop-loss still sells by itself.`;
 }
 
+/** The one number a strategy can be made from. */
+export const stopLoss = selling[0];
+
 const fields = [...limits, average, ...buying, ...selling];
+/** Amounts that are always in range, to look at the signals alone. */
+const allowed = Object.fromEntries(limits.map(({ key, min }) => [key, String(min)]));
 const scale = (key: Key) => (key === 'calm' ? 10 : 1);
 
 /** What is in the form. Levels stay as typed, so a half-typed number is never saved or previewed. */
@@ -255,6 +260,66 @@ export function draftOf(rules: Rules): Draft {
         levels: each(({ key, start }) => String(rules[key] === null ? start : rules[key] / scale(key))),
         on: each(({ key }) => rules[key] !== null),
     };
+}
+
+const lossOf = ({ levels }: Draft) => {
+    const { min, max } = stopLoss;
+    const loss = levels.stop_loss.trim() === '' ? NaN : Number(levels.stop_loss);
+    return Number.isInteger(loss) && loss >= min && loss <= max ? loss : null;
+};
+
+/**
+ * Every other signal, worked out from the stop-loss. These are rules of thumb: aim to gain twice what is risked, follow
+ * the price up from a little further away than the stop-loss, and use a longer average when there is more room to move.
+ * The rest are the same for everyone. Nothing here has been shown to make money.
+ */
+export function signalsFrom(loss: number): Signals {
+    const trail = Math.ceil(loss * 1.25);
+    return {
+        stop_loss: loss,
+        take_profit: loss * 2,
+        // Past its highest setting it would sell before the stop-loss could.
+        trail: trail <= 50 ? trail : null,
+        average_days: Math.min(200, Math.max(20, loss * 6 + 2)),
+        above_average: 1,
+        below_average: 1,
+        calm: 15,
+        greed: 75,
+        dip: null,
+        wait_hours: 24,
+        second_look: true,
+        buy_needs: null,
+        sell_needs: null,
+    };
+}
+
+/** The draft with every other signal worked out from its stop-loss, or as it was if that isn't a number yet. */
+export function workedOut(draft: Draft): Draft {
+    const loss = lossOf(draft);
+    if (loss === null) {
+        return draft;
+    }
+    const all = draftOf({ ...signalsFrom(loss), currency: draft.currency, coins: draft.coins } as Rules);
+    const keep = <T>(from: Record<Key, T>, own: Record<Key, T>) => ({
+        ...from,
+        ...Object.fromEntries(limits.map(({ key }) => [key, own[key]])),
+    });
+    return { ...all, levels: keep(all.levels, draft.levels), on: keep(all.on, draft.on) };
+}
+
+/**
+ * The stop-loss that every other signal was worked out from, or null if any was chosen by hand. While the stop-loss is
+ * half typed, the others still show the last one.
+ */
+export function basis(draft: Draft): number | null {
+    const loss = lossOf(draft) ?? Number(draft.levels.take_profit) / 2;
+    const whole = rulesOf({
+        ...draft,
+        coins: ['any'],
+        levels: { ...draft.levels, stop_loss: String(loss), ...allowed },
+    });
+    const from = whole && signalsFrom(loss);
+    return from && signals.every((key) => whole[key] === from[key]) ? loss : null;
 }
 
 /** How many of a group's triggers are switched on. */

@@ -9,7 +9,7 @@ import { Result, type Past } from '../../resources/js/components/PastPrices';
 import Bots, { One as OneBot, type Bot } from '../../resources/js/pages/Bots';
 import Warnings from '../../resources/js/components/Warnings';
 import VerdictOnPast, { type Verdict } from '../../resources/js/components/Verdict';
-import Strategies, { One } from '../../resources/js/pages/Strategies';
+import Strategies, { Editor, One } from '../../resources/js/pages/Strategies';
 import Trading, { Guards, type Guard, type Props } from '../../resources/js/pages/Trading';
 import {
     average,
@@ -426,13 +426,15 @@ describe('strategies', () => {
     });
 
     it('can be looked at but not changed by a view-only person', () => {
-        const view = (canChange: boolean) =>
+        const view = (canChange: boolean, most = 12) =>
             renderToStaticMarkup(
                 <Strategies
                     colours={null}
                     canChange={canChange}
                     strategies={strategies}
                     using={1}
+                    bots={{}}
+                    most={most}
                     rules={rules}
                     waiting={null}
                     findings={{ 2: [{ level: 'warn', field: 'dip', message: 'It may hardly ever buy.' }] }}
@@ -442,10 +444,58 @@ describe('strategies', () => {
         expect(view(false)).toContain('Dips');
         expect(view(false)).toContain('It may hardly ever buy.');
         expect(view(false)).toContain('must rise about 1.6%');
-        for (const words of ['Compare on past prices', 'Copy', 'Rename', 'Delete', 'Use or change it']) {
+        const changing = [
+            'New strategy',
+            'Compare on past prices',
+            'Copy',
+            'Rename',
+            'Delete',
+            'Use it with real money',
+        ];
+        for (const words of changing) {
             expect(view(true)).toContain(words);
             expect(view(false)).not.toContain(words);
         }
+        expect(view(true, 2)).not.toContain('New strategy');
+        expect(view(true, 2)).toContain('You can keep 2 strategies');
+    });
+
+    const edit = (props: Partial<Parameters<typeof Editor>[0]> = {}) =>
+        renderToStaticMarkup(
+            <Editor strategies={strategies} rules={rules} onSaved={() => {}} onCancel={() => {}} {...props} />,
+        );
+    const saving = (shown: string) => shown.match(/<button class="button"([^>]*)>/)![1];
+
+    it('can be made here, starting from the settings in use', () => {
+        const made = edit({ rules: { ...rules, stop_loss: 13 } });
+        expect(made).toContain('New strategy');
+        for (const { key } of [...buying, ...selling, average]) {
+            expect(made).toContain(`id="${key}"`);
+        }
+        expect(made).toMatch(/id="stop_loss"[^>]*value="13"/);
+        // How much it may use belongs to the Trading page.
+        expect(made).not.toContain('Biggest single buy');
+        expect(saving(made)).not.toContain('disabled');
+    });
+
+    it('can be changed here, saying which practice bots follow them', () => {
+        const changed = edit({ strategy: dips, bots: ['Slow', 'Steady'] });
+        expect(changed).toContain('Change “Dips”');
+        expect(changed).toMatch(/id="dip"[^>]*value="7"/);
+        expect(changed).toContain('Practice bots use this strategy: Slow, Steady. They follow your changes');
+        expect(saving(changed)).toContain('disabled');
+        expect(edit({ strategy: dips })).not.toContain('ractice bot');
+    });
+
+    it('are changed only on the Trading page while real money follows them', () => {
+        const one = (using: boolean) =>
+            renderToStaticMarkup(<One strategy={calm} canChange using={using} waiting={null} />);
+        expect(one(true)).toContain('Change it on the Trading page');
+        expect(one(true)).toContain('need a code and wait a day');
+        expect(one(true)).toContain('href="/settings/trading?strategy=1"');
+        expect(one(true)).not.toContain('</span>Change</button>');
+        expect(one(false)).toContain('</span>Change</button>');
+        expect(one(false)).toContain('href="/settings/trading?strategy=1"');
     });
 
     it('never offer to delete the one in use', () => {

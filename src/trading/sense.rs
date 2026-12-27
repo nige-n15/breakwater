@@ -34,6 +34,7 @@ pub struct Finding {
 pub fn review(rules: &Rules, fee_bps: i64) -> Vec<Finding> {
     let mut findings = Vec::new();
     findings.extend(always_buys(rules));
+    findings.extend(counts(rules));
     findings.extend(gain(rules, fee_bps));
     findings.extend(falls(rules));
     findings.extend(average(rules, fee_bps));
@@ -81,24 +82,47 @@ fn warn(field: &'static str, message: impl Into<String>) -> Finding {
     }
 }
 
-/// A limit of 100 on the Fear & Greed Index is always met, so on its own it is no signal at all.
+/// A limit of 100 on the Fear & Greed Index is always met, so it never stands between the bot and a buy.
 fn always_buys(rules: &Rules) -> Option<Finding> {
-    if rules.above_average.or(rules.calm).or(rules.dip).is_some() {
-        return None;
-    }
-
-    match rules.greed {
-        None => Some(refuse(
+    if rules.buy_triggers() == 0 {
+        return Some(refuse(
             "above_average",
             "Keep at least one of these on, or it would buy all the time.",
-        )),
-        Some(100..) => Some(refuse(
+        ));
+    }
+    let always = i64::from(rules.greed.is_some_and(|most| most >= 100));
+
+    (rules.buys_at() <= always).then(|| {
+        refuse(
             "greed",
             "A Fear & Greed limit of 100 never stops a buy, so it would buy all the time. Lower it, or switch on \
              another reason to buy.",
-        )),
-        Some(_) => None,
+        )
+    })
+}
+
+/// What asking for some of the triggers, and not all or any one of them, changes.
+fn counts(rules: &Rules) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let (needs, all) = (rules.buys_at(), rules.buy_triggers());
+    if needs < all {
+        findings.push(warn(
+            "buy_needs",
+            format!("It buys when any {needs} of your {all} buy triggers are met, even if the others say no."),
+        ));
     }
+    let needs = rules.sells_at();
+    if needs > 1 {
+        findings.push(warn(
+            "sell_needs",
+            format!(
+                "It takes {needs} sell triggers at the same time to sell, so a gain can slip away. Only your stop-loss \
+                 sells alone, and only that waits on Kraken."
+            ),
+        ));
+    }
+
+    findings
 }
 
 fn gain(rules: &Rules, fee_bps: i64) -> Option<Finding> {
@@ -138,10 +162,13 @@ fn gain(rules: &Rules, fee_bps: i64) -> Option<Finding> {
 
 /// Percent below what it paid at which it always sells. Its best price is never below what it paid.
 fn most_it_falls(rules: &Rules) -> i64 {
-    rules.trail.map_or(rules.stop_loss, |trail| trail.min(rules.stop_loss))
+    rules
+        .selling_alone()
+        .trail
+        .map_or(rules.stop_loss, |trail| trail.min(rules.stop_loss))
 }
 
-/// The settings that sell after a fall. `reason_to_sell` in `plan.rs` says when each one acts.
+/// The settings that sell after a fall. `Exit` in `plan.rs` says when each one acts.
 fn falls(rules: &Rules) -> Vec<Finding> {
     let stop = rules.stop_loss;
     let mut findings = Vec::new();
@@ -154,7 +181,7 @@ fn falls(rules: &Rules) -> Vec<Finding> {
              another reason to sell.",
         ));
     }
-    if let Some(trail) = rules.trail {
+    if let Some(trail) = rules.selling_alone().trail {
         if trail <= stop {
             stop_is_used = false;
             findings.push(warn(
@@ -207,7 +234,7 @@ fn average(rules: &Rules, fee_bps: i64) -> Vec<Finding> {
             ),
         ));
     }
-    if let (Some(above), Some(below)) = (rules.above_average, rules.below_average) {
+    if let (Some(above), Some(below)) = (rules.above_average, rules.selling_alone().below_average) {
         let (apart, rise) = (above + below, break_even_bps(fee_bps));
         if apart * 100 < rise + MARGIN {
             let levels = if apart == 0 {
@@ -225,7 +252,9 @@ fn average(rules: &Rules, fee_bps: i64) -> Vec<Finding> {
             ));
         }
     }
-    if let (Some(above), Some(dip)) = (rules.above_average, rules.dip) {
+    if let (Some(above), Some(dip)) = (rules.above_average, rules.dip)
+        && rules.buys_at() == rules.buy_triggers()
+    {
         findings.push(warn(
             "dip",
             format!(
@@ -245,13 +274,13 @@ fn idle_signals(rules: &Rules) -> Vec<Finding> {
     if others && rules.greed.is_some_and(|most| most >= 100) {
         findings.push(warn(
             "greed",
-            "The Fear & Greed Index is never above 100, so this limit does nothing.",
+            "The Fear & Greed Index is never above 100, so this is always met.",
         ));
     }
     if rules.calm.is_some_and(|most| most >= 50) {
         findings.push(warn(
             "calm",
-            "Hardly any day moves more than 5 times the usual, so this limit does almost nothing.",
+            "Hardly any day moves more than 5 times the usual, so this is almost always met.",
         ));
     }
 

@@ -18,6 +18,8 @@ export interface Plan {
     profit: { at: string; amount: string } | null;
     /** Percent below its best price at which it sells, when it follows the price up. */
     trail: number | null;
+    /** How many sell triggers it takes, when one isn't enough. */
+    together: number | null;
     breakEven: string;
 }
 
@@ -176,7 +178,7 @@ export function Advised({
 
 /** An arrow and a word each way, so neither colour nor shape has to explain itself. */
 export default function Protection({ plan }: { plan: Plan }) {
-    const { name, amount, price, loss, profit, trail, breakEven } = plan;
+    const { name, amount, price, loss, profit, trail, together, breakEven } = plan;
 
     return (
         <section className="protection" aria-label={`${name}, profit and loss`}>
@@ -196,6 +198,8 @@ export default function Protection({ plan }: { plan: Plan }) {
                             </>
                         ) : trail ? (
                             `No fixed target. It follows the price up, and sells after a fall of ${trail}%.`
+                        ) : together ? (
+                            `No fixed target. It sells when ${together} of its sell triggers are met together.`
                         ) : (
                             'Not set.'
                         )}

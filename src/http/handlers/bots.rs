@@ -156,8 +156,9 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
             mostReal => Trader::MOST,
             coins => choices(&rules, []).await?,
             strategies => &strategies,
-            // What a new one starts with.
+            // What a new one starts with, in the currency with the most cash.
             rules => &rules,
+            mostCash => portfolio::most_cash().await?,
         },
     ))
 }

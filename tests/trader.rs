@@ -752,6 +752,61 @@ async fn buys_only_when_every_signal_and_limit_agrees(_app: Application) -> lara
         assert_eq!(no.reason, reason);
     }
 
+    // The same as figures, which must be true however close they are.
+    let shown = |change: Change| {
+        let (mut rules, mut money, mut coin) = (rules(), money(), coin());
+        change(&mut rules, &mut money, &mut coin);
+        let decision = decide(&rules, &money, &coin);
+        let sums: Vec<String> = decision
+            .sums
+            .iter()
+            .map(|one| format!("{} {} {} {}", one.label, one.now, one.sign, one.limit))
+            .collect();
+        (decision, sums.join(", "))
+    };
+    assert_eq!(
+        shown(|_, _, _| ()).1,
+        "Against 50-day average 1.5% > 1%, Today's move 1.0% < 1.5%, Fear & Greed 40 < 75"
+    );
+    for (sum, change) in [
+        (
+            "Below 30-day high 0.0% < 5%",
+            (|rules, _, _| rules.dip = Some(5)) as Change,
+        ),
+        ("Below 30-day high 4.98% < 5.00%", |rules, _, coin| {
+            rules.above_average = None;
+            rules.calm = None;
+            rules.dip = Some(5);
+            coin.bid = 38_008 * SCALE;
+            coin.ask = coin.bid;
+        }),
+        ("Against 50-day average −0.5% < 1%", |_, _, coin| {
+            coin.bid = 39_601 * SCALE;
+            coin.ask = coin.bid;
+        }),
+        ("Fear & Greed 80 > 75", |_, money, _| money.greed = Some(80)),
+        ("Last trade 23 hours < 24 hours", |_, money, _| {
+            money.last_trade = Some(24 * 3_600 - 1)
+        }),
+        ("Lost so far £20.00 = £20", |_, money, _| money.lost = 20 * SCALE),
+        ("", |_, money, _| money.greed = None),
+        ("", |_, _, coin| coin.open = false),
+    ] {
+        assert_eq!(shown(change).1, sum);
+    }
+    let (_, broke) = shown(|_, money, _| money.free = SCALE / 100);
+    assert!(broke.starts_with("Free to spend £0.01 < £"), "{broke}");
+    // Either side of the least Kraken takes, the sign says the same as the answer.
+    let mut answers = Vec::new();
+    for free in (0..400).map(|step| step * SCALE / 100 + 7) {
+        let money = Money { free, ..money() };
+        let decision = decide(&rules(), &money, &coin());
+        let room = decision.checks.iter().find(|one| one.name == "Your limits").unwrap();
+        assert_eq!(room.ok, room.sum.as_ref().unwrap().sign != "<", "{room:?}");
+        answers.push(room.ok);
+    }
+    assert!(answers.contains(&true) && answers.contains(&false));
+
     // It spends less when less is allowed.
     for (room, change) in [
         (6, (|_, money, _| money.bought_today = 14 * SCALE) as Change),
@@ -822,6 +877,19 @@ async fn sells_for_the_first_reason_that_applies(_app: Application) -> laravel::
         "It sells if the price falls to £39,402.00, 2.5% below now, or rises to £48,000.00."
     );
 
+    let levels: Vec<_> = keep
+        .sums
+        .iter()
+        .map(|one| (&*one.label, one.sign, &*one.limit))
+        .collect();
+    assert_eq!(
+        levels,
+        [
+            ("Fall below average", ">", "£39,402.00"),
+            ("Take-profit", "<", "£48,000.00")
+        ]
+    );
+
     // A stop-loss needs no history.
     let coin = Coin {
         closes: vec![],
@@ -830,6 +898,76 @@ async fn sells_for_the_first_reason_that_applies(_app: Application) -> laravel::
         ..coin()
     };
     assert_eq!(decide(&all, &money(), &coin).action, Action::Sell);
+    Ok(())
+}
+
+#[laravel::test]
+async fn buys_and_sells_on_as_many_triggers_as_were_asked_for(_app: Application) -> laravel::Result<()> {
+    // Its average and a calm day agree. Greed doesn't.
+    let greedy = Money {
+        greed: Some(90),
+        ..money()
+    };
+    let asking = |buy_needs| decide(&Rules { buy_needs, ..rules() }, &greedy, &coin());
+    assert_eq!(asking(None).action, Action::Wait);
+    let two = asking(Some(2));
+    assert_eq!(two.action, Action::Buy);
+    assert_eq!(
+        two.reason,
+        "1.5% above its 50-day average. Up 1.0% today, which is normal for it."
+    );
+    // Three of three is the same as all of them.
+    assert_eq!(asking(Some(3)), asking(None));
+    let fearful = Coin {
+        closes: vec![40_000 * SCALE; 20],
+        ..coin()
+    };
+    let none = Rules {
+        buy_needs: Some(1),
+        ..rules()
+    };
+    let no = decide(&none, &greedy, &fearful);
+    assert_eq!(no.reason, "0 of your 3 buy triggers are met. You asked for 1.");
+    // A limit is never one of them.
+    let broke = Money { free: 0, ..money() };
+    assert_eq!(decide(&none, &broke, &coin()).action, Action::Wait);
+
+    let both = Rules {
+        below_average: Some(1),
+        trail: Some(10),
+        take_profit: Some(20),
+        sell_needs: Some(2),
+        ..rules()
+    };
+    let with = |bid: i64, price: i64, peak: i64| {
+        let held = Some(Held {
+            units: SCALE / 4_000,
+            price: price * SCALE,
+            peak: peak * SCALE,
+        });
+        let coin = Coin {
+            bid: bid * SCALE,
+            held,
+            ..coin()
+        };
+        decide(&both, &money(), &coin)
+    };
+    let gained = with(50_000, 40_000, 50_000);
+    assert_eq!(gained.action, Action::Hold);
+    assert_eq!(
+        gained.reason,
+        "It sells if the price falls to £36,800.00, 26.4% below now, or if 2 of your 3 sell triggers are met. Now it \
+         is 1."
+    );
+    let given_back = with(50_000, 40_000, 60_000);
+    assert_eq!(given_back.action, Action::Sell);
+    assert_eq!(
+        given_back.reason,
+        "Down 16.7% from its best price since then. Your limit is 10%. Up 25.0% since it was bought. You asked for 20%."
+    );
+    assert_eq!(given_back.sums.len(), 2);
+    // The stop-loss never waits for another.
+    assert_eq!(with(41_000, 45_000, 45_000).action, Action::Sell);
     Ok(())
 }
 
@@ -878,6 +1016,7 @@ async fn takes_one_coin_at_a_time_and_sells_first(_app: Application) -> laravel:
     let sale = plan::decide(&rules(), &money(), &[ether, falling])?;
     assert_eq!((sale[0].action, sale[1].action), (Action::Wait, Action::Sell));
     assert_eq!(sale[0].reason, "It sells first.");
+    assert!(sale[0].sums.is_empty());
     Ok(())
 }
 
@@ -1596,6 +1735,112 @@ async fn every_setting_knows_which_way_is_safer(_app: Application) -> laravel::R
         ..base.clone()
     };
     assert!(base.is_riskier_as(&without_the_assistant));
+    Ok(())
+}
+
+/// Compares what is called riskier with what the settings really buy and sell, for every price they can tell apart.
+#[test]
+fn counting_triggers_never_hides_a_risk() {
+    let mut seed = 3_u64;
+    let mut random = |most: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) % most) as i64
+    };
+    let mut some = || {
+        let mut level = || Some(random(3)).filter(|level| *level > 0);
+        let levels: [Option<i64>; 7] = std::array::from_fn(|_| level());
+        Rules {
+            above_average: levels[0],
+            dip: levels[1],
+            calm: levels[2],
+            greed: levels[3],
+            below_average: levels[4],
+            trail: levels[5],
+            take_profit: levels[6],
+            buy_needs: Some(random(4)).filter(|needs| *needs > 0),
+            sell_needs: Some(random(3) + 1).filter(|needs| *needs > 1),
+            ..rules()
+        }
+    };
+    let every = |count: u32| {
+        (0..3_i64.pow(count)).map(move |code| (0..count).map(|at| code / 3_i64.pow(at) % 3).collect::<Vec<_>>())
+    };
+    // Two need a high figure and two a low one.
+    let buys = |rules: &Rules, now: &[i64]| {
+        let met = [
+            rules.above_average.map(|level| now[0] >= level),
+            rules.dip.map(|level| now[1] >= level),
+            rules.calm.map(|level| now[2] < level),
+            rules.greed.map(|level| now[3] < level),
+        ];
+        let on: Vec<bool> = met.into_iter().flatten().collect();
+        let needs = rules.buy_needs.map_or(on.len(), |needs| on.len().min(needs as usize));
+        on.iter().filter(|met| **met).count() >= needs
+    };
+    let sells = |rules: &Rules, now: &[i64]| {
+        let levels = [rules.below_average, rules.trail, rules.take_profit];
+        let on: Vec<bool> = levels
+            .iter()
+            .zip(now)
+            .filter_map(|(level, now)| level.map(|level| *now >= level))
+            .collect();
+        let needs = on.len().min(rules.sell_needs.unwrap_or(1) as usize);
+        !on.is_empty() && on.iter().filter(|met| **met).count() >= needs
+    };
+    let no_riskier = |old: &Rules, new: &Rules| {
+        every(4).all(|now| buys(old, &now) || !buys(new, &now))
+            && every(3).all(|now| sells(new, &now) || !sells(old, &now))
+    };
+
+    let (mut safer, mut riskier) = (0, 0);
+    for _ in 0..20_000 {
+        let (old, new) = (some(), some());
+        // It may ask for a code when it needn't, but never leave one out.
+        assert!(old.is_riskier_as(&new) || no_riskier(&old, &new), "{old:?} to {new:?}");
+        let during = old.with_safer_parts_of(&new);
+        assert!(no_riskier(&old, &during), "{old:?} to {new:?} waits with {during:?}");
+        *(if old.is_riskier_as(&new) {
+            &mut riskier
+        } else {
+            &mut safer
+        }) += 1;
+    }
+    assert!(safer > 100 && riskier > 100, "{safer} and {riskier}");
+}
+
+#[laravel::test]
+async fn asking_for_fewer_buy_triggers_needs_a_code_and_a_day(app: Application) -> laravel::Result<()> {
+    let _exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    let fewer = Rules {
+        buy_needs: Some(1),
+        ..rules()
+    };
+    save(&app, &user, &fewer, None).await.assert_invalid(&["code"]);
+    save(&app, &user, &fewer, Some(&code(&user))).await.assert_valid(&[]);
+    assert_eq!(trader_now().await?.rules_now().await?, rules());
+    app.travel(24.hours());
+    assert_eq!(trader_now().await?.rules_now().await?, fewer);
+    save(&app, &user, &rules(), None).await.assert_valid(&[]);
+    assert_eq!(trader_now().await?.rules_now().await?, rules());
+    Ok(())
+}
+
+#[laravel::test]
+async fn suggests_the_currency_with_the_most_cash(app: Application) -> laravel::Result<()> {
+    let exchange = exchange(&app);
+    exchange.with(|kraken| (kraken.pounds, kraken.dollars) = (SCALE, 100 * SCALE));
+    app::trading::portfolio::newest().await?;
+    let user = owner().await?;
+    app.get("/settings/trading")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("mostCash", "USD")
+        .equals("untouched", true);
     Ok(())
 }
 
@@ -3115,6 +3360,29 @@ async fn never_sells_while_kraken_may_still_have_the_other_one(app: Application)
     check_later(&app).await?;
     assert_eq!(exchange.sides(), ["buy", "sell"]);
     assert_eq!(exchange.with(|kraken| kraken.bitcoin), OWN);
+    assert_books_match(&exchange).await
+}
+
+#[laravel::test]
+async fn only_the_stop_loss_waits_there_when_it_takes_two_triggers(app: Application) -> laravel::Result<()> {
+    let two = Rules {
+        take_profit: Some(10),
+        sell_needs: Some(2),
+        ..rules()
+    };
+    let exchange = started(&app, two).await?;
+    trader::tick().await?;
+    assert_eq!(waiting_at(&exchange), [37_168]);
+    for price in [BELOW_AVERAGE, 46_000, 60_000] {
+        exchange.price(price);
+        check_later(&app).await?;
+        assert_eq!(exchange.sides(), ["buy"], "{price}");
+        assert_eq!(waiting_at(&exchange), [37_168], "{price}");
+    }
+    // Up 24% and down 16% from its best.
+    exchange.price(50_000);
+    check_later(&app).await?;
+    assert_eq!(exchange.sides(), ["buy", "sell"]);
     assert_books_match(&exchange).await
 }
 

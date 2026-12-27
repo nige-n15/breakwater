@@ -16,7 +16,6 @@ import { date, pounds, when } from '../format';
 import {
     draftOf,
     follows,
-    limits,
     rulesOf,
     tradingPage,
     withSignals,
@@ -25,7 +24,7 @@ import {
     type Rules,
     type Strategy,
 } from '../trading';
-import { Coins, Level, Stop } from './Trading';
+import { Limits, Stop } from './Trading';
 
 export interface Bot {
     id: number;
@@ -89,6 +88,8 @@ export interface Props {
     /** How many there can be. */
     mostReal: number;
     coins: Choice[];
+    /** The currency with the most free cash, if that is known. */
+    mostCash: string | null;
     /** Coins that live bots trade already. No two can share one. */
     taken: string[];
     strategies: Strategy[];
@@ -368,13 +369,13 @@ export function One({ bot, canChange }: { bot: Bot; canChange: boolean }) {
     );
 }
 
-export function Create({ strategies, coins, rules, real, taken, together, mostReal }: Props) {
+export function Create({ strategies, coins, rules, real, taken, together, mostReal, mostCash }: Props) {
     const { busy, errors, options } = useAction();
     const [simulated, setSimulated] = useState(true);
     const [name, setName] = useState('');
     const [strategy, setStrategy] = useState(strategies[0]?.id);
     const [money, setMoney] = useState('200');
-    const [draft, setDraft] = useState<Draft>(() => draftOf(rules));
+    const [draft, setDraft] = useState<Draft>(() => draftOf(mostCash ? { ...rules, currency: mostCash } : rules));
     const chosen = strategies.find(({ id }) => id === strategy);
     const typed = rulesOf(draft);
     const field = { draft, setDraft, errors, changes: [] };
@@ -497,10 +498,7 @@ export function Create({ strategies, coins, rules, real, taken, together, mostRe
                         />
                     </label>
                     <div className="group">
-                        <Coins {...field} coins={coins} />
-                        {limits.map((one) => (
-                            <Level key={one.key} field={one} {...field} />
-                        ))}
+                        <Limits {...field} coins={coins} mostCash={mostCash} />
                     </div>
                     {all && (
                         <ProtectionCheck
@@ -549,10 +547,7 @@ export function Create({ strategies, coins, rules, real, taken, together, mostRe
                         />
                     </label>
                     <div className="group">
-                        <Coins {...field} coins={free} />
-                        {limits.map((one) => (
-                            <Level key={one.key} field={one} {...field} />
-                        ))}
+                        <Limits {...field} coins={free} mostCash={mostCash} />
                     </div>
                     {Object.entries(errors).map(([key, why]) => (
                         <Problem key={key}>Not added. {why}</Problem>

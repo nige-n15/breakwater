@@ -83,7 +83,7 @@ Built, in `src/trading/trader.rs`. Every five minutes it looks at the coins a pe
 
 | To buy | To sell |
 | --- | --- |
-| Every signal that is on must agree: above its average, a normal day, not too much greed, a dip | Any one is enough: the stop-loss, below its average, a fall from its best price, a big enough gain |
+| Every signal that is on must agree, or as many as the person asked for: above its average, a normal day, not too much greed, a dip | The stop-loss always sells alone. Any one of the others is enough, unless the person asked for two or three together: below its average, a fall from its best price, a big enough gain |
 | Every limit must have room: each buy, each day, each coin, all coins, the bot's loss, what all the bots may lose together, `LIVE_MAX_GBP` | No limit ever stops a sale |
 
 **Several live bots.** Up to six, each with its own strategy, coins, amounts and switch. The first is always there, and the others are added on the Bots page.

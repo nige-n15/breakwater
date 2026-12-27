@@ -147,6 +147,9 @@ pub struct Rules {
     pub wait_hours: i64,
     /// Whether the assistant may hold back a buy.
     pub second_look: bool,
+    /// How many of the four above, from `above_average` to `greed`, must agree. All that are on when it is `None`.
+    #[validate(between(1, 3), label = "number of buy triggers")]
+    pub buy_needs: Option<i64>,
 
     /// Sells this percent below the average.
     #[validate(between(0, 50), label = "distance below the average")]
@@ -157,6 +160,9 @@ pub struct Rules {
     /// Sells this percent above what it paid.
     #[validate(between(1, 200), label = "gain")]
     pub take_profit: Option<i64>,
+    /// How many of these three must agree. Any one is enough when it is `None`. The stop-loss always sells alone.
+    #[validate(between(2, 3), label = "number of sell triggers")]
+    pub sell_needs: Option<i64>,
 }
 
 impl Trader {
@@ -331,14 +337,58 @@ impl Rules {
             below_average: Some(1),
             trail: None,
             take_profit: None,
+            buy_needs: None,
+            sell_needs: None,
         }
+    }
+
+    /// How many buy triggers are on.
+    pub fn buy_triggers(&self) -> i64 {
+        on(&[self.above_average, self.calm, self.dip, self.greed])
+    }
+
+    /// How many buy triggers must be met. With fewer on than were asked for, all of them.
+    pub fn buys_at(&self) -> i64 {
+        self.buy_needs
+            .map_or(self.buy_triggers(), |needs| needs.min(self.buy_triggers()))
+    }
+
+    /// How many sell triggers are on, besides the stop-loss.
+    pub fn sell_triggers(&self) -> i64 {
+        on(&[self.below_average, self.trail, self.take_profit])
+    }
+
+    /// How many sell triggers must be met, besides the stop-loss.
+    pub fn sells_at(&self) -> i64 {
+        self.sell_needs.unwrap_or(1).min(self.sell_triggers())
+    }
+
+    /// These rules with only what sells without any other trigger. Kraken can wait for one price but not for two
+    /// things at once, so nothing else may wait there.
+    pub fn selling_alone(&self) -> Rules {
+        let mut alone = self.clone();
+        if self.sells_at() > 1 {
+            (alone.below_average, alone.trail, alone.take_profit) = (None, None, None);
+        }
+
+        alone
     }
 
     /// These rules with every change in `new` that makes them safer: buying less, or selling sooner.
     pub fn with_safer_parts_of(&self, new: &Rules) -> Rules {
-        // A signal that is off stops nothing, so any level is safer.
-        let lower = |one: Option<i64>, two: Option<i64>| one.into_iter().chain(two).min();
-        let higher = |one: Option<i64>, two: Option<i64>| one.max(two);
+        // Turned round where lower is stricter, so higher always is.
+        let buys = |one: &Rules| {
+            [
+                one.above_average,
+                one.dip,
+                one.calm.map(|to| -to),
+                one.greed.map(|to| -to),
+            ]
+        };
+        let sells = |one: &Rules| [one.below_average, one.trail, one.take_profit].map(|level| level.map(|to| -to));
+        let ([above_average, dip, calm, greed], buy_needs) = safer_buys(self, new, buys(self), buys(new));
+        let ([below_average, trail, take_profit], sell_needs) = safer_sells(self, new, sells(self), sells(new));
+        let back = |level: Option<i64>| level.map(|to| -to);
 
         Rules {
             // Neither way is safer for these two, so they always wait.
@@ -357,15 +407,17 @@ impl Rules {
             most_a_day: self.most_a_day.min(new.most_a_day),
             stop_loss: self.stop_loss.min(new.stop_loss),
             max_loss: self.max_loss.min(new.max_loss),
-            above_average: higher(self.above_average, new.above_average),
-            calm: lower(self.calm, new.calm),
-            dip: higher(self.dip, new.dip),
-            greed: lower(self.greed, new.greed),
+            above_average,
+            calm: back(calm),
+            dip,
+            greed: back(greed),
             wait_hours: self.wait_hours.max(new.wait_hours),
             second_look: self.second_look || new.second_look,
-            below_average: lower(self.below_average, new.below_average),
-            trail: lower(self.trail, new.trail),
-            take_profit: lower(self.take_profit, new.take_profit),
+            below_average: back(below_average),
+            trail: back(trail),
+            take_profit: back(take_profit),
+            buy_needs,
+            sell_needs,
         }
     }
 
@@ -386,4 +438,72 @@ impl Rules {
     pub fn is_riskier_as(&self, new: &Rules) -> bool {
         self.with_safer_parts_of(new) != *new
     }
+}
+
+type Triggers<const N: usize> = ([Option<i64>; N], Option<i64>);
+
+fn on(triggers: &[Option<i64>]) -> i64 {
+    triggers.iter().flatten().count() as i64
+}
+
+/// How many are on in the first and off in the second.
+fn only_in(one: &[Option<i64>], two: &[Option<i64>]) -> i64 {
+    one.iter()
+        .zip(two)
+        .filter(|(one, two)| one.is_some() && two.is_none())
+        .count() as i64
+}
+
+/// Whether every trigger that is on in both is at least as strict in `new`.
+fn stricter(old: &[Option<i64>], new: &[Option<i64>]) -> bool {
+    old.iter()
+        .zip(new)
+        .all(|pair| !matches!(pair, (Some(old), Some(new)) if new < old))
+}
+
+/// The first ones, each as strict as the stricter of the two where both are on.
+fn tightened<const N: usize>(old: [Option<i64>; N], new: [Option<i64>; N]) -> [Option<i64>; N] {
+    std::array::from_fn(|at| old[at].map(|level| level.max(new[at].unwrap_or(level))))
+}
+
+/// Buy triggers that never buy when the `old` ones wouldn't.
+///
+/// Met triggers that only `new` has don't help the old ones. The new ones are safer when enough are left after taking
+/// those away.
+fn safer_buys(from: &Rules, to: &Rules, old: [Option<i64>; 4], new: [Option<i64>; 4]) -> Triggers<4> {
+    if stricter(&old, &new) && to.buys_at() - only_in(&new, &old) >= from.buys_at() {
+        return (new, to.buy_needs);
+    }
+    if from.buy_needs.or(to.buy_needs).is_none() {
+        // One that is off stops nothing, so any level is safer.
+        return (std::array::from_fn(|at| old[at].max(new[at])), None);
+    }
+    let same = only_in(&old, &new) + only_in(&new, &old) == 0;
+    let needs = if same && to.buys_at() > from.buys_at() {
+        to.buy_needs
+    } else {
+        from.buy_needs
+    };
+
+    (tightened(old, new), needs)
+}
+
+/// Sell triggers that always sell when the `old` ones would.
+fn safer_sells(from: &Rules, to: &Rules, old: [Option<i64>; 3], new: [Option<i64>; 3]) -> Triggers<3> {
+    let never = from.sell_triggers() == 0;
+    let enough = to.sell_triggers() > 0 && from.sells_at() - only_in(&old, &new) >= to.sells_at();
+    if never || (stricter(&old, &new) && enough) {
+        return (new, to.sell_needs);
+    }
+    if from.sell_needs.or(to.sell_needs).is_none() {
+        return (std::array::from_fn(|at| old[at].max(new[at])), None);
+    }
+    let same = only_in(&old, &new) + only_in(&new, &old) == 0;
+    let needs = if same && to.sells_at() < from.sells_at() {
+        to.sell_needs
+    } else {
+        from.sell_needs
+    };
+
+    (tightened(old, new), needs)
 }

@@ -27,6 +27,8 @@ pub struct Signals {
     pub below_average: Option<i64>,
     pub trail: Option<i64>,
     pub take_profit: Option<i64>,
+    pub buy_needs: Option<i64>,
+    pub sell_needs: Option<i64>,
 }
 
 impl Strategy {
@@ -48,6 +50,8 @@ impl Rules {
             below_average: self.below_average,
             trail: self.trail,
             take_profit: self.take_profit,
+            buy_needs: self.buy_needs,
+            sell_needs: self.sell_needs,
         }
     }
 
@@ -65,6 +69,8 @@ impl Rules {
             below_average: signals.below_average,
             trail: signals.trail,
             take_profit: signals.take_profit,
+            buy_needs: signals.buy_needs,
+            sell_needs: signals.sell_needs,
             ..self.clone()
         }
     }

@@ -25,6 +25,8 @@ never be reached.
 - trail: sells after a fall of this many percent from its best price, so a gain isn't all given back. It should be \
 wider than an ordinary day's move.
 - At least one of take_profit and trail should be on, or nothing takes a gain.
+- sell_triggers_needed: how many of take_profit, trail and the average must be met together. When it is more than 1, \
+only the stop-loss sells alone and waits on Kraken, so a gain can be given back while it waits for the others.
 - max_loss: pounds it may lose in total before it stops buying. It should be a few bad trades, not one.
 - biggest_buy: pounds for one buy.
 
@@ -82,6 +84,7 @@ pub async fn look(rules: &Rules, coins: &[Coin], plans: &[Plan], findings: &[Fin
             "take_profit": rules.take_profit,
             "trail": rules.trail,
             "sells_this_percent_below_its_average": rules.below_average,
+            "sell_triggers_needed": rules.sells_at(),
             "max_loss": rules.max_loss,
             "biggest_buy": rules.biggest_buy,
             "most_a_day": rules.most_a_day,

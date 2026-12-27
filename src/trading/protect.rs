@@ -21,6 +21,8 @@ pub struct Plan {
     pub profit: Option<Exit>,
     /// Percent below its best price at which it sells, when it follows the price up.
     pub trail: Option<i64>,
+    /// How many sell triggers it takes, when one isn't enough. The two above are then `None`.
+    pub together: Option<i64>,
     pub break_even: String,
 }
 
@@ -35,6 +37,8 @@ pub fn plan(rules: &Rules, coin: &Coin, fee_bps: i64) -> Option<Plan> {
     if coin.ask <= 0 {
         return None;
     }
+    let together = Some(rules.sells_at()).filter(|needs| *needs > 1);
+    let rules = &rules.selling_alone();
     let show = |bps: i128| {
         let price = (i128::from(coin.ask) * bps / WHOLE) as i64;
         money(price, &coin.currency, coin.decimals)
@@ -59,6 +63,7 @@ pub fn plan(rules: &Rules, coin: &Coin, fee_bps: i64) -> Option<Plan> {
             amount: pounds(result(rise)),
         }),
         trail: rules.trail,
+        together,
         break_even: show(WHOLE + i128::from(super::sense::break_even_bps(fee_bps))),
     })
 }

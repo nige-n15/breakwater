@@ -45,7 +45,7 @@ const fn signal(name: &'static str, means: &'static str, range: (f64, f64), safe
 }
 
 /// Every setting but the coins, the currency and the second look.
-pub const SETTINGS: [Setting; 15] = [
+pub const SETTINGS: [Setting; 17] = [
     limit(
         "biggest_buy",
         "The most one buy may spend, in pounds. It has at most one open trade in each coin, so this is also the \
@@ -135,6 +135,19 @@ pub const SETTINGS: [Setting; 15] = [
         (1.0, 200.0),
         "on and lower, though that gives up larger gains",
     ),
+    signal(
+        "buy_needs",
+        "How many of above_average, calm, greed and dip must be met to buy. Off means all that are on",
+        (1.0, 3.0),
+        "off, or higher, which buys less",
+    ),
+    signal(
+        "sell_needs",
+        "How many of below_average, trail and take_profit must be met together to sell. Off means any one. The \
+         stop-loss always sells alone, and with this on, only the stop-loss waits on Kraken",
+        (2.0, 3.0),
+        "off, which sells sooner",
+    ),
 ];
 
 /// One setting and its new value.
@@ -205,8 +218,8 @@ pub async fn look_at_trading_settings(assistant: &Assistant) -> laravel::Result<
                 "means": "You look at each buy first and may hold it back for four hours", "safer": "on",
             },
         ],
-        "to_buy": "Every signal for buying that is on must agree. At least one must stay on.",
-        "to_sell": "Any one signal for selling is enough.",
+        "to_buy": "Every signal for buying that is on must agree, unless buy_needs asks for fewer. At least one must stay on.",
+        "to_sell": "Any one signal for selling is enough, unless sell_needs asks for more.",
         "riskier_changes": "Once it has been switched on for the first time, a change that takes more risk needs a \
                             code from their phone and starts 24 hours after saving. Safer changes start at once.",
         "saved_but_not_started_yet": trader.waiting().map(|(_, at)| json!({ "starts": time(at) })),
@@ -230,7 +243,7 @@ pub async fn look_at_trading_settings(assistant: &Assistant) -> laravel::Result<
 /// past can't show what comes next, so never pick a value because it did best here.
 #[ai::tool]
 pub async fn try_trading_settings(
-    #[validate(min_items = 1, max_items = 18)] changes: Vec<NewValue>,
+    #[validate(min_items = 1, max_items = 20)] changes: Vec<NewValue>,
 ) -> laravel::Result<Value> {
     let trader = Trader::current().await?;
     let now = trader.asked().await?;
@@ -271,7 +284,7 @@ pub async fn try_trading_settings(
 #[ai::tool(sequential)]
 pub async fn suggest_trading_settings(
     assistant: &Assistant,
-    #[validate(min_items = 1, max_items = 18)] changes: Vec<Suggested>,
+    #[validate(min_items = 1, max_items = 20)] changes: Vec<Suggested>,
 ) -> laravel::Result<Value> {
     if !assistant.can_trade {
         return Err(laravel::abort_with(

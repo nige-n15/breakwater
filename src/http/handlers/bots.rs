@@ -9,7 +9,7 @@ use laravel::validation::invalid;
 use serde::Serialize;
 
 use super::past_prices::unavailable;
-use super::trading::{Choice, check, choices};
+use super::trading::{self, Choice, check, choices};
 use crate::models::{Bot, BotPosition, BotTrade, LiveLimit, Position, Rules, Strategy, Trader, User};
 use crate::trading::markets::money;
 use crate::trading::verdict::{Answer, Verdict};
@@ -51,6 +51,7 @@ struct BotView {
     value: f64,
     since: i64,
     checked: Option<i64>,
+    rules: Rules,
     coins: Vec<Choice>,
     holding: Vec<String>,
     test: Verdict,
@@ -78,8 +79,11 @@ struct Real {
     on: bool,
     lost_out: bool,
     strategy: Option<String>,
+    /// The ones in force now.
+    rules: Rules,
     coins: Vec<Choice>,
     holding: Vec<String>,
+    trades: Vec<trading::Done>,
     /// Pounds made or lost on closed trades. `None` until it is first switched on.
     made: Option<f64>,
 }
@@ -113,9 +117,12 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
     let held = Position::query().order_by(Position::id).get().await?;
     let mut real = Vec::new();
     for one in Trader::live().await? {
+        let rules = one.rules_now().await?;
         real.push(Real {
             strategy: name(one.strategy_id),
-            coins: one.asked().await?.coins.into_iter().map(Choice::from).collect(),
+            coins: rules.coins.iter().cloned().map(Choice::from).collect(),
+            rules,
+            trades: trading::latest(one.id).await?,
             holding: held
                 .iter()
                 .filter(|held| held.trader_id == one.id)
@@ -245,6 +252,7 @@ async fn view(bot: Bot, strategies: &[Strategy]) -> laravel::Result<BotView> {
 
     Ok(BotView {
         id: bot.id,
+        rules: strategy.map_or_else(|| bot.rules.clone(), |one| bot.rules_with(one)),
         strategy: strategy.map(|one| one.name.clone()).unwrap_or_default(),
         strategy_id: bot.strategy_id,
         changed: strategy.is_some_and(|one| one.signals != bot.tested),

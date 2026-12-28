@@ -1,16 +1,18 @@
 import { Link, router } from '@inertiajs/react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { useAction } from '../action';
-import { coinTone, type Colours } from '../colours';
-import { Coin } from '../components/Account';
+import type { Colours } from '../colours';
 import CheckKraken from '../components/CheckKraken';
 import CodeInput from '../components/CodeInput';
+import Facts, { type Fact } from '../components/Facts';
 import Icon from '../components/Icon';
 import Problem, { Hitch } from '../components/Problem';
 import { ProtectionCheck, useProtection } from '../components/Protection';
 import SettingsPage from '../components/SettingsPage';
 import Summary from '../components/Summary';
+import Trades, { type Trade } from '../components/Trades';
+import Triggers from '../components/Triggers';
 import VerdictOnPast, { type Verdict } from '../components/Verdict';
 import { date, pounds, when } from '../format';
 import {
@@ -44,15 +46,9 @@ export interface Bot {
     test: Verdict;
     /** Whether its strategy has changed since the test. */
     changed: boolean;
-    trades: {
-        id: number;
-        time: number;
-        side: string;
-        coin: string;
-        name: string;
-        amount: string;
-        why: string;
-    }[];
+    /** What it follows now. */
+    rules: Rules;
+    trades: Trade[];
 }
 
 /** A bot that trades real money. Its settings are on the Trading page. */
@@ -66,6 +62,9 @@ export interface LiveBot {
     holding: string[];
     /** Pounds made or lost on closed trades. Null until it is first switched on. */
     made: number | null;
+    /** The settings in force now. */
+    rules: Rules;
+    trades: Trade[];
 }
 
 /** What they share. */
@@ -98,6 +97,7 @@ export interface Props {
 
 export default function Bots(props: Props) {
     const { colours, canChange, bots, real, together } = props;
+    const [adding, setAdding] = useState(false);
 
     return (
         <SettingsPage colours={colours} current="/settings/bots">
@@ -110,13 +110,29 @@ export default function Bots(props: Props) {
                 </CheckKraken>
             )}
             {(real.length > 1 || together.maxLoss !== null) && <All {...props} />}
-            {real.map((bot) => (
-                <Live key={bot.id} bot={bot} halted={together.halted !== null} canChange={canChange} />
-            ))}
-            {bots.map((bot) => (
-                <One key={bot.id} bot={bot} canChange={canChange} />
-            ))}
-            {canChange && <Create key={`${bots.length} ${real.length}`} {...props} />}
+            <section className="panel" aria-labelledby="bots">
+                <header className="actions bots-bar">
+                    <h2 id="bots">
+                        <Icon shape="robot" />
+                        Your bots
+                    </h2>
+                    {canChange && (
+                        <button type="button" className="button" onClick={() => setAdding(true)}>
+                            <Icon shape="add" />
+                            New bot
+                        </button>
+                    )}
+                </header>
+                <div className="bot-list">
+                    {real.map((bot) => (
+                        <Live key={bot.id} bot={bot} halted={together.halted !== null} canChange={canChange} />
+                    ))}
+                    {bots.map((bot) => (
+                        <One key={bot.id} bot={bot} canChange={canChange} />
+                    ))}
+                </div>
+            </section>
+            {canChange && adding && <NewBot {...props} onClose={() => setAdding(false)} />}
         </SettingsPage>
     );
 }
@@ -215,36 +231,113 @@ export function All({
     );
 }
 
+/** One bot, folded to its name, its money and its strategy. Trouble shows without opening it. */
+function Card({
+    name,
+    real,
+    strategy,
+    trouble,
+    rules,
+    trades,
+    facts,
+    children,
+}: {
+    name: string;
+    real: boolean;
+    strategy: string;
+    /** A word or two, such as "Halted". */
+    trouble: string | null;
+    rules: Rules;
+    trades: Trade[];
+    facts: Fact[];
+    children: ReactNode;
+}) {
+    return (
+        <details className={real ? 'bot' : 'bot practice-bot'}>
+            <summary>
+                <Icon shape="robot" />
+                <h3>{name}</h3>
+                <span className={real ? 'money real' : 'money'}>
+                    <Icon shape={real ? 'real' : 'practice'} />
+                    {real ? 'Real' : 'Practice'}
+                </span>
+                <span className="follows">
+                    <Icon shape="decide" />
+                    {strategy}
+                </span>
+                {trouble && (
+                    <span className="trouble">
+                        <Icon shape="warning" />
+                        {trouble}
+                    </span>
+                )}
+                <Icon shape="open" />
+            </summary>
+            <div className="inside">
+                <Facts facts={facts} />
+                <Triggers signals={rules} />
+                <section>
+                    <h3>
+                        <Icon shape="limit" />
+                        Its limits
+                    </h3>
+                    <Facts
+                        facts={[
+                            { icon: 'buy', name: 'Each order', value: `£${rules.biggest_buy}` },
+                            { icon: 'clock', name: 'In 24 hours', value: `£${rules.most_a_day}` },
+                            { icon: 'shield', name: 'Loss limit', value: `£${rules.max_loss}` },
+                            { icon: 'pounds', name: 'Kept as cash', value: `${100 - rules.most_in_coins}%` },
+                            { icon: 'share', name: 'In one coin', value: `${rules.most_in_one}%` },
+                        ]}
+                    />
+                </section>
+                <section>
+                    <h3>
+                        <Icon shape="history" />
+                        Its trades
+                    </h3>
+                    {trades.length > 0 ? <Trades trades={trades} /> : <p className="note">None yet.</p>}
+                </section>
+                {children}
+            </div>
+        </details>
+    );
+}
+
+const names = (coins: Choice[]) => coins.map(({ name }) => name).join(', ') || 'None';
+
 export function Live({ bot, halted, canChange }: { bot: LiveBot; halted: boolean; canChange: boolean }) {
     const { busy, problem, options } = useAction();
-    const { id, name, on, lostOut, strategy, coins, holding, made } = bot;
+    const { id, name, on, lostOut, strategy, coins, holding, made, rules, trades } = bot;
 
     return (
-        <section className="panel strategy" aria-labelledby={`live-${id}`}>
-            <header className="actions">
-                <h2 id={`live-${id}`}>
-                    <Icon shape="robot" />
-                    {name}
-                </h2>
-                <p>
-                    <Icon shape="real" />
-                    Real money. <b>{halted ? 'Halted' : on ? 'On' : 'Off'}</b>
-                </p>
-            </header>
+        <Card
+            name={name}
+            real
+            strategy={strategy ?? 'Its own settings'}
+            trouble={halted ? 'Halted' : lostOut ? 'Reached its loss limit' : null}
+            rules={rules}
+            trades={trades}
+            facts={[
+                { icon: 'off', name: 'Now', value: halted ? 'Halted' : on ? 'On' : 'Off' },
+                ...(made === null
+                    ? []
+                    : [
+                          {
+                              icon: made < 0 ? ('falling' as const) : ('rising' as const),
+                              name: made < 0 ? 'Lost, after fees' : 'Made, after fees',
+                              value: (
+                                  <span className={made > 0 ? 'rose' : made < 0 ? 'fell' : undefined}>
+                                      {pounds(Math.abs(made))}
+                                  </span>
+                              ),
+                          },
+                      ]),
+                { icon: 'coins', name: 'Coins', value: names(coins) },
+                { icon: 'pot', name: 'Holding', value: holding.join(', ') || 'Nothing' },
+            ]}
+        >
             {lostOut && <Problem alert={false}>It reached its own loss limit, so it stopped buying.</Problem>}
-            {made !== null && made !== 0 && (
-                <p>
-                    <b className={made > 0 ? 'rose' : 'fell'}>
-                        {made > 0 ? 'Made' : 'Lost'} {pounds(Math.abs(made))}
-                    </b>{' '}
-                    on finished trades, after fees.
-                </p>
-            )}
-            <p>
-                {holding.length > 0 && `Holding ${holding.join(', ')}. `}
-                {strategy ? `Follows ${strategy}` : 'Has settings of its own'}, trading{' '}
-                {coins.map(({ name }) => name).join(', ')}.
-            </p>
             {problem && <Problem>{problem}</Problem>}
             <div className="actions">
                 <Link className="quiet" href={tradingPage(id)}>
@@ -268,7 +361,7 @@ export function Live({ bot, halted, canChange }: { bot: LiveBot; halted: boolean
                     </details>
                 )}
             </div>
-        </section>
+        </Card>
     );
 }
 
@@ -278,34 +371,40 @@ export function One({ bot, canChange }: { bot: Bot; canChange: boolean }) {
     const change = Math.round((bot.value - bot.start) * 100) / 100;
 
     return (
-        <section className="panel strategy practice-bot" aria-labelledby={`bot-${bot.id}`}>
-            <header className="actions">
-                <h2 id={`bot-${bot.id}`}>
-                    <Icon shape="robot" />
-                    {bot.name}
-                </h2>
-                <p>
-                    <Icon shape="practice" />
-                    Practice money
-                </p>
-            </header>
+        <Card
+            name={bot.name}
+            real={false}
+            strategy={bot.strategy}
+            trouble={bot.lostOut ? 'Reached its loss limit' : bot.problem ? "Last check didn't finish" : null}
+            rules={bot.rules}
+            trades={bot.trades}
+            facts={[
+                {
+                    icon: 'off',
+                    name: 'Now',
+                    value: bot.lostOut ? 'Stopped buying' : bot.buying ? 'On' : 'Paused, only sells',
+                },
+                { icon: 'practice', name: 'Worth', value: pounds(bot.value) },
+                {
+                    icon: change < 0 ? 'falling' : 'rising',
+                    name: `Since ${date(bot.since)}`,
+                    value:
+                        change === 0 ? (
+                            'Level'
+                        ) : (
+                            <span className={change > 0 ? 'rose' : 'fell'}>
+                                {change > 0 ? 'Up' : 'Down'} {pounds(Math.abs(change))}
+                            </span>
+                        ),
+                },
+                { icon: 'coins', name: 'Coins', value: names(bot.coins) },
+                { icon: 'pot', name: 'Holding', value: bot.holding.join(', ') || 'Nothing' },
+            ]}
+        >
             {bot.lostOut && <Problem alert={false}>It reached its loss limit, so it stopped buying.</Problem>}
             {bot.problem && <Problem alert={false}>The last check didn&apos;t finish. {bot.problem}</Problem>}
-            <p>
-                <b>{pounds(bot.value)}</b>{' '}
-                <span className={change > 0 ? 'rose' : change < 0 ? 'fell' : undefined}>
-                    {change === 0
-                        ? 'Level with where it started'
-                        : `${change > 0 ? 'Up' : 'Down'} ${pounds(Math.abs(change))} since ${date(bot.since)}`}
-                </span>
-            </p>
-            <p>
-                {bot.holding.length > 0 ? `Holding ${bot.holding.join(', ')}. ` : 'All in cash. '}
-                {!bot.buying && !bot.lostOut && 'Paused, so it only sells. '}
-                Follows {bot.strategy}, trading {bot.coins.map(({ name }) => name).join(', ')}.
-            </p>
             {bot.test.answer === 'lost_money' && <Hitch>{bot.test.summary}</Hitch>}
-            {bot.changed && <p className="note">Its strategy has changed since the test below.</p>}
+            {bot.changed && <p className="note">Its strategy has changed since its test on past prices.</p>}
             <div className="actions">
                 <details className="drop">
                     <Summary icon="history">Its test on past prices</Summary>
@@ -313,24 +412,6 @@ export function One({ bot, canChange }: { bot: Bot; canChange: boolean }) {
                         <VerdictOnPast verdict={bot.test} />
                     </div>
                 </details>
-                {bot.trades.length > 0 && (
-                    <details className="drop">
-                        <Summary icon="receipt">What it has done</Summary>
-                        <ul className="cards">
-                            {bot.trades.map(({ id, time, side, coin, name, amount, why }) => (
-                                <li key={id} style={coinTone(coin)}>
-                                    <p className="what">
-                                        <Coin code={coin} />
-                                        {side === 'buy' ? 'Bought' : 'Sold'} {amount} of {name}
-                                    </p>
-                                    <p className="note">
-                                        {date(time)}, {when(time, { hour: '2-digit', minute: '2-digit' })}. {why}
-                                    </p>
-                                </li>
-                            ))}
-                        </ul>
-                    </details>
-                )}
                 {canChange && (
                     <>
                         {!bot.lostOut && (
@@ -365,11 +446,43 @@ export function One({ bot, canChange }: { bot: Bot; canChange: boolean }) {
                 )}
             </div>
             {problem && <Problem>{problem}</Problem>}
-        </section>
+        </Card>
     );
 }
 
-export function Create({ strategies, coins, rules, real, taken, together, mostReal, mostCash }: Props) {
+/** The form in a window of its own. It starts empty each time, and Escape closes it. */
+function NewBot({ onClose, ...props }: Props & { onClose: () => void }) {
+    const dialog = useRef<HTMLDialogElement>(null);
+    useEffect(() => dialog.current?.showModal(), []);
+
+    return (
+        <dialog ref={dialog} className="window" aria-labelledby="new-bot" onClose={onClose}>
+            <header className="actions">
+                <h2 id="new-bot">
+                    <Icon shape="robot" />
+                    New bot
+                </h2>
+                <button type="button" className="plain" onClick={() => dialog.current?.close()}>
+                    <Icon shape="no" />
+                    Close
+                </button>
+            </header>
+            <Create {...props} onAdded={() => dialog.current?.close()} />
+        </dialog>
+    );
+}
+
+export function Create({
+    strategies,
+    coins,
+    rules,
+    real,
+    taken,
+    together,
+    mostReal,
+    mostCash,
+    onAdded,
+}: Props & { onAdded: () => void }) {
     const { busy, errors, options } = useAction();
     const [simulated, setSimulated] = useState(true);
     const [name, setName] = useState('');
@@ -416,13 +529,17 @@ export function Create({ strategies, coins, rules, real, taken, together, mostRe
 
     return (
         <form
-            className="panel new-bot"
+            className="new-bot"
             aria-labelledby="new-bot"
             onSubmit={(event) => {
                 event.preventDefault();
                 if (!simulated) {
                     if (typed) {
-                        router.post('/settings/live-bots', { name, strategy, rules: { ...typed } }, options);
+                        router.post(
+                            '/settings/live-bots',
+                            { name, strategy, rules: { ...typed } },
+                            { ...options, onSuccess: onAdded },
+                        );
                     }
                 } else if (all && !protection.checked) {
                     protection.ask();
@@ -432,6 +549,7 @@ export function Create({ strategies, coins, rules, real, taken, together, mostRe
                         { name, strategy, pounds: Number(money), rules: all, anyway: lost },
                         {
                             ...options,
+                            onSuccess: onAdded,
                             onError: (errors) => {
                                 options.onError(errors);
                                 setRefused(errors.lost ? asking : null);
@@ -441,10 +559,6 @@ export function Create({ strategies, coins, rules, real, taken, together, mostRe
                 }
             }}
         >
-            <h2 id="new-bot">
-                <Icon shape="robot" />
-                New bot
-            </h2>
             <fieldset className="choices">
                 <legend>What it trades with</legend>
                 <label>
@@ -513,7 +627,7 @@ export function Create({ strategies, coins, rules, real, taken, together, mostRe
                     {Object.entries(errors).map(([key, why]) => (
                         <Problem key={key}>Not started. {why}</Problem>
                     ))}
-                    <p>It is tried on past prices first, and you are told if it would have lost money.</p>
+                    <p className="note">It is tried on past prices before it starts.</p>
                     <button className="button" disabled={busy || protection.asking || !all}>
                         <Icon shape="play" />
                         {protection.asking

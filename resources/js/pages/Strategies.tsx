@@ -10,10 +10,10 @@ import { useOutlook } from '../components/NextCheck';
 import Problem, { Hitch } from '../components/Problem';
 import SettingsPage from '../components/SettingsPage';
 import Summary from '../components/Summary';
+import Triggers from '../components/Triggers';
 import Warnings from '../components/Warnings';
 import { when } from '../format';
 import {
-    describe,
     differences,
     draftOf,
     rulesOf,
@@ -336,7 +336,6 @@ export function One({
 }) {
     const { busy, problem, options } = useAction();
     const [name, setName] = useState(strategy.name);
-    const { buys, buysWhen, sells, sellsWhen, average } = describe(strategy);
     const url = `/settings/strategies/${strategy.id}`;
     const live = using.length > 0;
     const starts = using.flatMap(({ waiting }) => waiting ?? []);
@@ -364,11 +363,7 @@ export function One({
                     {past.stopped !== null && ' It reached your loss limit and stopped buying.'}
                 </p>
             )}
-            <div className="terms-of">
-                <Terms title={buysWhen} terms={buys} />
-                <Terms title={sellsWhen} terms={sells} />
-                <Terms title="The average" terms={average} />
-            </div>
+            <Triggers signals={strategy.signals} />
             <Warnings findings={findings} same={same} />
             {problem && <Problem>{problem}</Problem>}
             {canChange && live && (
@@ -438,18 +433,5 @@ export function One({
                 </div>
             )}
         </section>
-    );
-}
-
-function Terms({ title, terms }: { title: string; terms: string[] }) {
-    return (
-        <div>
-            <h3>{title}</h3>
-            <ul>
-                {terms.map((term) => (
-                    <li key={term}>{term}</li>
-                ))}
-            </ul>
-        </div>
     );
 }

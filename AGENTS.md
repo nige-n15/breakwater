@@ -12,6 +12,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - `src/console/mod.rs` — Commands. Accounts are only ever created here.
 - `resources/js/pages/` — React pages, written for a 68-year-old reader: plain English, problems first, few words. Main text is 16px, chat bubbles are 15px and nothing is under 13px.
 - `resources/js/components/Icon.tsx` — Every icon, from Phosphor's duotone set, named by what it means here. Add new ones here and don't mix in another set. Never leave an icon to explain itself: put words beside it. Figures against a limit use `Compare.tsx`: a short label, the two figures and a sign, and a bubble saying where they come from. `plan.rs` writes them all.
+- `resources/js/components/Triggers.tsx` — The small pictures of when a strategy buys and sells. The Strategies page and each open bot share them, and their words come from `describe` in `trading.ts`.
 - `resources/css/app.css` — One layout with two looks. Light and dark differ only in the lists at the top and the few rules that name a theme, so nothing moves between them. Check both when you change a page.
 - `resources/js/theme.ts` — Whether this device shows light or dark. It is kept in the browser, not on the account.
 - `resources/js/colours.ts` — The starting colours, and what keeps text readable on any others. Each person's choices are on their `users` row and edited at `/settings/appearance`. Green, red and the warnings are fixed.

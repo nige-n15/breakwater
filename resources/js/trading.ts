@@ -103,7 +103,7 @@ export const limits: Field[] = [
         unit: '£',
         min: 1,
         max: 10_000,
-        help: 'The most you are happy to lose. Then it stops buying. A sudden drop can take you past it.',
+        help: 'The most you are happy to lose. Then it stops buying.',
     },
     {
         key: 'most_in_coins',
@@ -299,9 +299,9 @@ export function signalsFrom(loss: number): Signals {
 
 /** Ready-made strategies, each named after its stop-loss in percent. */
 export const styles = [
-    { name: 'Careful', loss: 5 },
-    { name: 'Balanced', loss: 8 },
-    { name: 'Bold', loss: 12 },
+    { name: 'Careful', loss: 5, about: 'Small losses, but sells more often.' },
+    { name: 'Balanced', loss: 8, about: 'Some room for the price to move.' },
+    { name: 'Bold', loss: 12, about: 'Waits for bigger gains, and risks bigger losses.' },
 ];
 
 /**
@@ -422,22 +422,57 @@ export function differences(before: Rules, after: Rules, coins: Choice[]): Diffe
 export const show = (level: number, unit: Field['unit']) =>
     unit === '£' ? `£${level.toLocaleString('en-GB')}` : `${level}${unit}`;
 
+/** One reason to buy or sell, in the fewest words that say it. */
+export interface Trigger {
+    key: 'above_average' | 'calm' | 'greed' | 'dip' | 'stop_loss' | 'take_profit' | 'trail' | 'below_average';
+    name: string;
+    level: number;
+    value: string;
+    about: string;
+}
+
 /** What a strategy does, leaving out what is switched off. */
-export function describe({ signals }: Strategy) {
-    const each = (list: Field[]) =>
-        list.flatMap(({ key, label, unit }) => {
-            const level = signals[key as keyof Signals] as number | null;
-            return level === null ? [] : [`${label}: ${show(level / scale(key), unit)}`];
+export function describe(signals: Signals) {
+    const days = `its ${signals.average_days}-day average`;
+    const from = (away: number, side: string) => (away === 0 ? side : `${away}% ${side.toLowerCase()}`);
+    const words: Record<Trigger['key'], (level: number) => [name: string, value: string, about: string]> = {
+        above_average: (level) => ['Climbing', from(level, 'Above'), days],
+        calm: (level) => ['Calm day', `Under ${level / 10}×`, 'its usual daily move'],
+        greed: (level) => ['Not greedy', `${level} or less`, 'Fear & Greed Index'],
+        dip: (level) => ['On a dip', `${level}% below`, 'its 30-day high'],
+        stop_loss: (level) => ['Stop-loss', `Down ${level}%`, 'on what it paid'],
+        take_profit: (level) => ['Take-profit', `Up ${level}%`, 'on what it paid'],
+        trail: (level) => ['Trailing stop', `Drops ${level}%`, 'from its best price'],
+        below_average: (level) => ['Falling', from(level, 'Below'), days],
+    };
+    const each = (keys: Trigger['key'][]) =>
+        keys.flatMap((key): Trigger[] => {
+            const level = signals[key];
+            if (level === null) {
+                return [];
+            }
+            const [name, value, about] = words[key](level);
+            return [{ key, name, level, value, about }];
         });
-    const look = signals.second_look ? ['The assistant can hold back a buy'] : [];
-    const on = (which: Needs) => triggers[which].filter(({ key }) => signals[key as keyof Signals] !== null).length;
-    const count = (which: Needs) => usual(which, signals[which], on(which));
-    const [buy, sell] = [count('buy_needs'), count('sell_needs')];
+    const buys = each(['above_average', 'dip', 'calm', 'greed']);
+    const sells = each(['stop_loss', 'take_profit', 'trail', 'below_average']);
+    const buy = usual('buy_needs', signals.buy_needs, buys.length);
+    const sell = usual('sell_needs', signals.sell_needs, sells.length - 1);
+
     return {
-        buysWhen: buy === null ? 'Buys when all agree' : `Buys when any ${buy} of ${on('buy_needs')} agree`,
-        sellsWhen: sell === null ? 'Sells for any one' : `Sells at the stop-loss, or for any ${sell} of the others`,
-        buys: [...each(buying), ...look],
-        sells: each(selling),
-        average: each([average]),
+        buysWhen:
+            buys.length === 0
+                ? 'No buy triggers are on'
+                : buys.length === 1
+                  ? 'Buys when this is true'
+                  : `Buys when ${buy === null ? 'all' : `any ${buy}`} of these are true`,
+        sellsWhen:
+            sells.length === 1
+                ? 'Sells when this happens'
+                : sell === null
+                  ? 'Sells as soon as one of these happens'
+                  : `Sells at the stop-loss, or when any ${sell} of the others happen`,
+        buys,
+        sells,
     };
 }

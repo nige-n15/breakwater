@@ -371,7 +371,7 @@ summary {
 summary::-webkit-details-marker {
     display: none;
 }
-summary .icon:last-child {
+summary > .icon:last-child {
     width: 0.9em;
     height: 0.9em;
     margin: 0 0 0 0.4em;
@@ -1952,33 +1952,19 @@ figcaption .note {
     padding-block: 0.6rem;
     border-top: 1px solid var(--line);
 }
-.amounts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1.5rem;
-    width: 100%;
-}
-.amounts > div {
-    flex: 1 0 auto;
-    display: grid;
-    gap: 0.25rem;
-    border: 0;
-}
-.amounts dt {
-    max-width: none;
-}
-.amounts dd {
-    font-size: 1.35rem;
-    text-align: left;
-    font-weight: 600;
-}
 .worked-out ul {
     display: grid;
     gap: 0.4rem;
     line-height: 1.35;
 }
-.group > .plain {
+.group > .advanced {
     justify-self: start;
+    gap: 0.1rem 0.4rem;
+    margin-top: 0.7rem;
+}
+.group > .triggers {
+    padding-block: 0.8rem 0.5rem;
+    border-top: 1px solid var(--line);
 }
 .unused .amount {
     opacity: 0.85;
@@ -2052,27 +2038,6 @@ figcaption .note {
     border-color: var(--tone-line);
     background: color-mix(in srgb, var(--tone) 9%, var(--panel));
 }
-.styles label {
-    flex: 1;
-    flex-wrap: wrap;
-    justify-content: center;
-    padding-block: 0.75rem;
-    font-weight: 600;
-}
-.styles label:has(:checked) {
-    border-color: var(--main-line);
-    background: var(--chosen);
-}
-.styles input {
-    accent-color: var(--button);
-}
-.styles label .note {
-    flex-basis: 100%;
-    text-align: center;
-    font-size: 1.25rem;
-    font-weight: 600;
-    color: var(--ink);
-}
 .choices .badge {
     width: 1.6rem;
     height: 1.6rem;
@@ -2084,6 +2049,39 @@ figcaption .note {
 .choices > p {
     width: 100%;
     font-size: 0.875rem;
+}
+/* Three ready-made strategies to pick from. */
+.choices.styles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+    gap: 0.6rem;
+    padding-bottom: 0.9rem;
+    border: 0;
+}
+.choices.styles label {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    gap: 0.15rem 0.6rem;
+    padding: 0.8rem 0.9rem;
+    border-radius: var(--soft);
+    font-weight: 600;
+    cursor: pointer;
+}
+.choices.styles label:has(:checked) {
+    border-color: var(--main-line);
+    background: var(--chosen);
+    box-shadow: 0 0 0 1px var(--main-line);
+}
+.choices.styles label > span {
+    grid-column: 2;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.35;
+}
+.choices.styles label > .note {
+    margin-bottom: 0.25rem;
+    font-weight: 400;
 }
 .waiting {
     display: grid;
@@ -2228,10 +2226,10 @@ figcaption .note {
 .past .card {
     grid-template-columns: minmax(0, 1fr) auto;
 }
-.automatic-orders .card > .end {
+.trades .card > time.end {
     grid-row: 1;
 }
-.automatic-orders .card > p {
+.trades .card > time.end ~ p {
     grid-column: 2 / -1;
 }
 :is(.how, .release) ul,
@@ -2260,14 +2258,6 @@ figcaption .note {
         scrollbar-width: thin;
     }
 }
-@media (min-width: 80rem) {
-    .strategy-form .levels {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-    }
-    .strategy-form .group:nth-child(1) {
-        grid-column: 1 / -1;
-    }
-}
 
 /* Strategies: named sets of the settings above */
 .status select {
@@ -2287,12 +2277,99 @@ figcaption .note {
     width: 100%;
     margin-top: 0.3rem;
 }
-.terms-of {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+/* Short figures, each under its name */
+.facts {
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem 1.5rem;
 }
-.terms-of li {
+.facts > div {
+    display: block;
+    padding: 0;
+    border: 0;
+}
+.facts dt {
+    max-width: none;
+    color: var(--quiet);
+    font-size: 0.875rem;
+}
+.facts dd {
+    text-align: left;
+}
+
+/* When a strategy trades: a small picture of the price for each reason */
+.triggers {
+    display: grid;
+    gap: 1rem 2rem;
+}
+@media (min-width: 62rem) {
+    .triggers {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+.scenes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(8.75rem, 100%), 1fr));
+    gap: 0.5rem;
+    margin-top: 0.4rem;
+}
+.scenes li {
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--soft);
+    background: var(--panel);
+    line-height: 1.3;
+}
+.scenes li > p:first-of-type {
+    margin-top: 0.35rem;
+    color: var(--quiet);
+    font-size: 0.875rem;
+}
+.scenes .note {
+    display: block;
+    font-size: 0.875rem;
+}
+.scene {
+    display: block;
+    width: 6rem;
+    height: 2.5rem;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.scene .mark {
+    stroke: var(--edge);
+    stroke-dasharray: 3 4;
+}
+.scene .mark.whole {
+    stroke: var(--line);
+    stroke-dasharray: none;
+    stroke-width: 4;
+}
+.scene .price {
+    stroke: var(--main-line);
+    stroke-width: 2;
+}
+.scene .whole + .price {
+    stroke-width: 4;
+    stroke-linecap: butt;
+}
+.scene circle {
+    stroke: var(--panel);
+    stroke-width: 1.5;
+}
+.scene .good {
+    fill: var(--up);
+}
+.scene .bad {
+    fill: var(--down);
+}
+.always {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 1.25rem;
+    margin-top: 0.5rem;
+    color: var(--quiet);
     font-size: 0.9375rem;
 }
 
@@ -2311,19 +2388,31 @@ figcaption .note {
     justify-items: start;
     gap: 0.6rem;
 }
-.protection dl > div {
-    display: grid;
-    grid-template-columns: 8rem minmax(0, 1fr);
-    gap: 0.75rem;
-    padding-block: 0.3rem;
+.protection {
+    width: 100%;
+    max-width: 40rem;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+    line-height: 1.3;
 }
-.protection dt {
-    max-width: none;
-    font-weight: 500;
-    white-space: nowrap;
-}
-.protection dd {
+.protection caption {
+    padding-bottom: 0.2rem;
+    font-size: 0.875rem;
     text-align: left;
+}
+.protection :is(th, td) {
+    padding: 0.3rem 0.6rem 0.3rem 0;
+    border-top: 1px solid var(--line);
+    font-weight: 500;
+    text-align: left;
+    vertical-align: top;
+}
+.protection thead th {
+    border: 0;
+}
+.protection small {
+    display: block;
+    font-size: 0.8125rem;
 }
 .drop .past .card {
     grid-template-columns: minmax(6.5rem, 1fr) minmax(0, 1.4fr);
@@ -2333,14 +2422,131 @@ figcaption .note {
     grid-row: auto;
 }
 
-/* Practice bots */
+/* Bots: a card each, which opens across the whole width */
+.bots-bar {
+    justify-content: space-between;
+}
+.bot-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+    gap: 0.6rem;
+    margin-top: 0.6rem;
+}
+.bot {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--soft);
+}
+.bot[open] {
+    grid-column: 1 / -1;
+}
 .practice-bot {
     background: var(--sand);
+}
+.bot > summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 0.2rem 0.5rem;
+    padding: 0.8rem 0.9rem;
+    border-radius: var(--soft);
+}
+.bot > summary:hover {
+    background: color-mix(in srgb, var(--raised) 55%, transparent);
+}
+.bot > summary > .icon:first-child {
+    width: 1.75rem;
+    height: 1.75rem;
+    margin: 0;
+}
+.bot > summary > .icon:last-child {
+    grid-area: 1 / 4;
+}
+.bot > summary h3 {
+    overflow-wrap: anywhere;
+}
+.bot > summary > :is(.follows, .trouble) {
+    grid-column: 2 / -1;
+    overflow-wrap: anywhere;
+}
+.bot .follows {
+    color: var(--quiet);
+    font-weight: 400;
+}
+.bot .trouble {
+    color: var(--down);
+}
+.bot .money {
+    padding: 0.1rem 0.6rem 0.1rem 0.45rem;
+    border: 1px solid var(--edge);
+    border-radius: 99px;
+    font-size: 0.875rem;
+}
+.bot .money.real {
+    border-color: var(--main-line);
+    background: var(--button);
+    color: var(--button-text);
+}
+.bot .inside {
+    display: grid;
+    gap: 1.1rem;
+    padding: 0.9rem;
+    border-top: 1px solid var(--line);
+}
+.bot .inside h3 + .facts {
+    margin-top: 0.3rem;
+}
+
+/* A window over the page */
+.window {
+    width: min(42rem, 100vw - 1.5rem);
+    max-width: none;
+    max-height: calc(100dvh - 1.5rem);
+    margin: auto;
+    padding: 0 var(--pad) 1rem;
+    overflow-y: auto;
+    border: 1px solid var(--edge);
+    border-radius: var(--round);
+    background: var(--panel);
+    box-shadow: var(--shadow);
+    color: var(--ink);
+}
+.window.wide {
+    width: min(64rem, 100vw - 1.5rem);
+}
+.window .group {
+    padding: 0;
+    box-shadow: none;
+}
+.window > footer {
+    margin-top: 1rem;
+}
+.details {
+    display: grid;
+    gap: 1.25rem 2.5rem;
+}
+@media (min-width: 62rem) {
+    .details {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+.window::backdrop {
+    background: rgb(12 20 26 / 55%);
+}
+.window > header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    justify-content: space-between;
+    padding-block: 0.75rem 0.5rem;
+    background: var(--panel);
 }
 .new-bot {
     display: grid;
     justify-items: start;
     gap: 0.9rem;
+}
+.new-bot > .choices:first-child {
+    border: 0;
 }
 .new-bot > label > :is(select, input) {
     display: block;
@@ -2659,11 +2865,6 @@ figcaption .note {
     .quotes .name {
         flex-wrap: wrap;
     }
-    .styles label {
-        padding-inline: 0.25rem;
-        gap: 0.25rem;
-        font-size: 0.9375rem;
-    }
     :is(.chart > header, .chart-tools) {
         gap: 0.35rem 0.75rem;
     }
@@ -2739,7 +2940,7 @@ figcaption .note {
     .level .toggle ~ :is(.amount, .note) {
         grid-row: 2;
     }
-    .automatic-orders .card > .end {
+    .trades .card > time.end {
         grid-area: 2 / 2;
         text-align: left;
     }

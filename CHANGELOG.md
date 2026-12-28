@@ -2,7 +2,7 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
-## 0.24.0 - 2026-12-28 - A clearer view of your money
+## 0.25.0 - 2026-12-28 - A clearer view of your money
 
 ### Changed
 
@@ -10,6 +10,21 @@ The "What's new" page shows this file, newest first. Each heading is a version, 
 - Your watched coins sit above the chart.
 - See how much of your Kraken balance is in cash and how much is in coins.
 - Dark mode uses indigo. Light mode uses white panels and blue buttons.
+
+## 0.24.0 - 2026-12-28 - Simpler bots and strategies
+
+### Added
+
+- Each reason to buy or sell on the Strategies page has a small picture of what the price does.
+- Open a bot to see when it buys and sells, its limits and its latest trades.
+
+### Changed
+
+- Careful, Balanced and Bold are now three big choices at the top of a new strategy, each showing where it takes profit and where it stops a loss.
+- A new strategy shows pictures of all its buy and sell triggers as you make it. Press "Advanced" to change any of them in a window of their own.
+- The Bots page shows a card for each bot, with its name, its strategy and whether its money is real or practice.
+- Press "New bot" to open the form in a window of its own.
+- What an order could make or lose is now one small table, and the settings worked out for you are a short row of figures.
 
 ## 0.23.0 - 2026-12-28 - Pick a style and an amount
 

@@ -120,7 +120,11 @@ export default function Trading(props: Props) {
     const saved = JSON.stringify(asked);
 
     return (
-        <SettingsPage colours={colours} current="/settings/trading">
+        <SettingsPage
+            colours={colours}
+            current="/settings/trading"
+            ask={<Ask canChange={canChange} draft={question} />}
+        >
             {props.bots.length > 1 && <Which bot={props.bot} bots={props.bots} />}
             <Status {...props}>
                 <button className="quiet help-choosing" onClick={() => setQuestion({ text: helpChoosing })}>
@@ -132,7 +136,6 @@ export default function Trading(props: Props) {
             <Change key={`${props.bot} ${saved} ${suggestion?.id}`} {...props} asked={asked} saved={saved} />
             {orders.length > 0 && <Orders orders={orders} />}
             <HowItWorks cap={props.cap} />
-            <Ask canChange={canChange} draft={question} />
         </SettingsPage>
     );
 }
@@ -180,6 +183,10 @@ function Status({ children, ...props }: Props & { children: ReactNode }) {
                     It can&apos;t buy until LIVE_MAX_GBP, the most it may ever use, is set in Coolify.
                 </Problem>
             )}
+            <span className="money real">
+                <Icon shape="real" />
+                Real money
+            </span>
             <p className={halted ? 'state halted' : buying ? 'state automatic' : 'state'}>
                 <Icon shape={icon} />
                 {words}
@@ -251,7 +258,10 @@ export function Stop({ bot, buying, holding }: { bot?: number; buying: boolean; 
     const { busy, problem, options } = useAction();
     const all = bot === undefined;
     const stop = (hand_over: boolean) =>
-        router.delete('/automatic-trading', { ...options, data: all ? { hand_over } : { bot, hand_over } });
+        router.delete('/automatic-trading', {
+            ...options,
+            data: all ? { hand_over } : { bot, hand_over },
+        });
 
     return (
         <>
@@ -386,7 +396,12 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                             <section className="waiting" aria-labelledby="waiting">
                                 <h2 id="waiting">
                                     <Icon shape="waiting" />
-                                    Starts {when(waiting.at, { weekday: 'long', hour: '2-digit', minute: '2-digit' })}
+                                    Starts{' '}
+                                    {when(waiting.at, {
+                                        weekday: 'long',
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                    })}
                                 </h2>
                                 <Changes changes={differences(rules, waiting.rules, coins)} />
                                 {canChange && (
@@ -413,11 +428,12 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                         </div>
                     )}
                     <fieldset className="levels" disabled={!canChange || saving}>
-                        <Group icon="limit" title="Your limits" note="It never buys past any of these.">
+                        <Group icon="limit" title="Spending limits" note="It never buys past any of these.">
                             <Limits
                                 {...field}
                                 coins={coins}
                                 mostCash={props.mostCash}
+                                cap={props.cap}
                                 loss={levelOf(draft, 'stop_loss')}
                             />
                         </Group>
@@ -567,9 +583,9 @@ export function SignalLevels({ onStyle, ...field }: Editing & { onStyle?: (name:
 
     return (
         <>
-            <Group icon="shield" title="Your stop-loss" note={leads ? 'The one number to choose.' : 'Always on.'}>
+            <Group icon="shield" title="Trading style" note="Your stop-loss is always on.">
                 <fieldset className="choices styles">
-                    <legend>Pick a style, or type your own number</legend>
+                    <legend>Pick a stop-loss or type your own number</legend>
                     {styles.map(({ name, loss }) => (
                         <label key={name}>
                             <input
@@ -577,7 +593,10 @@ export function SignalLevels({ onStyle, ...field }: Editing & { onStyle?: (name:
                                 name="style"
                                 checked={leads && levelOf(draft, 'stop_loss') === loss}
                                 onChange={() => {
-                                    settle({ ...draft, levels: { ...draft.levels, stop_loss: String(loss) } });
+                                    settle({
+                                        ...draft,
+                                        levels: { ...draft.levels, stop_loss: String(loss) },
+                                    });
                                     onStyle?.(name);
                                 }}
                             />
@@ -853,6 +872,7 @@ export function HowMany({ which, draft, setDraft, errors, changes }: Editing & {
 
 /** Coins, currency and amounts. The amounts follow from the loss limit until someone changes one by hand. */
 export function Limits({
+    cap,
     coins,
     mostCash,
     loss,
@@ -860,6 +880,7 @@ export function Limits({
 }: Editing & {
     coins: Choice[];
     mostCash: string | null;
+    cap?: number | null;
     /** The stop-loss that goes with them, in percent. Null while it is half typed. */
     loss: number | null;
 }) {
@@ -877,19 +898,28 @@ export function Limits({
             <Level field={lossLimit} {...field} setDraft={lead} />
             {leads ? (
                 <div className="worked-out" aria-live="polite">
-                    <p>Worked out from that:</p>
-                    <ul>
-                        <li>
-                            Spends up to <b>£{levels.biggest_buy}</b> on each order, and <b>£{levels.most_a_day}</b> in
-                            24 hours.
-                        </li>
-                        {limit !== null && loss !== null && (
-                            <li>
-                                It takes about <b>{lossesToReach(limit, Number(levels.biggest_buy), loss)}</b> losing
-                                trades in a row to lose £{limit}.
-                            </li>
+                    <dl className="amounts">
+                        <div>
+                            <dt>Max order</dt>
+                            <dd>£{levels.biggest_buy}</dd>
+                        </div>
+                        <div>
+                            <dt>Max in 24 hours</dt>
+                            <dd>£{levels.most_a_day}</dd>
+                        </div>
+                        {cap != null && (
+                            <div>
+                                <dt>Ceiling for all live bots</dt>
+                                <dd>{pounds(cap)}</dd>
+                            </div>
                         )}
-                    </ul>
+                    </dl>
+                    {limit !== null && loss !== null && (
+                        <p>
+                            It takes about <b>{lossesToReach(limit, Number(levels.biggest_buy), loss)}</b> losing trades
+                            in a row to lose £{limit}.
+                        </p>
+                    )}
                     {!shown && (
                         <p className="note">
                             It also keeps at least {100 - Number(levels.most_in_coins)}% of your account as cash, and
@@ -933,7 +963,10 @@ function Fiat({ draft, setDraft }: Editing) {
                     aria-describedby="fiat-help"
                     value={rest(draft.levels.most_in_coins)}
                     onChange={(event) =>
-                        setDraft({ ...draft, levels: { ...draft.levels, most_in_coins: rest(event.target.value) } })
+                        setDraft({
+                            ...draft,
+                            levels: { ...draft.levels, most_in_coins: rest(event.target.value) },
+                        })
                     }
                 />
                 <span>%</span>

@@ -9,13 +9,11 @@ export default function SubPage({
     colours,
     icon,
     title,
-    tabs,
     children,
 }: {
     colours: Colours | null;
     icon: Shape;
     title: string;
-    tabs?: ReactNode;
     children: ReactNode;
 }) {
     return (
@@ -26,7 +24,6 @@ export default function SubPage({
                     <Icon shape={icon} />
                     {title}
                 </h1>
-                {tabs}
                 <Link className="plain" href="/">
                     <Icon shape="back" />
                     Back

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { type MarketData, type Quote, usePolled } from '../markets';
 import type { KrakenAccount } from './Account';
@@ -36,7 +36,6 @@ export default function Desk({
     const { currency, coins } = watch;
     const [chosen, setChosen] = useState(coins[0]);
     const [interval, setInterval] = useState(60);
-    const middle = useRef<HTMLDivElement>(null);
     const code = coins.includes(chosen) ? chosen : coins[0];
     const list = usePolled<{ quotes: Quote[] }>('/watchlist', `${currency}:${coins.join()}`);
     const quote = list.data?.quotes.find((quote) => quote.code === code) ?? null;
@@ -47,16 +46,6 @@ export default function Desk({
     );
     const here = (one: { code: string; quote: string }) => one.code === code && one.quote === currency;
 
-    const choose = (code: string) => {
-        setChosen(code);
-        // On a phone the list is far below the chart.
-        const box = middle.current?.getBoundingClientRect();
-        if (box && (box.bottom < 0 || box.top < 0)) {
-            const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            middle.current?.scrollIntoView({ behavior: still ? 'auto' : 'smooth' });
-        }
-    };
-
     return (
         <div className="desk">
             <Watchlist
@@ -65,9 +54,9 @@ export default function Desk({
                 problem={list.problem}
                 chosen={code}
                 canChange={canChange}
-                onChoose={choose}
+                onChoose={setChosen}
             />
-            <div className="middle" ref={middle}>
+            <div className="middle">
                 <Chart
                     code={code}
                     quote={quote}

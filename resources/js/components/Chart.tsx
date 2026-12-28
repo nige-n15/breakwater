@@ -8,6 +8,7 @@ import {
     type IPriceLine,
     type ISeriesApi,
     type ISeriesMarkersPluginApi,
+    LineSeries,
     LineStyle,
     type SeriesMarker,
     type Time,
@@ -43,30 +44,30 @@ const FONT = "'Spline Sans', sans-serif";
 /** To go with app.css. The reds are red enough not to be taken for orange. */
 const themes = {
     light: {
-        ink: '#22323d',
-        quiet: '#55656f',
-        grid: '#e9eef1',
+        ink: '#162941',
+        quiet: '#51637c',
+        grid: '#e5eaf3',
         up: '#12a07a',
         down: '#b81f45',
-        own: '#22323d',
+        own: '#162941',
         /** For words on an order's label. */
         label: '#ffffff',
     },
     dark: {
-        ink: '#a3b1bb',
-        quiet: '#a3b1bb',
-        grid: '#26303a',
-        up: '#58c79c',
-        down: '#ee6a78',
+        ink: '#c2badd',
+        quiet: '#c2badd',
+        grid: '#40375f',
+        up: '#68d6b4',
+        down: '#ff95a0',
         own: '#ffd34d',
-        label: '#161c22',
+        label: '#110e22',
     },
 };
 
 interface Drawn {
     colours: (typeof themes)[Theme];
     chart: IChartApi;
-    candles: ISeriesApi<'Candlestick'>;
+    series: ISeriesApi<'Candlestick' | 'Line'>;
     volume: ISeriesApi<'Histogram'>;
     marks: ISeriesMarkersPluginApi<Time>;
     lines: IPriceLine[];
@@ -102,6 +103,7 @@ export default function Chart({
     const drawn = useRef<Drawn>(null);
     const [pointed, setPointed] = useState<number | null>(null);
     const theme = useTheme();
+    const [line, setLine] = useState(false);
     const name = quote?.name ?? ticker(code);
     const missing = quote?.available === false;
     const candles = market?.candles ?? [];
@@ -114,7 +116,7 @@ export default function Chart({
         if (!box.current) {
             return;
         }
-        const made = draw(box.current, themes[theme], setPointed);
+        const made = draw(box.current, themes[theme], setPointed, line);
         drawn.current = made;
         // Drawn before the typeface arrives, the figures would keep the wrong one.
         void document.fonts
@@ -125,25 +127,28 @@ export default function Chart({
             drawn.current = null;
             made.chart.remove();
         };
-    }, [theme]);
+    }, [theme, line]);
 
     useEffect(() => {
         if (drawn.current) {
             fill(drawn.current, key, interval, market);
         }
-    }, [key, interval, market, theme]);
+    }, [key, interval, market, theme, line]);
 
     useEffect(() => {
         if (drawn.current) {
             annotate(drawn.current, orders, marks(trades, market?.candles ?? [], themes[theme].own));
         }
-    }, [orders, trades, market, theme]);
+    }, [orders, trades, market, theme, line]);
 
     const zoom = (times: number) => {
         const scale = drawn.current?.chart.timeScale();
         const range = scale?.getVisibleLogicalRange();
         if (scale && range) {
-            scale.setVisibleLogicalRange({ from: range.to - (range.to - range.from) * times, to: range.to });
+            scale.setVisibleLogicalRange({
+                from: range.to - (range.to - range.from) * times,
+                to: range.to,
+            });
         }
     };
 
@@ -156,6 +161,14 @@ export default function Chart({
                         {name} <small>in {currencyName(currency)}</small>
                     </span>
                 </h2>
+                <div className="switch chart-style" role="group" aria-label="Chart style">
+                    <button aria-pressed={line} onClick={() => setLine(true)}>
+                        Line
+                    </button>
+                    <button aria-pressed={!line} onClick={() => setLine(false)}>
+                        Candles
+                    </button>
+                </div>
                 {quote?.price != null && (
                     <p className="now">
                         <b>{show(quote.price)}</b>
@@ -171,42 +184,6 @@ export default function Chart({
                         {show(quote.high)}
                     </p>
                 )}
-                <div className="chart-tools">
-                    <div className="switch" role="group" aria-label="Time each candle covers">
-                        {intervals.map((one) => (
-                            <button
-                                key={one.minutes}
-                                aria-pressed={one.minutes === interval}
-                                onClick={() => onInterval(one.minutes)}
-                            >
-                                {one.name}
-                            </button>
-                        ))}
-                    </div>
-                    <div className="switch zoom" role="group" aria-label="Zoom">
-                        <button aria-label="Zoom out" onClick={() => zoom(1.5)}>
-                            <Icon shape="zoomOut" />
-                        </button>
-                        <button aria-label="Zoom in" onClick={() => zoom(1 / 1.5)}>
-                            <Icon shape="zoomIn" />
-                        </button>
-                        <button onClick={() => drawn.current?.chart.timeScale().scrollToRealTime()}>
-                            <Icon shape="latest" />
-                            Latest
-                        </button>
-                    </div>
-                    <details className="guide">
-                        <Summary icon="help">How to read this</Summary>
-                        <ul>
-                            <li>Each candle is {intervals.find((one) => one.minutes === interval)?.each}.</li>
-                            <li>Hollow green: the price rose. Solid red: it fell.</li>
-                            <li>Thin lines: the highest and lowest prices.</li>
-                            <li>Bars along the bottom: how much was traded.</li>
-                            <li>Dashed lines: your waiting orders.</li>
-                            <li>Arrows: your trades. “Auto” ones happened by themselves.</li>
-                        </ul>
-                    </details>
-                </div>
             </header>
             {problem && <Hitch role="status">{problem}</Hitch>}
             <div className="plot">
@@ -228,6 +205,51 @@ export default function Chart({
                         {!missing && (problem ? 'The chart will come back when the prices do.' : 'Drawing the chart…')}
                     </p>
                 )}
+            </div>
+            <div className="chart-tools">
+                <div className="switch" role="group" aria-label="Time per interval">
+                    {intervals.map((one) => (
+                        <button
+                            key={one.minutes}
+                            aria-pressed={one.minutes === interval}
+                            onClick={() => onInterval(one.minutes)}
+                        >
+                            {one.name}
+                        </button>
+                    ))}
+                </div>
+                <div className="switch zoom" role="group" aria-label="Zoom">
+                    <button aria-label="Zoom out" onClick={() => zoom(1.5)}>
+                        <Icon shape="zoomOut" />
+                    </button>
+                    <button aria-label="Zoom in" onClick={() => zoom(1 / 1.5)}>
+                        <Icon shape="zoomIn" />
+                    </button>
+                    <button onClick={() => drawn.current?.chart.timeScale().scrollToRealTime()}>
+                        <Icon shape="latest" />
+                        Latest
+                    </button>
+                </div>
+                <details className="guide">
+                    <Summary icon="help">How to read this</Summary>
+                    <ul>
+                        <li>
+                            Each {line ? 'point' : 'candle'} covers{' '}
+                            {intervals.find((one) => one.minutes === interval)?.each}.
+                        </li>
+                        {line ? (
+                            <li>The line joins the closing prices.</li>
+                        ) : (
+                            <>
+                                <li>Hollow green: the price rose. Solid red: it fell.</li>
+                                <li>Thin lines: the highest and lowest prices.</li>
+                            </>
+                        )}
+                        <li>Bars along the bottom: how much was traded.</li>
+                        <li>Dashed lines: your waiting orders.</li>
+                        <li>Arrows: your trades. “Auto” ones happened by themselves.</li>
+                    </ul>
+                </details>
             </div>
         </section>
     );
@@ -299,7 +321,7 @@ export function lineTitle({ side, kind }: Pick<OpenOrder, 'side' | 'kind'>) {
     return kind.startsWith('take-profit') ? `${what}: take profit` : what;
 }
 
-function draw(box: HTMLElement, colours: Drawn['colours'], point: (time: number | null) => void): Drawn {
+function draw(box: HTMLElement, colours: Drawn['colours'], point: (time: number | null) => void, line: boolean): Drawn {
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const chart = createChart(box, {
         autoSize: true,
@@ -319,20 +341,30 @@ function draw(box: HTMLElement, colours: Drawn['colours'], point: (time: number 
             horzLine: { labelBackgroundColor: colours.ink },
         },
         // The wheel and an up-down swipe must keep scrolling the page.
-        handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+        handleScroll: {
+            mouseWheel: false,
+            pressedMouseMove: true,
+            horzTouchDrag: true,
+            vertTouchDrag: false,
+        },
         handleScale: { mouseWheel: false },
         kineticScroll: { touch: !still, mouse: false },
     });
-    const candles = chart.addSeries(CandlestickSeries, {
-        // A hollow candle has no colour of its own to give the latest price's label.
-        priceLineColor: colours.ink,
-        upColor: 'transparent',
-        borderUpColor: colours.up,
-        wickUpColor: colours.up,
-        downColor: colours.down,
-        borderDownColor: colours.down,
-        wickDownColor: colours.down,
-    });
+    const series = line
+        ? chart.addSeries(LineSeries, {
+              color: getComputedStyle(box).getPropertyValue('--main-text'),
+              lineWidth: 3,
+          })
+        : chart.addSeries(CandlestickSeries, {
+              // A hollow candle has no colour of its own to give the latest price's label.
+              priceLineColor: colours.ink,
+              upColor: 'transparent',
+              borderUpColor: colours.up,
+              wickUpColor: colours.up,
+              downColor: colours.down,
+              borderDownColor: colours.down,
+              wickDownColor: colours.down,
+          });
     const volume = chart.addSeries(HistogramSeries, {
         priceScaleId: 'volume',
         priceFormat: { type: 'volume' },
@@ -340,21 +372,21 @@ function draw(box: HTMLElement, colours: Drawn['colours'], point: (time: number 
         priceLineVisible: false,
     });
     volume.priceScale().applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
-    candles.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 0.2 } });
+    series.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 0.2 } });
 
     const drawn: Drawn = {
         colours,
         chart,
-        candles,
+        series,
         volume,
-        marks: createSeriesMarkers(candles, []),
+        marks: createSeriesMarkers(series, []),
         lines: [],
         orders: [],
         interval: 60,
         key: '',
         newest: 0,
     };
-    candles.applyOptions({
+    series.applyOptions({
         // Makes room for orders near the candles. Far ones would squash everything flat.
         autoscaleInfoProvider: (
             original: () => { priceRange: { minValue: number; maxValue: number } | null } | null,
@@ -365,7 +397,10 @@ function draw(box: HTMLElement, colours: Drawn['colours'], point: (time: number 
             }
             const { minValue: low, maxValue: high } = info.priceRange;
             const near = drawn.orders.filter((order) => order > low - (high - low) && order < high + (high - low));
-            return { ...info, priceRange: { minValue: Math.min(low, ...near), maxValue: Math.max(high, ...near) } };
+            return {
+                ...info,
+                priceRange: { minValue: Math.min(low, ...near), maxValue: Math.max(high, ...near) },
+            };
         },
     });
     chart.applyOptions({
@@ -393,9 +428,16 @@ function draw(box: HTMLElement, colours: Drawn['colours'], point: (time: number 
 }
 
 function fill(drawn: Drawn, key: string, interval: number, market: MarketData | null) {
-    const { colours, chart, candles, volume } = drawn;
+    const { colours, chart, series, volume } = drawn;
     const rows = market?.candles ?? [];
-    const bar = ([time, open, high, low, close]: Candle) => ({ time: time as UTCTimestamp, open, high, low, close });
+    const bar = ([time, open, high, low, close]: Candle) => ({
+        time: time as UTCTimestamp,
+        value: close,
+        open,
+        high,
+        low,
+        close,
+    });
     const amount = ([time, open, , , close, value]: Candle) => ({
         time: time as UTCTimestamp,
         value,
@@ -404,7 +446,7 @@ function fill(drawn: Drawn, key: string, interval: number, market: MarketData | 
     // Adding only what is new leaves the view where the person put it.
     if (drawn.key === key && drawn.newest && rows.length) {
         for (const row of rows.filter(([time]) => time >= drawn.newest)) {
-            candles.update(bar(row));
+            series.update(bar(row));
             volume.update(amount(row));
         }
         drawn.newest = Math.max(drawn.newest, rows[rows.length - 1][0]);
@@ -415,30 +457,33 @@ function fill(drawn: Drawn, key: string, interval: number, market: MarketData | 
     drawn.newest = rows.at(-1)?.[0] ?? 0;
     const precision = market?.decimals ?? 2;
     const digits = { minimumFractionDigits: precision, maximumFractionDigits: precision };
-    candles.applyOptions({
+    series.applyOptions({
         priceFormat: {
             type: 'custom',
             minMove: 1 / 10 ** precision,
             formatter: (value: number) => value.toLocaleString('en-GB', digits),
         },
     });
-    candles.setData(rows.map(bar));
+    series.setData(rows.map(bar));
     volume.setData(rows.map(amount));
     if (rows.length) {
-        candles.priceScale().applyOptions({ autoScale: true });
-        const view = Math.round(chart.chartElement().clientWidth / ROOM);
-        chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, rows.length - view), to: rows.length + EDGE });
+        series.priceScale().applyOptions({ autoScale: true });
+        const view = Math.round((chart.chartElement().clientWidth || 600) / ROOM);
+        chart.timeScale().setVisibleLogicalRange({
+            from: Math.max(0, rows.length - view),
+            to: rows.length + EDGE,
+        });
     }
 }
 
 function annotate(drawn: Drawn, orders: OpenOrder[], own: SeriesMarker<Time>[]) {
-    const { colours, candles, lines } = drawn;
-    lines.forEach((line) => candles.removePriceLine(line));
+    const { colours, series, lines } = drawn;
+    lines.forEach((line) => series.removePriceLine(line));
     const priced = orders.filter((order) => order.price !== null);
     drawn.orders = priced.map((order) => order.price ?? 0);
     const color = getComputedStyle(drawn.chart.chartElement()).getPropertyValue('--main-text');
     drawn.lines = priced.map((order) =>
-        candles.createPriceLine({
+        series.createPriceLine({
             price: order.price ?? 0,
             color,
             lineWidth: 1,

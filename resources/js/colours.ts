@@ -2,8 +2,8 @@ import type { CSSProperties } from 'react';
 
 /** What everyone starts with. The coins stay apart for colour-blind readers. */
 export const original = {
-    main: '#0a6cff',
-    accent: '#ff6200',
+    main: '#3155b2',
+    accent: '#3155b2',
     cash: '#0a6cff',
     bitcoin: '#ff6200',
     ethereum: '#6a11cb',
@@ -13,8 +13,8 @@ export const original = {
 export type Colours = typeof original;
 
 /** `--raised` in app.css when it is dark, then light. Whatever shows up on these shows up on the rest. */
-const DARK = '#2b3640';
-const LIGHT = '#e4ecf0';
+const DARK = '#362c62';
+const LIGHT = '#e5edff';
 /** The least contrast that is easy to read, and the least that makes a line or a dot easy to see. */
 const READABLE = 4.5;
 const VISIBLE = 3;
@@ -70,6 +70,12 @@ export function palette(chosen: Colours | null = null) {
             ]),
         ),
         '--main-text-on-light': darken(colours.main),
+        '--main-on-dark': colours.main === original.main ? '#c4b5ff' : lighten(colours.main),
+        '--accent-on-dark': colours.accent === original.accent ? '#c4b5ff' : lighten(colours.accent),
+        '--button-dark': colours.main === original.main ? '#bba8ff' : colours.main,
+        '--button-text-dark': colours.main === original.main ? '#201344' : textOn(colours.main),
+        '--ask-dark': colours.accent === original.accent ? '#bba8ff' : colours.accent,
+        '--ask-text-dark': colours.accent === original.accent ? '#201344' : textOn(colours.accent),
     } as CSSProperties;
 }
 
@@ -89,4 +95,5 @@ export const tone = (name: keyof Colours) =>
     }) as CSSProperties;
 
 /** One colour for each coin, wherever it appears. The rest share one. */
+export const coinColour = (code: string) => `var(--${coins[code] ?? 'other'}-line)`;
 export const coinTone = (code: string) => tone(coins[code] ?? 'other');

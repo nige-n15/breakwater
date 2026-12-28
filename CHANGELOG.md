@@ -2,6 +2,15 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.24.0 - 2026-12-28 - A clearer view of your money
+
+### Changed
+
+- The market, your account and settings share one menu.
+- Your watched coins sit above the chart.
+- See how much of your Kraken balance is in cash and how much is in coins.
+- Dark mode uses indigo. Light mode uses white panels and blue buttons.
+
 ## 0.23.0 - 2026-12-28 - Pick a style and an amount
 
 ### Added

@@ -1,4 +1,4 @@
-import { coinTone } from '../colours';
+import { coinColour, coinTone } from '../colours';
 import { date, pounds, when } from '../format';
 import { ticker } from '../markets';
 import Icon, { type Shape } from './Icon';
@@ -55,6 +55,8 @@ export interface KrakenAccount {
     stale: boolean;
     problem: string | null;
     total: number;
+    cash: number;
+    coins: number;
     assets: Asset[];
     orders: OpenOrder[];
     trades: Fill[];
@@ -71,13 +73,22 @@ export function money(value: number, currency: string) {
         return `${amount(value)} ${currency}`.trim();
     }
     const small = value > 0 && value < 1 ? { maximumSignificantDigits: 4 } : {};
-    return value.toLocaleString('en-GB', { style: 'currency', currency, currencyDisplay: 'narrowSymbol', ...small });
+    return value.toLocaleString('en-GB', {
+        style: 'currency',
+        currency,
+        currencyDisplay: 'narrowSymbol',
+        ...small,
+    });
 }
 
 /** What was paid or charged, in whole pennies unless it is less than one. */
 const sum = (value: number, currency: string) =>
     value >= 0.01 && cash.includes(currency)
-        ? value.toLocaleString('en-GB', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
+        ? value.toLocaleString('en-GB', {
+              style: 'currency',
+              currency,
+              currencyDisplay: 'narrowSymbol',
+          })
         : money(value, currency);
 
 export function accountProblems(account: KrakenAccount | null) {
@@ -108,7 +119,12 @@ export function terms(order: OpenOrder): {
     const rises = kind === 'stop-loss' ? buying : !buying;
 
     if (kind === 'limit' && price) {
-        return { icon: rises ? 'up' : 'down', title: `${what} at`, price, or: buying ? 'or less' : 'or more' };
+        return {
+            icon: rises ? 'up' : 'down',
+            title: `${what} at`,
+            price,
+            or: buying ? 'or less' : 'or more',
+        };
     }
     if (kind === 'market') {
         return { icon: 'clock', title: `${what} at the next price`, price: null };
@@ -142,19 +158,20 @@ function isLeftover({ value, inOrders }: Asset) {
     return value !== null && value < 1 && inOrders === 0;
 }
 
-export default function Account({ account: { assets, orders, trades } }: { account: KrakenAccount }) {
+export default function Account({ account }: { account: KrakenAccount }) {
+    const { assets, orders, trades } = account;
     const main = assets.filter((asset) => !isLeftover(asset));
     const leftovers = main.length ? assets.filter(isLeftover) : [];
     const foreign = trades.some((trade) => trade.quote !== 'GBP');
 
     return (
         <div className="ledger">
+            <Balance account={account} />
             <section className="panel">
                 <h2>
                     <Icon shape="real" />
                     What you own
                 </h2>
-                <Shares assets={main} />
                 {assets.length ? (
                     <ul className="cards">
                         {(main.length ? main : assets).map((asset) => (
@@ -232,16 +249,43 @@ export function Coin({ code }: { code: string }) {
     );
 }
 
-/** How the total is made up, in the coins' colours. The figures are right below. */
-function Shares({ assets }: { assets: Asset[] }) {
-    const priced = assets.filter(({ value }) => value);
-
+function Balance({ account }: { account: KrakenAccount }) {
+    const { assets, checked, total, cash, coins } = account;
+    let share = 0;
+    const slices = assets.flatMap(({ code, value }) => {
+        if (!value || total <= 0) return [];
+        const start = share;
+        share += (100 * value) / total;
+        return [`${coinColour(code)} ${start}% ${share}%`];
+    });
     return (
-        <div className="shares" aria-hidden="true">
-            {priced.map(({ code, value }) => (
-                <i key={code} style={{ ...coinTone(code), flexGrow: value ?? 0 }} />
-            ))}
-        </div>
+        <section className="panel balance">
+            <div>
+                <h2>Total on Kraken</h2>
+                <strong>{pounds(total)}</strong>
+                {checked && <p className="note">Checked at {when(checked, { hour: '2-digit', minute: '2-digit' })}</p>}
+            </div>
+            {slices.length > 0 && (
+                <span
+                    className="allocation"
+                    aria-hidden="true"
+                    style={{ background: `conic-gradient(${slices.join(',')})` }}
+                />
+            )}
+            <dl>
+                <div>
+                    <dt>Cash</dt>
+                    <dd>{pounds(cash)}</dd>
+                </div>
+                <div>
+                    <dt>In coins</dt>
+                    <dd>{pounds(coins)}</dd>
+                </div>
+            </dl>
+            {assets.some((asset) => asset.value === null) && (
+                <p className="note">Assets without a price are left out.</p>
+            )}
+        </section>
     );
 }
 
@@ -273,7 +317,11 @@ function Holding({ asset, foreign }: { asset: Asset; foreign: boolean }) {
                     {inOrders > 0 && (
                         <>
                             <div className="bar" aria-hidden="true">
-                                <i style={{ width: `${Math.min(100, (100 * inOrders) / asset.amount)}%` }} />
+                                <i
+                                    style={{
+                                        width: `${Math.min(100, (100 * inOrders) / asset.amount)}%`,
+                                    }}
+                                />
                             </div>
                             {free > 0 ? (
                                 <p className="sides">

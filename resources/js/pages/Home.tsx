@@ -1,15 +1,15 @@
-import { Link, router, usePoll } from '@inertiajs/react';
+import { Link, router, usePage, usePoll } from '@inertiajs/react';
 import { useState, type ReactNode } from 'react';
 
 import { palette, type Colours } from '../colours';
 import Account, { accountProblems, type KrakenAccount } from '../components/Account';
 import Ask, { type Draft } from '../components/Ask';
 import AutomaticProblems, { type AutomaticTrading } from '../components/Automatic';
-import Brand from '../components/Brand';
 import type { Briefing } from '../components/Briefing';
 import ChangeSettings from '../components/ChangeSettings';
 import Desk, { type Watch } from '../components/Desk';
 import Icon, { type Shape } from '../components/Icon';
+import Navigation from '../components/Navigation';
 import Picture from '../components/Picture';
 import Problem from '../components/Problem';
 import { date, pounds, when } from '../format';
@@ -171,128 +171,95 @@ function reason({ account, live, signal, rules }: Props) {
 export default function Home(props: Props) {
     usePoll(60_000);
     const [draft, setDraft] = useState<Draft | null>(null);
-    const [view, setView] = useState<View>('market');
+    const requestedAccount = new URLSearchParams(usePage().url.split('?')[1]).get('view') === 'account';
     const { name, canChange, account, live, signal, market, bots } = props;
     const mine = account?.checked ? account : null;
+    const viewingAccount = requestedAccount && mine !== null;
+    const title = viewingAccount ? 'Your Account' : 'The Market';
     const real = live !== null || account !== null;
     const [sky, hello] = greeting();
 
     return (
-        <div className="page" style={palette(props.colours)}>
-            <div className="workspace">
-                <header className="top">
-                    <Brand />
-                    <span className={real ? 'money real' : 'money'}>
-                        <Icon shape={real ? 'real' : 'practice'} />
-                        {real ? 'Real money' : 'Practice money'}
-                    </span>
-                    {mine && <Switch view={view} onSwitch={setView} />}
-                    <Link className="plain roomy" href="/whats-new">
-                        <Icon shape="news" />
-                        What&apos;s new
-                    </Link>
-                    <Link className="plain" href="/settings/trading">
-                        <Icon shape="settings" />
-                        Settings
-                    </Link>
-                    <button className="plain" onClick={() => router.post('/logout')}>
-                        <Icon shape="signOut" />
-                        Sign out
-                    </button>
-                </header>
+        <div className="page watchroom" style={palette(props.colours)}>
+            <Navigation current={title} hasAccount={mine !== null}>
+                <div className="overview">
+                    <p className="hello">
+                        <Icon shape={sky} />
+                        {hello}, {name.split(' ')[0]}.
+                    </p>
+                    <b>{headline(props)}</b>
+                    {!live && <p className="why">{reason(props)}</p>}
+                </div>
+                <span className={real ? 'money real' : 'money'}>
+                    <Icon shape={real ? 'real' : 'practice'} />
+                    {real ? 'Real money' : 'Practice money'}
+                </span>
+                <Ask canChange={canChange} draft={draft}>
+                    {props.watch.canPaint && <Picture />}
+                </Ask>
+            </Navigation>
+            <main className="sheet">
                 <AutomaticProblems automatic={props.automatic} canChange={canChange} />
                 {[...accountProblems(account), ...liveProblems(live)].map((problem) => (
                     <Problem key={problem} alert={false}>
                         {problem}
                     </Problem>
                 ))}
-                <div className="sheet">
-                    <div className="intro">
-                        <p className="hello">
-                            <Icon shape={sky} />
-                            {hello}, {name.split(' ')[0]}.
-                        </p>
-                        <h1>{headline(props)}</h1>
-                        <p className="why">{reason(props)}</p>
-                        <Link className="plain" href="/settings/bots">
-                            <Icon shape="robot" />
-                            Bots
-                        </Link>
-                        <Link
-                            className={props.automatic.on ? 'plain automatic' : 'plain'}
-                            href={props.automatic.count > 1 ? '/settings/bots' : '/settings/trading'}
-                        >
-                            <Icon shape="auto" />
-                            {props.automatic.count > 1 && !props.automatic.halted
-                                ? `${props.automatic.count} live bots are on`
-                                : `Automatic trading is ${props.automatic.halted ? 'halted' : props.automatic.on ? 'on' : 'off'}`}
-                        </Link>
-                    </div>
-                    {/* Hidden rather than removed, so the chart stays where the person left it. */}
-                    <div className="view" hidden={mine !== null && view !== 'market'}>
-                        <Desk
-                            watch={props.watch}
-                            briefings={props.briefings}
-                            account={account}
-                            canChange={canChange}
-                            onAsk={(text) => setDraft({ text })}
-                        />
-                    </div>
-                    {mine && (
-                        <div className="view" hidden={view !== 'account'}>
-                            <Account account={mine} />
-                        </div>
-                    )}
+                {requestedAccount && !account && <p>No Kraken account is connected.</p>}
+                <div className="intro">
+                    <h1>{title}</h1>
+                    <Link className="plain" href="/settings/bots">
+                        <Icon shape="robot" />
+                        Bots
+                    </Link>
+                    <Link
+                        className={props.automatic.on ? 'plain automatic' : 'plain'}
+                        href={props.automatic.count > 1 ? '/settings/bots' : '/settings/trading'}
+                    >
+                        <Icon shape="auto" />
+                        {props.automatic.count > 1 && !props.automatic.halted
+                            ? `${props.automatic.count} live bots are on`
+                            : `Automatic trading is ${props.automatic.halted ? 'halted' : props.automatic.on ? 'on' : 'off'}`}
+                    </Link>
                 </div>
-            </div>
-
-            <main className="sheet">
+                {live && <p className="why">{reason(props)}</p>}
+                {/* Hidden rather than removed, so the chart stays where the person left it. */}
+                <div className="view" hidden={viewingAccount}>
+                    <Desk
+                        watch={props.watch}
+                        briefings={props.briefings}
+                        account={account}
+                        canChange={canChange}
+                        onAsk={(text) => setDraft({ text })}
+                    />
+                </div>
+                {mine && (
+                    <div className="view" hidden={!viewingAccount}>
+                        <Account account={mine} />
+                    </div>
+                )}
                 {bots.length > 0 && <PracticeBots bots={bots} />}
                 {live && signal && <Sea market={market} signal={signal} averageDays={props.rules.averageDays} />}
                 {live && <LiveFund live={live} canChange={canChange} inAccount={account !== null} />}
                 {props.desk && <OwnTrades desk={props.desk} />}
                 {live && <Decides {...props} />}
+                <footer>
+                    <p>
+                        <Link href="/whats-new">
+                            <Icon shape="news" />
+                            What&apos;s new in Breakwater
+                        </Link>
+                    </p>
+                    <p>{!real && 'No real money is being used. '}Prices come from Kraken.</p>
+                    <p>Breakwater is independent. Kraken doesn&apos;t make, run or endorse it.</p>
+                    <p>
+                        TradingView Lightweight Charts™ Copyright (c) 2025{' '}
+                        <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
+                            TradingView, Inc.
+                        </a>
+                    </p>
+                </footer>
             </main>
-
-            <footer>
-                <p>
-                    <Link href="/whats-new">
-                        <Icon shape="news" />
-                        What&apos;s new in Breakwater
-                    </Link>
-                </p>
-                <p>{!real && 'No real money is being used. '}Prices come from Kraken.</p>
-                <p>Breakwater is independent. Kraken doesn&apos;t make, run or endorse it.</p>
-                <p>
-                    TradingView Lightweight Charts™ Copyright (c) 2025{' '}
-                    <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
-                        TradingView, Inc.
-                    </a>
-                </p>
-            </footer>
-            <Ask canChange={canChange} draft={draft}>
-                {props.watch.canPaint && <Picture />}
-            </Ask>
-        </div>
-    );
-}
-
-type View = 'market' | 'account';
-
-const views: { view: View; name: string; icon: Shape }[] = [
-    { view: 'market', name: 'The market', icon: 'chart' },
-    { view: 'account', name: 'Your account', icon: 'real' },
-];
-
-function Switch({ view, onSwitch }: { view: View; onSwitch: (view: View) => void }) {
-    return (
-        <div className="tabs" role="group" aria-label="What to show">
-            {views.map((one) => (
-                <button key={one.view} aria-pressed={one.view === view} onClick={() => onSwitch(one.view)}>
-                    <Icon shape={one.icon} />
-                    {one.name}
-                </button>
-            ))}
         </div>
     );
 }

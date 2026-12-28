@@ -197,7 +197,7 @@ export default function Ask({
                     onClick={open ? close : () => setOpen(true)}
                 >
                     <Icon shape="talk" />
-                    Ask a question
+                    Ask<span className="question-label"> a question</span>
                 </button>
                 {children}
             </div>

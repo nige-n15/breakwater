@@ -5,15 +5,21 @@ import { money, terms, type OpenOrder } from '../../resources/js/components/Acco
 import ChangeSettings, { changes, current, payload } from '../../resources/js/components/ChangeSettings';
 import Home, { type Props } from '../../resources/js/pages/Home';
 
+const location = vi.hoisted(() => ({ url: '/' }));
 vi.mock('@inertiajs/react', () => ({
     Link: 'a',
     router: {},
     usePoll: vi.fn(),
+    usePage: () => location,
     useHttp: () => ({ processing: false }),
 }));
 
 const day = 1781049600;
-const market = Array.from({ length: 120 }, (_, i) => ({ day: day + i * 86400, close: 50000 + i * 10, average: 50000 }));
+const market = Array.from({ length: 120 }, (_, i) => ({
+    day: day + i * 86400,
+    close: 50000 + i * 10,
+    average: 50000,
+}));
 const bot = { id: 1, name: 'Dips', start: 200, value: 210, since: day };
 const live = {
     start: 200,
@@ -80,9 +86,27 @@ const account: NonNullable<Props['account']> = {
     stale: false,
     problem: null,
     total: 270.5,
+    cash: 80.5,
+    coins: 190,
     assets: [
-        { code: 'XBT', name: 'Bitcoin', amount: 0.005, inOrders: 0.002, locked: 0, value: 190, paid: 180.4 },
-        { code: 'GBP', name: 'Pounds', amount: 80.5, inOrders: 0, locked: 0, value: 80.5, paid: null },
+        {
+            code: 'XBT',
+            name: 'Bitcoin',
+            amount: 0.005,
+            inOrders: 0.002,
+            locked: 0,
+            value: 190,
+            paid: 180.4,
+        },
+        {
+            code: 'GBP',
+            name: 'Pounds',
+            amount: 80.5,
+            inOrders: 0,
+            locked: 0,
+            value: 80.5,
+            paid: null,
+        },
         { code: 'ODD', name: 'ODD', amount: 3, inOrders: 0, locked: 3, value: null, paid: null },
     ],
     orders: [order],
@@ -121,7 +145,9 @@ describe('home', () => {
 
     it('keeps trades someone asked for apart from the bots', () => {
         const trades = [{ id: 1, size: 100, time: day, side: 'Buy', amount: 39.68, fee: 0.32 }];
-        const page = text({ desk: { start: 200, value: 199.6, cash: 160, bitcoin: 39.6, since: day, trades } });
+        const page = text({
+            desk: { start: 200, value: 199.6, cash: 160, bitcoin: 39.6, since: day, trades },
+        });
         expect(page).toContain('Your practice account');
         expect(page).toContain('Bought £39.68 of Bitcoin. The fee was £0.32.');
         expect(page).toContain('Practice bots');
@@ -165,6 +191,21 @@ describe('home', () => {
 
         for (const none of [null, { ...account, checked: null }]) {
             expect(renderToStaticMarkup(<Home {...props} account={none} />)).not.toContain('What to show');
+        }
+    });
+
+    it('opens the account from Settings and excludes unpriced holdings from the split', () => {
+        location.url = '/?view=account';
+        try {
+            const html = renderToStaticMarkup(<Home {...props} account={account} />);
+            expect(html).toContain('<h1>Your Account</h1>');
+            expect(html).toContain('<div class="view" hidden="">');
+            expect(html).toContain('<dt>Cash</dt><dd>£80.50</dd>');
+            expect(html).toContain('<dt>In coins</dt><dd>£190.00</dd>');
+            expect(html).toContain('Assets without a price are left out.');
+            expect(text()).toContain('No Kraken account is connected.');
+        } finally {
+            location.url = '/';
         }
     });
 
@@ -285,7 +326,9 @@ describe('home', () => {
     it('says plainly when real trading has a problem', () => {
         const problem = 'Kraken holds less Bitcoin than this fund should have.';
         expect(text({ live: { ...live, halted: true, problem } })).toContain('Real trading has halted');
-        const stuck = text({ live: { ...live, halted: true, stopped: true, bitcoin: 0.001, problem } });
+        const stuck = text({
+            live: { ...live, halted: true, stopped: true, bitcoin: 0.001, problem },
+        });
         expect(stuck).toContain('No Bitcoin is being sold while it is halted');
         expect(stuck).not.toContain('The last Bitcoin is being sold');
         expect(text({ live: { ...live, problem } })).toContain(problem);

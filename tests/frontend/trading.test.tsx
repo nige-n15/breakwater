@@ -502,6 +502,9 @@ describe('one number', () => {
     it('is all that shows until someone asks for the rest', () => {
         const simple = page({ rules: { ...rules, ...signalsFrom(8) } });
         expect(simple).toMatch(/name="style" checked=""\/>Balanced/);
+        expect(simple).toContain('<dt>Max order</dt><dd>£10</dd>');
+        expect(simple).toContain('<dt>Max in 24 hours</dt><dd>£20</dd>');
+        expect(simple).toContain('<dt>Ceiling for all live bots</dt><dd>£100.00</dd>');
         expect(simple).toContain('It takes about <b>20</b> losing trades');
         expect(simple).toContain('keeps at least 40% of your account as cash');
         for (const id of ['biggest_buy', 'most_in_coins', 'fiat', 'trail', 'greed']) {

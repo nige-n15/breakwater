@@ -80,7 +80,7 @@ struct Suggested<'a> {
 }
 
 #[derive(Serialize)]
-struct Done {
+pub(super) struct Done {
     id: i64,
     time: i64,
     side: String,
@@ -124,13 +124,6 @@ pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> larave
         .await
         .inspect_err(|error| tracing::warn!(%error, "No stop-losses to show"))
         .unwrap_or_default();
-    let orders = TraderOrder::query()
-        .filter(TraderOrder::trader_id.eq(trader.id))
-        .filter(TraderOrder::filled.gt(0) | TraderOrder::state.eq("sent"))
-        .order_by(TraderOrder::id.desc())
-        .limit(10)
-        .get()
-        .await?;
 
     Ok(inertia::render(
         "Trading",
@@ -165,7 +158,7 @@ pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> larave
             cap => broker::limit().ok().map(|cap| cap / SCALE),
             nextCheck => trader.checked_at.map(|at| at + CHECK_MINUTES * 60),
             made => trader.started_at.map(|_| trader.made as f64 / SCALE as f64),
-            orders => orders.into_iter().map(done).collect::<Vec<_>>(),
+            orders => latest(trader.id).await?,
         },
     ))
 }
@@ -372,6 +365,19 @@ pub(super) async fn confirm(user: &User, code: Option<&str>) -> laravel::Result<
     }
 
     Ok(())
+}
+
+/// The last few orders of a live bot, leaving out any that bought or sold nothing.
+pub(super) async fn latest(trader: i64) -> laravel::Result<Vec<Done>> {
+    let orders = TraderOrder::query()
+        .filter(TraderOrder::trader_id.eq(trader))
+        .filter(TraderOrder::filled.gt(0) | TraderOrder::state.eq("sent"))
+        .order_by(TraderOrder::id.desc())
+        .limit(10)
+        .get()
+        .await?;
+
+    Ok(orders.into_iter().map(done).collect())
 }
 
 fn done(order: TraderOrder) -> Done {

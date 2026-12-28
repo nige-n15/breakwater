@@ -113,9 +113,7 @@ export function ProtectionCheck({
     return (
         <div className="protections">
             {plans?.problem && <Hitch>{plans.problem}</Hitch>}
-            {plans?.found?.map((plan) => (
-                <Protection key={plan.code} plan={plan} />
-            ))}
+            {plans?.found && plans.found.length > 0 && <Protection plans={plans.found} />}
             {advice ? (
                 <Advised advice={advice} rules={rules} coins={coins} onFill={onFill} fill={fill} />
             ) : (
@@ -176,53 +174,59 @@ export function Advised({
     );
 }
 
-/** An arrow and a word each way, so neither colour nor shape has to explain itself. */
-export default function Protection({ plan }: { plan: Plan }) {
-    const { name, amount, price, loss, profit, trail, together, breakEven } = plan;
-
+/** An arrow and a word at the top of each column, so neither colour nor shape has to explain itself. */
+export default function Protection({ plans }: { plans: Plan[] }) {
     return (
-        <section className="protection" aria-label={`${name}, profit and loss`}>
-            <p>
-                <b>{amount}</b> of {name} at {price}
-            </p>
-            <dl>
-                <div>
-                    <dt className="rose">
+        <table className="protection">
+            <caption className="note">What one order could make or lose, after fees</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Order</th>
+                    <th scope="col" className="rose">
                         <Icon shape="rising" />
                         Profit
-                    </dt>
-                    <dd>
-                        {profit ? (
-                            <>
-                                <b className="rose">{profit.amount}</b> if it rises to {profit.at}
-                            </>
-                        ) : trail ? (
-                            `No fixed target. It follows the price up, and sells after a fall of ${trail}%.`
-                        ) : together ? (
-                            `No fixed target. It sells when ${together} of its sell triggers are met together.`
-                        ) : (
-                            'Not set.'
-                        )}
-                    </dd>
-                </div>
-                <div>
-                    <dt className="fell">
+                    </th>
+                    <th scope="col" className="fell">
                         <Icon shape="falling" />
                         Loss
-                    </dt>
-                    <dd>
-                        <b className="fell">{loss.amount}</b> if it falls to {loss.at}. A sudden drop can lose more
-                    </dd>
-                </div>
-                <div>
-                    <dt>
+                    </th>
+                    <th scope="col">
                         <Icon shape="calm" />
                         Break even
-                    </dt>
-                    <dd>At {breakEven}</dd>
-                </div>
-            </dl>
-            <p className="note">Fees are included.</p>
-        </section>
+                    </th>
+                </tr>
+            </thead>
+            <tbody>
+                {plans.map(({ code, name, amount, price, loss, profit, trail, together, breakEven }) => (
+                    <tr key={code}>
+                        <th scope="row">
+                            {amount} {name}
+                            <small>at {price}</small>
+                        </th>
+                        <td>
+                            {profit ? (
+                                <>
+                                    <b className="rose">{profit.amount}</b>
+                                    <small>at {profit.at}</small>
+                                </>
+                            ) : trail ? (
+                                <small>Sells {trail}% below its best price</small>
+                            ) : together ? (
+                                <small>Sells when {together} triggers agree</small>
+                            ) : (
+                                <small>Not set</small>
+                            )}
+                        </td>
+                        <td>
+                            <b className="fell">{loss.amount}</b>
+                            <small>at {loss.at}</small>
+                        </td>
+                        <td>
+                            <small>{breakEven}</small>
+                        </td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
     );
 }

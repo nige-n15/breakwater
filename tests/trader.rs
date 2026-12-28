@@ -2903,6 +2903,16 @@ async fn real_trading_and_practice_bots_leave_each_other_alone(app: Application)
     assert_eq!(exchange.sides(), ["buy"]);
     let real = Position::query().get().await?;
     assert_eq!((real.len(), BotPosition::query().count().await?), (1, 1));
+    // Each card opens to its own settings and trades.
+    app.get("/settings/bots")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("real.0.rules.stop_loss", rules.stop_loss)
+        .equals("real.0.trades.0.side", "buy")
+        .equals("bots.0.rules.stop_loss", rules.stop_loss)
+        .equals("bots.0.trades.0.side", "buy");
 
     app.delete(format!("/settings/bots/{}", bot().await?.id))
         .acting_as(&user)

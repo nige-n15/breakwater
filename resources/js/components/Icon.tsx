@@ -7,6 +7,7 @@ import up from '@phosphor-icons/core/duotone/arrow-line-up-duotone.svg?raw';
 import out from '@phosphor-icons/core/duotone/arrow-square-out-duotone.svg?raw';
 import sell from '@phosphor-icons/core/duotone/arrow-up-right-duotone.svg?raw';
 import watch from '@phosphor-icons/core/duotone/binoculars-duotone.svg?raw';
+import add from '@phosphor-icons/core/duotone/plus-circle-duotone.svg?raw';
 import open from '@phosphor-icons/core/duotone/caret-down-duotone.svg?raw';
 import chart from '@phosphor-icons/core/duotone/chart-line-up-duotone.svg?raw';
 import share from '@phosphor-icons/core/duotone/chart-pie-slice-duotone.svg?raw';
@@ -87,6 +88,7 @@ import no from '@phosphor-icons/core/duotone/x-duotone.svg?raw';
 
 /** Named by what they mean here, so one idea always gets the same picture. */
 const shapes = {
+    add,
     brand,
     news,
     settings,

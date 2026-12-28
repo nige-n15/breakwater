@@ -1,5 +1,5 @@
 import { Link, router } from '@inertiajs/react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { useAction } from '../action';
 import type { Colours } from '../colours';
@@ -14,6 +14,7 @@ import Summary from '../components/Summary';
 import Trades, { type Trade } from '../components/Trades';
 import Triggers from '../components/Triggers';
 import VerdictOnPast, { type Verdict } from '../components/Verdict';
+import Window from '../components/Window';
 import { date, pounds, when } from '../format';
 import {
     draftOf,
@@ -132,7 +133,11 @@ export default function Bots(props: Props) {
                     ))}
                 </div>
             </section>
-            {canChange && adding && <NewBot {...props} onClose={() => setAdding(false)} />}
+            {canChange && adding && (
+                <Window icon="robot" title="New bot" onClose={() => setAdding(false)}>
+                    <Create {...props} onAdded={() => setAdding(false)} />
+                </Window>
+            )}
         </SettingsPage>
     );
 }
@@ -450,28 +455,6 @@ export function One({ bot, canChange }: { bot: Bot; canChange: boolean }) {
     );
 }
 
-/** The form in a window of its own. It starts empty each time, and Escape closes it. */
-function NewBot({ onClose, ...props }: Props & { onClose: () => void }) {
-    const dialog = useRef<HTMLDialogElement>(null);
-    useEffect(() => dialog.current?.showModal(), []);
-
-    return (
-        <dialog ref={dialog} className="window" aria-labelledby="new-bot" onClose={onClose}>
-            <header className="actions">
-                <h2 id="new-bot">
-                    <Icon shape="robot" />
-                    New bot
-                </h2>
-                <button type="button" className="plain" onClick={() => dialog.current?.close()}>
-                    <Icon shape="no" />
-                    Close
-                </button>
-            </header>
-            <Create {...props} onAdded={() => dialog.current?.close()} />
-        </dialog>
-    );
-}
-
 export function Create({
     strategies,
     coins,
@@ -530,7 +513,7 @@ export function Create({
     return (
         <form
             className="new-bot"
-            aria-labelledby="new-bot"
+            aria-label="New bot"
             onSubmit={(event) => {
                 event.preventDefault();
                 if (!simulated) {

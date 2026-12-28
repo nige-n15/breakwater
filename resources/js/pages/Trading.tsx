@@ -11,7 +11,7 @@ import Facts from '../components/Facts';
 import Icon, { type Shape } from '../components/Icon';
 import NextCheck, { useOutlook } from '../components/NextCheck';
 import PastPrices from '../components/PastPrices';
-import Problem from '../components/Problem';
+import Problem, { Hitch } from '../components/Problem';
 import { ProtectionCheck, useProtection } from '../components/Protection';
 import SettingsPage from '../components/SettingsPage';
 import StrategyBar from '../components/StrategyBar';
@@ -19,6 +19,7 @@ import Summary from '../components/Summary';
 import Trades, { type Trade } from '../components/Trades';
 import Triggers from '../components/Triggers';
 import Warnings from '../components/Warnings';
+import Window from '../components/Window';
 import { pounds, when } from '../format';
 import { currencyName } from '../markets';
 import {
@@ -506,131 +507,135 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     );
 }
 
-/** The part that is folded away while one number decides it all, and how to get at it. */
+/** How typing one number, or any of the others, changes one half of the settings. */
 function useHalf(half: Half, { draft, setDraft }: Pick<Editing, 'draft' | 'setDraft'>) {
-    const [opened, setOpened] = useState(false);
     const leads = draft.leads[half];
 
     return {
         leads,
-        open: opened || !leads,
         /** Typing the one number. */
         lead: (next: Draft) => setDraft(leads ? workedOut(next, half) : next),
-        /** Changing one by hand keeps them all in sight, even if they come to match again. */
-        change: (next: Draft) => {
-            setOpened(true);
-            setDraft(byHand(next, half));
-        },
+        /** Changing one by hand. */
+        change: (next: Draft) => setDraft(byHand(next, half)),
         /** Works out the rest, even if it was chosen by hand. */
-        settle: (next: Draft) => {
-            setOpened(false);
-            setDraft(workedOut(next, half));
-        },
-        toggle: () => setOpened(!opened),
+        settle: (next: Draft) => setDraft(workedOut(next, half)),
     };
 }
 
-function ChosenByHand({ ready, onSettle }: { ready: boolean; onSettle: () => void }) {
-    return (
-        <div className="worked-out">
-            <p>The other settings below were chosen by hand, so this number doesn&apos;t change them.</p>
-            <button type="button" className="quiet" disabled={!ready} onClick={onSettle}>
-                <Icon shape="choose" />
-                Work them out for me
-            </button>
-        </div>
-    );
-}
+/** A button that opens the rest of the settings in a window, and says so when one of them stops the form saving. */
+function Advanced({
+    title,
+    about,
+    unfinished,
+    wide,
+    children,
+}: {
+    title: string;
+    about: string;
+    /** Whether something in it is missing or out of range. */
+    unfinished: boolean;
+    wide?: boolean;
+    children: ReactNode;
+}) {
+    const [open, setOpen] = useState(false);
 
-function Advanced({ open, children, onPress }: { open: boolean; children: ReactNode; onPress: () => void }) {
     return (
-        <button type="button" className="quiet advanced" aria-expanded={open} onClick={onPress}>
-            <Icon shape="change" />
-            Advanced
-            <span className="note">{children}</span>
-        </button>
+        <>
+            {unfinished && <Hitch role="status">A number under Advanced is missing or out of range.</Hitch>}
+            <button type="button" className="quiet advanced" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+                <Icon shape="change" />
+                Advanced
+                <span className="note">{about}</span>
+            </button>
+            {open && (
+                <Window icon="change" title={title} wide={wide} done onClose={() => setOpen(false)}>
+                    {children}
+                </Window>
+            )}
+        </>
     );
 }
 
 /** Ready-made strategies, and pictures of the one being made. Every part can be changed under Advanced. */
 export function SignalLevels({ onStyle, ...field }: Editing & { onStyle?: (name: string) => void }) {
     const { draft } = field;
-    const { leads, open, lead, change, settle, toggle } = useHalf('signals', field);
+    const { leads, lead, change, settle } = useHalf('signals', field);
     // The coins have nothing to do with it.
     const typed = rulesOf({ ...draft, coins: ['any'] });
-    const each = { ...field, setDraft: change };
+    // Whatever else is wrong, the stop-loss is in sight above.
+    const unfinished = typed === null && levelOf(draft, 'stop_loss') !== null;
 
     return (
-        <>
-            <Group icon="decide" title="Pick a style" note="It fills in the whole strategy. You can change any of it.">
-                <fieldset className="choices styles" aria-label="Style">
-                    {styles.map(({ name, loss, about }) => (
-                        <label key={name}>
-                            <input
-                                type="radio"
-                                name="style"
-                                checked={leads && levelOf(draft, 'stop_loss') === loss}
-                                onChange={() => {
-                                    settle({ ...draft, levels: { ...draft.levels, stop_loss: String(loss) } });
-                                    onStyle?.(name);
-                                }}
-                            />
-                            {name}
-                            <span className="note">{about}</span>
-                            <span className="rose">
-                                <Icon shape="rising" />
-                                Takes profit at {signalsFrom(loss).take_profit}%
-                            </span>
-                            <span className="fell">
-                                <Icon shape="falling" />
-                                Stop-loss at {loss}%
-                            </span>
-                        </label>
-                    ))}
-                </fieldset>
-                <Level field={{ ...stopLoss, label: 'Stop-loss' }} {...field} setDraft={lead} />
-                {typed && <Triggers signals={typed} />}
-                <p className="note">
-                    {leads
-                        ? 'The rest follows your stop-loss. These are rules of thumb, so try them on past prices first.'
-                        : 'This is your own mix. Pick a style to replace it.'}
-                </p>
-                {leads && (
-                    <Advanced open={open} onPress={toggle}>
-                        Every buy and sell trigger
-                    </Advanced>
-                )}
+        <Group icon="decide" title="Pick a style" note="It fills in the whole strategy. You can change any of it.">
+            <fieldset className="choices styles" aria-label="Style">
+                {styles.map(({ name, loss, about }) => (
+                    <label key={name}>
+                        <input
+                            type="radio"
+                            name="style"
+                            checked={leads && levelOf(draft, 'stop_loss') === loss}
+                            onChange={() => {
+                                settle({ ...draft, levels: { ...draft.levels, stop_loss: String(loss) } });
+                                onStyle?.(name);
+                            }}
+                        />
+                        {name}
+                        <span className="note">{about}</span>
+                        <span className="rose">
+                            <Icon shape="rising" />
+                            Takes profit at {signalsFrom(loss).take_profit}%
+                        </span>
+                        <span className="fell">
+                            <Icon shape="falling" />
+                            Stop-loss at {loss}%
+                        </span>
+                    </label>
+                ))}
+            </fieldset>
+            <Level field={{ ...stopLoss, label: 'Stop-loss' }} {...field} setDraft={lead} />
+            {typed && <Triggers signals={typed} />}
+            <p className="note">
+                {leads
+                    ? 'The rest follows your stop-loss. These are rules of thumb, so try them on past prices first.'
+                    : 'This is your own mix. Pick a style to replace it.'}
+            </p>
+            <Advanced title="Every trigger" about="Every buy and sell trigger" unfinished={unfinished} wide>
+                <SignalDetails {...field} setDraft={change} />
+            </Advanced>
+        </Group>
+    );
+}
+
+/** Every trigger but the stop-loss, which stays on the page. */
+export function SignalDetails(field: Editing) {
+    const { draft, setDraft } = field;
+
+    return (
+        <div className="details">
+            <Group icon="buy" title="Buy triggers" note={needingNow(draft, 'buy_needs')}>
+                <HowMany which="buy_needs" {...field} />
+                {buySignals.map((one) => (
+                    <Level key={one.key} field={one} {...field} />
+                ))}
+                <div className="level">
+                    <Toggle
+                        label="The assistant can hold back a buy"
+                        on={draft.second_look}
+                        onChange={(second_look) => setDraft({ ...draft, second_look })}
+                    />
+                    <p className="note">It looks at each buy first. It can never start one.</p>
+                </div>
             </Group>
-            {open && (
-                <>
-                    <Group icon="buy" title="Buy triggers" note={needingNow(draft, 'buy_needs')}>
-                        <HowMany which="buy_needs" {...each} />
-                        {buySignals.map((one) => (
-                            <Level key={one.key} field={one} {...each} />
-                        ))}
-                        <div className="level">
-                            <Toggle
-                                label="The assistant can hold back a buy"
-                                on={draft.second_look}
-                                onChange={(second_look) => change({ ...draft, second_look })}
-                            />
-                            <p className="note">It looks at each buy first. It can never start one.</p>
-                        </div>
-                    </Group>
-                    <Group icon="sell" title="Sell triggers" note={needingNow(draft, 'sell_needs')}>
-                        <HowMany which="sell_needs" {...each} />
-                        {selling
-                            .filter((one) => one !== stopLoss)
-                            .map((one) => (
-                                <Level key={one.key} field={one} {...each} />
-                            ))}
-                    </Group>
-                    <Group icon="chart" title="The average" note="Used for buying and selling.">
-                        <Level field={average} {...each} />
-                    </Group>
-                </>
-            )}
-        </>
+            <Group icon="sell" title="Sell triggers" note={needingNow(draft, 'sell_needs')}>
+                <HowMany which="sell_needs" {...field} />
+                {selling
+                    .filter((one) => one !== stopLoss)
+                    .map((one) => (
+                        <Level key={one.key} field={one} {...field} />
+                    ))}
+                <Level field={{ ...average, help: `Used for buying and selling. ${average.help}` }} {...field} />
+            </Group>
+        </div>
     );
 }
 
@@ -838,61 +843,59 @@ export function Limits({
     loss: number | null;
 }) {
     const { draft } = field;
-    const { leads, open, lead, change, settle, toggle } = useHalf('amounts', field);
+    const { leads, lead, change, settle } = useHalf('amounts', field);
     const { levels } = draft;
     const limit = levelOf(draft, 'max_loss');
-    // Nothing that stops the form from being saved may be out of sight.
-    const shown = open || levelOf(draft, 'most_in_coins') === null || levelOf(draft, 'most_in_one') === null;
-    const each = { ...field, setDraft: change };
+    const unfinished = amounts.some(({ key }) => levelOf(draft, key) === null);
 
     return (
         <>
             <Coins {...field} coins={coins} mostCash={mostCash} />
             <Level field={lossLimit} {...field} setDraft={lead} />
-            {leads ? (
-                <div className="worked-out" aria-live="polite">
-                    <Facts
-                        facts={[
-                            { icon: 'buy', name: 'Each order', value: `£${levels.biggest_buy}` },
-                            { icon: 'clock', name: 'In 24 hours', value: `£${levels.most_a_day}` },
-                            ...(shown
-                                ? []
-                                : [
-                                      {
-                                          icon: 'pounds' as const,
-                                          name: 'Kept as cash',
-                                          value: `${100 - Number(levels.most_in_coins)}%`,
-                                      },
-                                      { icon: 'share' as const, name: 'In one coin', value: `${levels.most_in_one}%` },
-                                  ]),
-                        ]}
-                    />
-                    <p className="note">
-                        Filled in from your limit.
-                        {limit !== null &&
-                            loss !== null &&
-                            ` About ${lossesToReach(limit, Number(levels.biggest_buy), loss)} losing trades in a row would reach it.`}
-                    </p>
+            <div className="worked-out" aria-live="polite">
+                <Facts
+                    facts={[
+                        { icon: 'buy', name: 'Each order', value: `£${levels.biggest_buy}` },
+                        { icon: 'clock', name: 'In 24 hours', value: `£${levels.most_a_day}` },
+                        { icon: 'pounds', name: 'Kept as cash', value: `${100 - Number(levels.most_in_coins)}%` },
+                        { icon: 'share', name: 'In one coin', value: `${levels.most_in_one}%` },
+                    ]}
+                />
+                <p className="note">
+                    {leads
+                        ? 'Filled in from your limit.'
+                        : 'You chose these by hand, so your limit does not change them.'}
+                    {limit !== null &&
+                        loss !== null &&
+                        !unfinished &&
+                        ` About ${lossesToReach(limit, Number(levels.biggest_buy), loss)} losing trades in a row would reach it.`}
+                </p>
+                {!leads && (
+                    <button type="button" className="quiet" disabled={limit === null} onClick={() => settle(draft)}>
+                        <Icon shape="choose" />
+                        Work them out for me
+                    </button>
+                )}
+            </div>
+            <Advanced title="Order size and shares" about="Order size and shares" unfinished={unfinished}>
+                <div className="group">
+                    <AmountDetails {...field} setDraft={change} />
                 </div>
-            ) : (
-                <ChosenByHand ready={limit !== null} onSettle={() => settle(draft)} />
-            )}
-            {leads && (
-                <Advanced open={shown} onPress={toggle}>
-                    Order size and shares
-                </Advanced>
-            )}
-            {shown &&
-                limits
-                    .filter((one) => one !== lossLimit)
-                    .map((one) => (
-                        <Fragment key={one.key}>
-                            <Level field={one} {...each} />
-                            {one.key === 'most_in_coins' && <Fiat {...each} />}
-                        </Fragment>
-                    ))}
+            </Advanced>
         </>
     );
+}
+
+const amounts = limits.filter((one) => one !== lossLimit);
+
+/** Every amount but the loss limit, which stays on the page. */
+export function AmountDetails(field: Editing) {
+    return amounts.map((one) => (
+        <Fragment key={one.key}>
+            <Level field={one} {...field} />
+            {one.key === 'most_in_coins' && <Fiat {...field} />}
+        </Fragment>
+    ));
 }
 
 /** What isn't allowed in crypto stays as cash, so changing either moves the other. */

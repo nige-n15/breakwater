@@ -11,7 +11,13 @@ import Bots, { All, Create, Live, One as OneBot, type Bot, type LiveBot } from '
 import Warnings from '../../resources/js/components/Warnings';
 import VerdictOnPast, { type Verdict } from '../../resources/js/components/Verdict';
 import Strategies, { Editor, One } from '../../resources/js/pages/Strategies';
-import Trading, { Guards, type Guard, type Props } from '../../resources/js/pages/Trading';
+import Trading, {
+    AmountDetails,
+    Guards,
+    SignalDetails,
+    type Guard,
+    type Props,
+} from '../../resources/js/pages/Trading';
 import {
     amountsFrom,
     average,
@@ -120,6 +126,17 @@ describe('stop-losses waiting on Kraken', () => {
     });
 });
 
+/** What is under Advanced, for both halves. */
+const advanced = (settings: Rules) => {
+    const field = { draft: draftOf(settings), setDraft: () => {}, errors: {}, changes: [] };
+    return renderToStaticMarkup(
+        <>
+            <AmountDetails {...field} />
+            <SignalDetails {...field} />
+        </>,
+    );
+};
+
 describe('the settings form', () => {
     it('gives back exactly the settings it was given', () => {
         expect(rulesOf(draftOf(rules))).toEqual(rules);
@@ -137,12 +154,12 @@ describe('the settings form', () => {
         const one = draftOf({ ...rules, sell_needs: 2 });
         expect(rulesOf(one)?.sell_needs).toBeNull();
 
-        const words = page({ rules: asking });
+        const words = advanced(asking);
         expect(words).toContain('At least 2 of the 3 conditions must be met for buys to be enabled.');
         expect(words).toContain('At least 2 of the 3 conditions must be met to trigger a sell.');
         expect(words).toContain('Only the stop-loss waits on Kraken then.');
-        expect(page()).toContain('All conditions must be met for buys to be enabled.');
-        expect(page()).toContain('Any one condition triggers a sell.');
+        expect(advanced(rules)).toContain('All conditions must be met for buys to be enabled.');
+        expect(advanced(rules)).toContain('Any one condition triggers a sell.');
         expect(differences(three, asking, coins).map(({ text }) => text)).toEqual([
             'Buy triggers needed: all to any 2',
             'Sell triggers needed: any 1 to any 2',
@@ -151,8 +168,8 @@ describe('the settings form', () => {
 
     it('keeps crypto and fiat at 100 between them, and suggests a currency only at first', () => {
         const fiat = (html: string) => /id="fiat"[^>]*value="(\d+)"/.exec(html)?.[1];
-        expect(fiat(page({ rules: { ...rules, biggest_buy: 11 } }))).toBe('40');
-        expect(fiat(page({ rules: { ...rules, biggest_buy: 11, most_in_coins: 100 } }))).toBe('0');
+        expect(fiat(advanced(rules))).toBe('40');
+        expect(fiat(advanced({ ...rules, most_in_coins: 100 }))).toBe('0');
         const dollars = /<option value="USD" selected="">/;
         expect(page({ mostCash: 'USD', untouched: true })).toMatch(dollars);
         expect(page({ mostCash: 'USD' })).not.toMatch(dollars);
@@ -508,9 +525,12 @@ describe('one number', () => {
             expect(simple).not.toContain(`id="${id}"`);
         }
         const mine = page({ rules: { ...rules, biggest_buy: 11 } });
+        // Between them, the page and what is under Advanced have every setting once.
+        const everything = mine + advanced(rules);
         for (const { key } of [...limits, ...buying, ...selling, average]) {
-            expect(mine.split(`id="${key}"`)).toHaveLength(2);
+            expect(everything.split(`id="${key}"`)).toHaveLength(2);
         }
+        expect(mine).toContain('You chose these by hand');
         expect(mine).not.toContain('checked=""/>Balanced');
         expect(mine.split('Work them out for me')).toHaveLength(2);
     });
@@ -619,7 +639,7 @@ describe('strategies', () => {
         for (const words of ['Down 13%', 'Up 26%', 'Drops 17%', '80-day average', 'Calm day', 'Not greedy']) {
             expect(made).toContain(words);
         }
-        expect(made).toMatch(/aria-expanded="false".*Advanced/);
+        expect(made).toMatch(/aria-haspopup="dialog".*Advanced/);
         for (const { key } of [...buying, average]) {
             expect(made).not.toContain(`id="${key}"`);
         }
@@ -628,19 +648,15 @@ describe('strategies', () => {
         expect(saving(made)).not.toContain('disabled');
     });
 
-    it('show every setting that was chosen by hand, and leave them alone', () => {
+    it('say when they were chosen by hand, and leave them alone', () => {
         const changed = edit({ strategy: dips });
-        for (const { key } of [...buying, ...selling, average]) {
-            expect(changed.split(`id="${key}"`)).toHaveLength(2);
-        }
         expect(changed).toContain('This is your own mix');
-        expect(changed).not.toContain('Advanced');
+        expect(changed).toContain('7% below');
     });
 
     it('can be changed here, saying which practice bots follow them', () => {
         const changed = edit({ strategy: dips, bots: ['Slow', 'Steady'] });
         expect(changed).toContain('Change “Dips”');
-        expect(changed).toMatch(/id="dip"[^>]*value="7"/);
         expect(changed).toContain('Practice bots use this strategy: Slow, Steady. They follow your changes');
         expect(saving(changed)).toContain('disabled');
         expect(edit({ strategy: dips })).not.toContain('ractice bot');

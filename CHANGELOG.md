@@ -12,7 +12,7 @@ The "What's new" page shows this file, newest first. Each heading is a version, 
 ### Changed
 
 - Careful, Balanced and Bold are now three big choices at the top of a new strategy, each showing where it takes profit and where it stops a loss.
-- A new strategy shows pictures of all its buy and sell triggers as you make it. Press "Advanced" to change any of them.
+- A new strategy shows pictures of all its buy and sell triggers as you make it. Press "Advanced" to change any of them in a window of their own.
 - The Bots page shows a card for each bot, with its name, its strategy and whether its money is real or practice.
 - Press "New bot" to open the form in a window of its own.
 - What an order could make or lose is now one small table, and the settings worked out for you are a short row of figures.

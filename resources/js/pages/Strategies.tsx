@@ -17,6 +17,7 @@ import {
     differences,
     draftOf,
     rulesOf,
+    styles,
     tradingPage,
     twin,
     withSignals,
@@ -186,13 +187,27 @@ export function Editor({
     // Kept from when it was opened, so a later change to the page's settings doesn't look like one made here.
     const [before] = useState(() => (strategy ? withSignals(rules, strategy.signals) : rules));
     const [name, setName] = useState(strategy?.name ?? '');
-    const [draft, setDraft] = useState<Draft>(() => (strategy ? draftOf(before) : workedOut(draftOf(before))));
+    const [draft, setDraft] = useState<Draft>(() =>
+        strategy ? draftOf(before) : workedOut(draftOf(before), 'signals'),
+    );
     const typed = rulesOf(draft);
     const seen = useOutlook(typed ?? before, '');
     const changes = strategy && typed ? differences(before, typed, []) : [];
     const unsaved = !strategy || !typed || changes.length > 0 || name.trim() !== strategy.name;
     const field = { draft, setDraft, errors, changes };
     const title = strategy ? `Change “${strategy.name}”` : 'New strategy';
+
+    // A new one takes its style's name, unless someone has typed another.
+    const suggest = (style: string) => {
+        if (strategy || (name.trim() !== '' && !styles.some((one) => name.trim().replace(/ \d+$/, '') === one.name))) {
+            return;
+        }
+        let free = style;
+        for (let number = 2; strategies.some((one) => one.name === free); number++) {
+            free = `${style} ${number}`;
+        }
+        setName(free);
+    };
 
     const save = (rules: Rules) => {
         const done = { ...options, onSuccess: () => onSaved(name.trim()) };
@@ -236,7 +251,7 @@ export function Editor({
                 {!strategy && <p className="note">It starts with the stop-loss from your Trading page.</p>}
             </section>
             <fieldset className="levels" disabled={busy}>
-                <SignalLevels {...field} />
+                <SignalLevels {...field} onStyle={suggest} />
             </fieldset>
             <div className="panel save-bar">
                 {Object.entries(errors).map(([key, why]) => (

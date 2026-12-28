@@ -498,7 +498,7 @@ export function Create({ strategies, coins, rules, real, taken, together, mostRe
                         />
                     </label>
                     <div className="group">
-                        <Limits {...field} coins={coins} mostCash={mostCash} />
+                        <Limits {...field} coins={coins} mostCash={mostCash} loss={chosen?.signals.stop_loss ?? null} />
                     </div>
                     {all && (
                         <ProtectionCheck
@@ -547,7 +547,7 @@ export function Create({ strategies, coins, rules, real, taken, together, mostRe
                         />
                     </label>
                     <div className="group">
-                        <Limits {...field} coins={free} mostCash={mostCash} />
+                        <Limits {...field} coins={free} mostCash={mostCash} loss={chosen?.signals.stop_loss ?? null} />
                     </div>
                     {Object.entries(errors).map(([key, why]) => (
                         <Problem key={key}>Not added. {why}</Problem>

@@ -97,7 +97,14 @@ export interface Field {
 export const limits: Field[] = [
     { key: 'biggest_buy', label: 'Max order', unit: '£', min: 5, max: 10_000 },
     { key: 'most_a_day', label: 'Max total spend in 24 hours', unit: '£', min: 5, max: 10_000 },
-    { key: 'max_loss', label: 'Stop loss limit', unit: '£', min: 1, max: 10_000, help: 'Disables new buys.' },
+    {
+        key: 'max_loss',
+        label: 'Stop loss limit',
+        unit: '£',
+        min: 1,
+        max: 10_000,
+        help: 'The most you are happy to lose. Then it stops buying. A sudden drop can take you past it.',
+    },
     {
         key: 'most_in_coins',
         label: '% Crypto',
@@ -231,10 +238,10 @@ export function needing(which: Needs, needs: number | null, on: number) {
 
 /** The one number a strategy can be made from. */
 export const stopLoss = selling[0];
+/** The one number the amounts can be made from. */
+export const lossLimit = limits.find(({ key }) => key === 'max_loss')!;
 
 const fields = [...limits, average, ...buying, ...selling];
-/** Amounts that are always in range, to look at the signals alone. */
-const allowed = Object.fromEntries(limits.map(({ key, min }) => [key, String(min)]));
 const scale = (key: Key) => (key === 'calm' ? 10 : 1);
 
 /** What is in the form. Levels stay as typed, so a half-typed number is never saved or previewed. */
@@ -246,6 +253,8 @@ export interface Draft {
     sell_needs: number | null;
     levels: Record<Key, string>;
     on: Record<Key, boolean>;
+    /** Whether the rest of each half still follows from its one number. */
+    leads: Record<Half, boolean>;
 }
 
 export function draftOf(rules: Rules): Draft {
@@ -259,14 +268,9 @@ export function draftOf(rules: Rules): Draft {
         sell_needs: rules.sell_needs,
         levels: each(({ key, start }) => String(rules[key] === null ? start : rules[key] / scale(key))),
         on: each(({ key }) => rules[key] !== null),
+        leads: { signals: worksOut(rules, 'signals'), amounts: worksOut(rules, 'amounts') },
     };
 }
-
-const lossOf = ({ levels }: Draft) => {
-    const { min, max } = stopLoss;
-    const loss = levels.stop_loss.trim() === '' ? NaN : Number(levels.stop_loss);
-    return Number.isInteger(loss) && loss >= min && loss <= max ? loss : null;
-};
 
 /**
  * Every other signal, worked out from the stop-loss. These are rules of thumb: aim to gain twice what is risked, follow
@@ -293,33 +297,76 @@ export function signalsFrom(loss: number): Signals {
     };
 }
 
-/** The draft with every other signal worked out from its stop-loss, or as it was if that isn't a number yet. */
-export function workedOut(draft: Draft): Draft {
-    const loss = lossOf(draft);
-    if (loss === null) {
-        return draft;
-    }
-    const all = draftOf({ ...signalsFrom(loss), currency: draft.currency, coins: draft.coins } as Rules);
-    const keep = <T>(from: Record<Key, T>, own: Record<Key, T>) => ({
-        ...from,
-        ...Object.fromEntries(limits.map(({ key }) => [key, own[key]])),
-    });
-    return { ...all, levels: keep(all.levels, draft.levels), on: keep(all.on, draft.on) };
-}
+/** Ready-made strategies, each named after its stop-loss in percent. */
+export const styles = [
+    { name: 'Careful', loss: 5 },
+    { name: 'Balanced', loss: 8 },
+    { name: 'Bold', loss: 12 },
+];
 
 /**
- * The stop-loss that every other signal was worked out from, or null if any was chosen by hand. While the stop-loss is
- * half typed, the others still show the last one.
+ * The amounts that follow from the loss limit: half of it for each order, and two orders a day. They don't depend on
+ * the stop-loss, or choosing a safer one would mean bigger orders.
  */
-export function basis(draft: Draft): number | null {
-    const loss = lossOf(draft) ?? Number(draft.levels.take_profit) / 2;
-    const whole = rulesOf({
+export function amountsFrom(limit: number): Pick<Rules, 'biggest_buy' | 'most_a_day'> {
+    const order = Math.max(5, Math.floor(limit / 2));
+    return { biggest_buy: order, most_a_day: order * 2 };
+}
+
+/** About how many trades in a row must end at the stop-loss, with fees of about 1.6%, to lose the limit. */
+export const lossesToReach = (limit: number, order: number, loss: number) =>
+    Math.max(1, Math.floor((limit * 100) / (order * (loss + 1.6))));
+
+const leaders = {
+    signals: { key: 'stop_loss', from: signalsFrom },
+    amounts: { key: 'max_loss', from: amountsFrom },
+} as const;
+/** The two halves of the settings, each worked out from one number until someone changes it by hand. */
+export type Half = keyof typeof leaders;
+
+/** A whole number in range, or null while it is missing or half typed. */
+export function levelOf(draft: Draft, key: Key): number | null {
+    const { min, max } = fields.find((field) => field.key === key)!;
+    const level = draft.levels[key].trim() === '' ? NaN : Number(draft.levels[key]);
+    return Number.isInteger(level) && level >= min && level <= max ? level : null;
+}
+
+const worksOut = (rules: Rules, half: Half) =>
+    Object.entries(leaders[half].from(rules[leaders[half].key])).every(
+        ([key, level]) => rules[key as keyof Rules] === level,
+    );
+
+/** Works one half out from its number. Until that is a number, the others stay as they were. */
+export function workedOut(draft: Draft, half: Half): Draft {
+    const { key, from } = leaders[half];
+    const level = levelOf(draft, key);
+    if (level === null) {
+        return draft;
+    }
+    // Only this half is read back, so the other's levels here don't matter.
+    const part = from(level) as Partial<Rules>;
+    const next = draftOf({ ...part, currency: draft.currency, coins: draft.coins } as Rules);
+    const mine = (one: Record<Key, unknown>) => Object.fromEntries(Object.entries(one).filter(([key]) => key in part));
+    return {
         ...draft,
-        coins: ['any'],
-        levels: { ...draft.levels, stop_loss: String(loss), ...allowed },
-    });
-    const from = whole && signalsFrom(loss);
-    return from && signals.every((key) => whole[key] === from[key]) ? loss : null;
+        ...(half === 'signals' && {
+            second_look: next.second_look,
+            buy_needs: next.buy_needs,
+            sell_needs: next.sell_needs,
+        }),
+        levels: { ...draft.levels, ...mine(next.levels) } as Draft['levels'],
+        on: { ...draft.on, ...mine(next.on) } as Draft['on'],
+        leads: { ...draft.leads, [half]: true },
+    };
+}
+
+/** The draft after someone changed part of one half by hand. */
+export function byHand(draft: Draft, half: Half): Draft {
+    // Whether the coins and the other half make sense yet has nothing to do with it.
+    const others = half === 'signals' ? limits : [average, ...buying, ...selling];
+    const levels = { ...draft.levels, ...Object.fromEntries(others.map(({ key, min }) => [key, String(min)])) };
+    const rules = rulesOf({ ...draft, levels, coins: ['any'] });
+    return { ...draft, leads: { ...draft.leads, [half]: rules !== null && worksOut(rules, half) } };
 }
 
 /** How many of a group's triggers are switched on. */

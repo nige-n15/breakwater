@@ -21,21 +21,29 @@ import { currencyName } from '../markets';
 import {
     average,
     buying as buySignals,
+    byHand,
     differences,
     draftOf,
     follows,
+    levelOf,
     limits,
+    lossesToReach,
+    lossLimit,
     needing,
     rulesOf,
     withSignals,
     selling,
+    stopLoss,
+    styles,
     switchedOn,
     tradingPage,
     twin,
+    workedOut,
     type Choice,
     type Difference,
     type Draft,
     type Field,
+    type Half,
     type Needs,
     type Rules,
     type Strategy,
@@ -406,31 +414,14 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                     )}
                     <fieldset className="levels" disabled={!canChange || saving}>
                         <Group icon="limit" title="Your limits" note="It never buys past any of these.">
-                            <Limits {...field} coins={coins} mostCash={props.mostCash} />
+                            <Limits
+                                {...field}
+                                coins={coins}
+                                mostCash={props.mostCash}
+                                loss={levelOf(draft, 'stop_loss')}
+                            />
                         </Group>
-                        <Group icon="buy" title="Buy triggers" note={needingNow(draft, 'buy_needs')}>
-                            <HowMany which="buy_needs" {...field} />
-                            {buySignals.map((one) => (
-                                <Level key={one.key} field={one} {...field} />
-                            ))}
-                            <div className="level">
-                                <Toggle
-                                    label="The assistant can hold back a buy"
-                                    on={draft.second_look}
-                                    onChange={(second_look) => setDraft({ ...draft, second_look })}
-                                />
-                                <p className="note">It looks at each buy first. It can never start one.</p>
-                            </div>
-                        </Group>
-                        <Group icon="sell" title="Sell triggers" note={needingNow(draft, 'sell_needs')}>
-                            <HowMany which="sell_needs" {...field} />
-                            {selling.map((one) => (
-                                <Level key={one.key} field={one} {...field} />
-                            ))}
-                        </Group>
-                        <Group icon="chart" title="The average" note="Used for buying and selling.">
-                            <Level field={average} {...field} />
-                        </Group>
+                        <SignalLevels {...field} />
                     </fieldset>
                     {canChange && (
                         <div className={unsaved ? 'panel save-bar changed' : 'panel save-bar'}>
@@ -520,6 +511,152 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                 </form>
             </div>
         </>
+    );
+}
+
+/** The part that is folded away while one number decides it all, and how to get at it. */
+function useHalf(half: Half, { draft, setDraft }: Pick<Editing, 'draft' | 'setDraft'>) {
+    const [opened, setOpened] = useState(false);
+    const leads = draft.leads[half];
+
+    return {
+        leads,
+        open: opened || !leads,
+        /** Typing the one number. */
+        lead: (next: Draft) => setDraft(leads ? workedOut(next, half) : next),
+        /** Changing one by hand keeps them all in sight, even if they come to match again. */
+        change: (next: Draft) => {
+            setOpened(true);
+            setDraft(byHand(next, half));
+        },
+        /** Works out the rest, even if it was chosen by hand. */
+        settle: (next: Draft) => {
+            setOpened(false);
+            setDraft(workedOut(next, half));
+        },
+        show: () => setOpened(true),
+    };
+}
+
+function ChosenByHand({ ready, onSettle }: { ready: boolean; onSettle: () => void }) {
+    return (
+        <div className="worked-out">
+            <p>The other settings below were chosen by hand, so this number doesn&apos;t change them.</p>
+            <button type="button" className="quiet" disabled={!ready} onClick={onSettle}>
+                <Icon shape="choose" />
+                Work them out for me
+            </button>
+        </div>
+    );
+}
+
+function ChangeEach({ onShow }: { onShow: () => void }) {
+    return (
+        <button type="button" className="plain" onClick={onShow}>
+            <Icon shape="change" />
+            Change each one yourself
+        </button>
+    );
+}
+
+/** A ready-made strategy or one number, and everything worked out from it. Each part can still be changed by hand. */
+export function SignalLevels({ onStyle, ...field }: Editing & { onStyle?: (name: string) => void }) {
+    const { draft } = field;
+    const { leads, open, lead, change, settle, show } = useHalf('signals', field);
+    const each = { ...field, setDraft: change };
+
+    return (
+        <>
+            <Group icon="shield" title="Your stop-loss" note={leads ? 'The one number to choose.' : 'Always on.'}>
+                <fieldset className="choices styles">
+                    <legend>Pick a style, or type your own number</legend>
+                    {styles.map(({ name, loss }) => (
+                        <label key={name}>
+                            <input
+                                type="radio"
+                                name="style"
+                                checked={leads && levelOf(draft, 'stop_loss') === loss}
+                                onChange={() => {
+                                    settle({ ...draft, levels: { ...draft.levels, stop_loss: String(loss) } });
+                                    onStyle?.(name);
+                                }}
+                            />
+                            {name} <span className="note">{loss}%</span>
+                        </label>
+                    ))}
+                </fieldset>
+                <Level
+                    field={{
+                        ...stopLoss,
+                        label: 'Sell if a coin falls this far below what it paid',
+                        help: 'Lower loses less each time, but sells more often.',
+                    }}
+                    {...field}
+                    setDraft={lead}
+                />
+                {leads ? (
+                    <WorkedOut draft={draft} />
+                ) : (
+                    <ChosenByHand ready={levelOf(draft, 'stop_loss') !== null} onSettle={() => settle(draft)} />
+                )}
+                {!open && <ChangeEach onShow={show} />}
+            </Group>
+            {open && (
+                <>
+                    <Group icon="buy" title="Buy triggers" note={needingNow(draft, 'buy_needs')}>
+                        <HowMany which="buy_needs" {...each} />
+                        {buySignals.map((one) => (
+                            <Level key={one.key} field={one} {...each} />
+                        ))}
+                        <div className="level">
+                            <Toggle
+                                label="The assistant can hold back a buy"
+                                on={draft.second_look}
+                                onChange={(second_look) => change({ ...draft, second_look })}
+                            />
+                            <p className="note">It looks at each buy first. It can never start one.</p>
+                        </div>
+                    </Group>
+                    <Group icon="sell" title="Sell triggers" note={needingNow(draft, 'sell_needs')}>
+                        <HowMany which="sell_needs" {...each} />
+                        {selling
+                            .filter((one) => one !== stopLoss)
+                            .map((one) => (
+                                <Level key={one.key} field={one} {...each} />
+                            ))}
+                    </Group>
+                    <Group icon="chart" title="The average" note="Used for buying and selling.">
+                        <Level field={average} {...each} />
+                    </Group>
+                </>
+            )}
+        </>
+    );
+}
+
+/** What follows from the stop-loss, in words. */
+function WorkedOut({ draft: { levels, on } }: { draft: Draft }) {
+    return (
+        <div className="worked-out" aria-live="polite">
+            <p>Worked out from that:</p>
+            <ul>
+                <li>
+                    Takes the gain once it is up <b>{levels.take_profit}%</b>, twice your stop-loss.
+                </li>
+                {on.trail && (
+                    <li>
+                        Sells if it falls <b>{levels.trail}%</b> from its best price.
+                    </li>
+                )}
+                <li>
+                    Buys above its <b>{levels.average_days}-day</b> average, and sells below it.
+                </li>
+            </ul>
+            <p className="note">
+                It also skips wild days and greedy markets, waits a day between trades, and lets the assistant hold back
+                a buy. These are rules of thumb, so try them on past prices first.
+            </p>
+        </div>
     );
 }
 
@@ -714,49 +851,97 @@ export function HowMany({ which, draft, setDraft, errors, changes }: Editing & {
     );
 }
 
-/** Coins, currency and amounts. What isn't allowed in crypto stays as cash, so changing either moves the other. */
-export function Limits({ coins, mostCash, ...field }: Editing & { coins: Choice[]; mostCash: string | null }) {
-    const { draft, setDraft } = field;
-    const crypto = draft.levels.most_in_coins;
-    const rest = (typed: string) => (typed.trim() === '' ? '' : String(100 - Number(typed)));
+/** Coins, currency and amounts. The amounts follow from the loss limit until someone changes one by hand. */
+export function Limits({
+    coins,
+    mostCash,
+    loss,
+    ...field
+}: Editing & {
+    coins: Choice[];
+    mostCash: string | null;
+    /** The stop-loss that goes with them, in percent. Null while it is half typed. */
+    loss: number | null;
+}) {
+    const { draft } = field;
+    const { leads, open, lead, change, settle, show } = useHalf('amounts', field);
+    const { levels } = draft;
+    const limit = levelOf(draft, 'max_loss');
+    // Nothing that stops the form from being saved may be out of sight.
+    const shown = open || levelOf(draft, 'most_in_coins') === null || levelOf(draft, 'most_in_one') === null;
+    const each = { ...field, setDraft: change };
 
     return (
         <>
             <Coins {...field} coins={coins} mostCash={mostCash} />
-            {limits.map((one) => (
-                <Fragment key={one.key}>
-                    <Level field={one} {...field} />
-                    {one.key === 'most_in_coins' && (
-                        <div className="level">
-                            <label htmlFor="fiat">% Fiat</label>
-                            <span className="amount">
-                                <input
-                                    id="fiat"
-                                    type="number"
-                                    inputMode="numeric"
-                                    required
-                                    min={0}
-                                    max={99}
-                                    step={1}
-                                    aria-describedby="fiat-help"
-                                    value={rest(crypto)}
-                                    onChange={(event) =>
-                                        setDraft({
-                                            ...draft,
-                                            levels: { ...draft.levels, most_in_coins: rest(event.target.value) },
-                                        })
-                                    }
-                                />
-                                <span>%</span>
-                            </span>
-                            <p id="fiat-help" className="note">
-                                Left as cash. The two always add up to 100.
-                            </p>
-                        </div>
+            <Level field={lossLimit} {...field} setDraft={lead} />
+            {leads ? (
+                <div className="worked-out" aria-live="polite">
+                    <p>Worked out from that:</p>
+                    <ul>
+                        <li>
+                            Spends up to <b>£{levels.biggest_buy}</b> on each order, and <b>£{levels.most_a_day}</b> in
+                            24 hours.
+                        </li>
+                        {limit !== null && loss !== null && (
+                            <li>
+                                It takes about <b>{lossesToReach(limit, Number(levels.biggest_buy), loss)}</b> losing
+                                trades in a row to lose £{limit}.
+                            </li>
+                        )}
+                    </ul>
+                    {!shown && (
+                        <p className="note">
+                            It also keeps at least {100 - Number(levels.most_in_coins)}% of your account as cash, and
+                            never buys past {levels.most_in_one}% in one coin.
+                        </p>
                     )}
-                </Fragment>
-            ))}
+                </div>
+            ) : (
+                <ChosenByHand ready={limit !== null} onSettle={() => settle(draft)} />
+            )}
+            {!shown && <ChangeEach onShow={show} />}
+            {shown &&
+                limits
+                    .filter((one) => one !== lossLimit)
+                    .map((one) => (
+                        <Fragment key={one.key}>
+                            <Level field={one} {...each} />
+                            {one.key === 'most_in_coins' && <Fiat {...each} />}
+                        </Fragment>
+                    ))}
         </>
+    );
+}
+
+/** What isn't allowed in crypto stays as cash, so changing either moves the other. */
+function Fiat({ draft, setDraft }: Editing) {
+    const rest = (typed: string) => (typed.trim() === '' ? '' : String(100 - Number(typed)));
+
+    return (
+        <div className="level">
+            <label htmlFor="fiat">% Fiat</label>
+            <span className="amount">
+                <input
+                    id="fiat"
+                    type="number"
+                    inputMode="numeric"
+                    required
+                    min={0}
+                    max={99}
+                    step={1}
+                    aria-describedby="fiat-help"
+                    value={rest(draft.levels.most_in_coins)}
+                    onChange={(event) =>
+                        setDraft({ ...draft, levels: { ...draft.levels, most_in_coins: rest(event.target.value) } })
+                    }
+                />
+                <span>%</span>
+            </span>
+            <p id="fiat-help" className="note">
+                Left as cash. The two always add up to 100.
+            </p>
+        </div>
     );
 }
 

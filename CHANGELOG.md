@@ -2,6 +2,26 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.23.0 - 2026-12-28 - Pick a style and an amount
+
+### Added
+
+- Pick a style: Careful, Balanced or Bold. One press fills in the whole strategy.
+- Type the most you are happy to lose. The max order and the most it spends in a day are worked out from it.
+- See about how many losing trades in a row it would take to lose that much.
+
+### Changed
+
+- Amounts you chose by hand stay as they are until you press "Work them out for me".
+
+## 0.22.0 - 2026-12-27 - A strategy from one number
+
+### Added
+
+- Make a strategy from one number: how far a coin may fall before it is sold. The rest is worked out and shown below it.
+- Press "Change each one yourself" to set any part by hand, as before.
+- If you chose your settings by hand, "Work them out for me" fills in the rest from your stop-loss. Nothing changes until you save.
+
 ## 0.21.1 - 2026-12-27 - Chat bubbles
 
 ### Changed

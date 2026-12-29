@@ -17,13 +17,13 @@ import {
     differences,
     draftOf,
     rulesOf,
-    styles,
     tradingPage,
     twin,
     withSignals,
     workedOut,
     type Draft,
     type Finding,
+    type ReadyMade,
     type Rules,
     type Strategy,
 } from '../trading';
@@ -33,6 +33,7 @@ export interface Props {
     colours: Colours | null;
     canChange: boolean;
     strategies: Strategy[];
+    ready: ReadyMade;
     /** The live bots that follow each strategy, by its id. */
     using: Record<number, Following[]>;
     /** Names of the practice bots that follow each strategy, by its id. */
@@ -55,7 +56,7 @@ export interface Following {
 }
 
 export default function Strategies(props: Props) {
-    const { colours, canChange, strategies, using, bots, most, rules, findings, breakEven } = props;
+    const { colours, canChange, strategies, ready, using, bots, most, rules, findings, breakEven } = props;
     // One form at a time, so nothing half-typed is ever out of sight.
     const [opened, setEditing] = useState<number | 'new' | null>(null);
     const free = strategies.some(({ id }) => id === opened && !using[id]);
@@ -124,6 +125,7 @@ export default function Strategies(props: Props) {
             {editing === 'new' && (
                 <Editor
                     strategies={strategies}
+                    ready={ready}
                     rules={rules}
                     onSaved={(name) => {
                         setAdded(name);
@@ -139,6 +141,7 @@ export default function Strategies(props: Props) {
                         strategy={one}
                         bots={bots[one.id]}
                         strategies={strategies}
+                        ready={ready}
                         rules={rules}
                         onSaved={close}
                         onCancel={close}
@@ -169,6 +172,7 @@ export function Editor({
     strategy,
     bots = [],
     strategies,
+    ready,
     rules,
     onSaved,
     onCancel,
@@ -178,6 +182,7 @@ export function Editor({
     /** The practice bots that follow it. */
     bots?: string[];
     strategies: Strategy[];
+    ready: ReadyMade;
     /** What automatic trading uses. A new one starts from its stop-loss, and its coins and amounts are never changed. */
     rules: Rules;
     onSaved: (name: string) => void;
@@ -188,7 +193,7 @@ export function Editor({
     const [before] = useState(() => (strategy ? withSignals(rules, strategy.signals) : rules));
     const [name, setName] = useState(strategy?.name ?? '');
     const [draft, setDraft] = useState<Draft>(() =>
-        strategy ? draftOf(before) : workedOut(draftOf(before), 'signals'),
+        strategy ? draftOf(before, ready.signals) : workedOut(draftOf(before, ready.signals), 'signals'),
     );
     const typed = rulesOf(draft);
     const seen = useOutlook(typed ?? before, '');
@@ -199,7 +204,10 @@ export function Editor({
 
     // A new one takes its style's name, unless someone has typed another.
     const suggest = (style: string) => {
-        if (strategy || (name.trim() !== '' && !styles.some((one) => name.trim().replace(/ \d+$/, '') === one.name))) {
+        if (
+            strategy ||
+            (name.trim() !== '' && !ready.styles.some((one) => name.trim().replace(/ \d+$/, '') === one.name))
+        ) {
             return;
         }
         let free = style;
@@ -251,7 +259,7 @@ export function Editor({
                 {!strategy && <p className="note">It starts with the stop-loss from your Trading page.</p>}
             </section>
             <fieldset className="levels" disabled={busy}>
-                <SignalLevels {...field} onStyle={suggest} />
+                <SignalLevels styles={ready.styles} {...field} onStyle={suggest} />
             </fieldset>
             <div className="panel save-bar">
                 {Object.entries(errors).map(([key, why]) => (

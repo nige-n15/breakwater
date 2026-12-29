@@ -234,7 +234,29 @@ fn average(rules: &Rules, fee_bps: i64) -> Vec<Finding> {
             ),
         ));
     }
-    if let (Some(above), Some(below)) = (rules.above_average, rules.selling_alone().below_average) {
+    let sells_below = rules.selling_alone().below_average;
+    // Unless it must be climbing, only `market` in `plan.rs` limits how low it buys, by refusing what it would sell at once.
+    let climbs = rules.above_average.is_some() && rules.buys_at() == rules.buy_triggers();
+    if let Some(below) = sells_below
+        && !climbs
+        && always_buys(rules).is_none()
+    {
+        let (most, cost) = (format!("{below}% below its average"), percent(break_even_bps(fee_bps)));
+        findings.push(warn(
+            "below_average",
+            match rules.dip {
+                Some(dip) => format!(
+                    "It never buys a coin more than {most}, because it would sell it again at once. A coin that has \
+                     fallen {dip}% is often that low, so it may miss most dips. If it does buy, a small fall can make \
+                     it sell."
+                ),
+                None => format!(
+                    "It can buy a coin that is already {most}, and it sells below that. So a small fall can make it \
+                     sell soon after buying. Each time costs about {cost} in fees."
+                ),
+            },
+        ));
+    } else if let (Some(above), Some(below)) = (rules.above_average, sells_below) {
         let (apart, rise) = (above + below, break_even_bps(fee_bps));
         if apart * 100 < rise + MARGIN {
             let levels = if apart == 0 {

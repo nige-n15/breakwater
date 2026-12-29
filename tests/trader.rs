@@ -9,13 +9,14 @@ use app::ai::protection::{self, Look, Setting};
 use app::ai::second_look::Opinion;
 use app::ai::{Assistant, Protection, SecondLook};
 use app::models::{
-    Bot, BotPosition, BotTrade, Exit, Fund, LiveLimit, Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User,
+    Bot, BotPosition, BotTrade, Exit, Fund, LiveLimit, Position, Rules, Signals, Strategy, Suggestion, Trader,
+    TraderOrder, User,
 };
 use app::trading::past::{self, Market, Past};
 use app::trading::plan::{self, Action, Coin, Decision, Held, Money};
 use app::trading::sense::{self, Level};
 use app::trading::verdict::Answer;
-use app::trading::{DAY, SCALE, bots, live, trader};
+use app::trading::{DAY, SCALE, bots, live, protect, trader};
 use app::two_factor;
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, FakeResponse, HttpFake, Request};
@@ -559,6 +560,7 @@ fn rules() -> Rules {
     Rules {
         second_look: false,
         trail: Some(15),
+        take_profit: None,
         ..Rules::cautious("GBP".into())
     }
 }
@@ -1656,7 +1658,7 @@ async fn cancelling_a_riskier_strategy_goes_back_to_the_one_before(app: Applicat
     let before = trader_now().await?;
     let bold = Rules {
         stop_loss: 30,
-        take_profit: Some(20),
+        take_profit: Some(10),
         greed: Some(50),
         ..before.rules_now().await?
     };
@@ -1676,7 +1678,7 @@ async fn cancelling_a_riskier_strategy_goes_back_to_the_one_before(app: Applicat
     assert_eq!(trader.strategy_id, before.strategy_id);
     let kept = Rules {
         greed: Some(50),
-        take_profit: Some(20),
+        take_profit: Some(10),
         ..before.rules_now().await?
     };
     assert_eq!(trader.rules_now().await?, kept);
@@ -2237,6 +2239,7 @@ async fn the_settings_there_already_are_the_first_strategy(app: Application) -> 
     let user = User::factory().create().await?;
     let first = strategies().await?.remove(0);
     assert_eq!(first.signals, Rules::cautious("GBP".into()).signals());
+    assert_eq!(trader_now().await?.rules_now().await?.signals(), first.signals);
     app.get("/settings/strategies")
         .acting_as(&user)
         .await
@@ -2246,6 +2249,69 @@ async fn the_settings_there_already_are_the_first_strategy(app: Application) -> 
         .equals(&format!("using.{}.0.name", first.id), "First bot")
         .equals("strategies.0.name", "My first strategy")
         .equals("canChange", false);
+    Ok(())
+}
+
+/// The one part of an update that touches strategies.
+#[path = "../database/migrations/2027_01_01_120000_start_with_a_way_to_take_a_gain.rs"]
+mod new_start;
+
+#[laravel::test]
+async fn an_update_never_changes_a_strategy_once_someone_has_an_account(_app: Application) -> laravel::Result<()> {
+    let update = async || laravel::db::transaction(async |tx| new_start::migrate(tx).await).await;
+    // What websites started with before.
+    let old = Signals {
+        trail: None,
+        take_profit: None,
+        ..Signals::from_stop_loss(8)
+    };
+    let mut first = strategies().await?.remove(0);
+    update!(first { signals: old.clone() }).await?;
+    let user = User::factory().create().await?;
+    update().await?;
+    assert_eq!(strategies().await?[0].signals, old);
+    // Nobody has saved any settings, and the bot still trades by its strategy.
+    assert!(trader_now().await?.rules.is_none());
+    assert_eq!(trader_now().await?.rules_now().await?.signals(), old);
+
+    user.delete().await?;
+    update().await?;
+    assert_eq!(strategies().await?[0].signals, Signals::from_stop_loss(8));
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_settings_everyone_starts_with_can_trade_real_money(app: Application) -> laravel::Result<()> {
+    let user = owner().await?;
+    let start = trader_now().await?.rules_now().await?;
+    assert!(protect::takes_gains(&start));
+    assert!(sense::review(&start, 80).is_empty());
+    app.get("/settings/trading")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("ready.signals", 50)
+        .equals("ready.styles.1.name", "Balanced")
+        .equals("ready.signals.7", serde_json::to_value(start.signals())?);
+    Ok(())
+}
+
+#[laravel::test]
+async fn every_ready_made_strategy_can_be_saved(_app: Application) -> laravel::Result<()> {
+    for loss in 1..=50 {
+        let made = Signals::from_stop_loss(loss);
+        let rules = rules().with_signals(&made);
+        assert!(sense::refusal(&rules, &[], 80).is_none(), "{loss}");
+        assert!(made.trail.is_none_or(|trail| trail > loss && trail <= 50), "{loss}");
+        assert!((20..=200).contains(&made.average_days), "{loss}");
+    }
+    let bold = Signals::from_stop_loss(12);
+    assert_eq!(
+        (bold.take_profit, bold.trail, bold.average_days),
+        (Some(24), Some(15), 74)
+    );
+    assert_eq!(Signals::from_stop_loss(41).trail, None);
     Ok(())
 }
 
@@ -2465,7 +2531,7 @@ fn noticed(rules: &Rules) -> (Vec<&'static str>, Vec<&'static str>) {
 #[laravel::test]
 async fn notices_settings_that_cannot_do_what_they_say(_app: Application) -> laravel::Result<()> {
     type Change = fn(&mut Rules);
-    let cases: [(Change, &[&str], &[&str]); 24] = [
+    let cases: [(Change, &[&str], &[&str]); 29] = [
         (|_| {}, &[], &[]),
         (|one| one.take_profit = Some(1), &["take_profit"], &[]),
         (|one| one.take_profit = Some(2), &[], &["take_profit"]),
@@ -2484,7 +2550,7 @@ async fn notices_settings_that_cannot_do_what_they_say(_app: Application) -> lar
         (
             |one| (one.above_average, one.calm, one.greed) = (None, None, Some(99)),
             &[],
-            &[],
+            &["below_average"],
         ),
         (|one| one.greed = Some(100), &[], &["greed"]),
         (|one| one.calm = Some(50), &[], &["calm"]),
@@ -2512,12 +2578,75 @@ async fn notices_settings_that_cannot_do_what_they_say(_app: Application) -> lar
         ),
         (|one| one.above_average = Some(0), &[], &["below_average"]),
         (|one| one.dip = Some(5), &[], &["dip"]),
+        // It can buy down to the level where it sells.
+        (
+            |one| (one.above_average, one.dip) = (None, Some(5)),
+            &[],
+            &["below_average"],
+        ),
+        (|one| one.buy_needs = Some(2), &[], &["buy_needs", "below_average"]),
+        (
+            |one| (one.above_average, one.below_average, one.trail) = (None, None, Some(10)),
+            &[],
+            &[],
+        ),
+        // Selling takes another trigger too, so the average can't do it alone.
+        (
+            |one| (one.above_average, one.trail, one.sell_needs) = (None, Some(10), Some(2)),
+            &[],
+            &["sell_needs"],
+        ),
+        (|one| *one = one.with_signals(&Signals::from_stop_loss(8)), &[], &[]),
     ];
     for (at, (change, refused, warned)) in cases.into_iter().enumerate() {
         let mut changed = Rules { trail: None, ..rules() };
         change(&mut changed);
         assert_eq!(noticed(&changed), (refused.to_vec(), warned.to_vec()), "case {at}");
     }
+    Ok(())
+}
+
+#[laravel::test]
+async fn selling_below_the_average_misses_dips_as_the_warning_says(_app: Application) -> laravel::Result<()> {
+    // The average is £39,800, so it sells below £39,402. The recent high is £40,000.
+    let dips = |least| Rules {
+        above_average: None,
+        calm: None,
+        dip: Some(least),
+        ..rules()
+    };
+    let at = |pounds: i64| Coin {
+        bid: pounds * SCALE,
+        ask: pounds * SCALE,
+        ..coin()
+    };
+    let bought = |coin: Coin, paid: i64| Coin {
+        held: Some(Held {
+            units: SCALE,
+            price: paid * SCALE,
+            peak: paid * SCALE,
+        }),
+        ..coin
+    };
+    let missed = decide(&dips(5), &money(), &at(38_000));
+    assert_eq!(missed.action, Action::Wait);
+    assert!(missed.reason.contains("sell again at once"), "{}", missed.reason);
+    // A smaller dip is bought, and a fall of 0.3% sells it.
+    assert_eq!(decide(&dips(1), &money(), &at(39_500)).action, Action::Buy);
+    let sold = decide(&dips(1), &money(), &bought(at(39_400), 39_500));
+    assert_eq!(sold.action, Action::Sell);
+    assert!(noticed(&dips(5)).1.contains(&"below_average"));
+
+    let kept = Rules {
+        below_average: None,
+        ..dips(5)
+    };
+    assert_eq!(decide(&kept, &money(), &at(38_000)).action, Action::Buy);
+    assert_eq!(
+        decide(&kept, &money(), &bought(at(38_000), 38_000)).action,
+        Action::Hold
+    );
+    assert!(!noticed(&kept).1.contains(&"below_average"));
     Ok(())
 }
 
@@ -4103,7 +4232,7 @@ async fn changing_a_shared_strategy_reaches_every_bot_with_one_code(app: Applica
     };
     let safer = Rules {
         stop_loss: 5,
-        take_profit: Some(20),
+        take_profit: Some(10),
         ..first.clone()
     };
     change(&safer, None).await.assert_valid(&[]);

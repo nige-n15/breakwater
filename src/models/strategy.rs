@@ -31,6 +31,80 @@ pub struct Signals {
     pub sell_needs: Option<i64>,
 }
 
+/// A ready-made strategy, made from its stop-loss in percent.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Style {
+    pub name: &'static str,
+    pub loss: i64,
+    pub about: &'static str,
+}
+
+impl Style {
+    /// What everyone starts with.
+    pub const BALANCED: Style = Style {
+        name: "Balanced",
+        loss: 8,
+        about: "Some room for the price to move.",
+    };
+    const ALL: [Style; 3] = [
+        Style {
+            name: "Careful",
+            loss: 5,
+            about: "Small losses, but sells more often.",
+        },
+        Style::BALANCED,
+        Style {
+            name: "Bold",
+            loss: 12,
+            about: "Waits for bigger gains, and risks bigger losses.",
+        },
+    ];
+}
+
+/// What the pages need to fill in a strategy as someone types its stop-loss, so the sums are only done here.
+#[derive(Serialize)]
+pub struct ReadyMade {
+    styles: [Style; 3],
+    /// For each stop-loss it can have, from 1%.
+    signals: Vec<Signals>,
+}
+
+impl ReadyMade {
+    pub fn all() -> ReadyMade {
+        ReadyMade {
+            styles: Style::ALL,
+            signals: (1..=Signals::MOST_LOSS).map(Signals::from_stop_loss).collect(),
+        }
+    }
+}
+
+impl Signals {
+    /// The biggest stop-loss `Rules` allows, in percent.
+    const MOST_LOSS: i64 = 50;
+
+    /// Every other signal, worked out from the stop-loss. These are rules of thumb: aim to gain twice what is risked,
+    /// follow the price up from a little further away than the stop-loss, and use a longer average when there is more
+    /// room to move. The rest are the same for everyone. Nothing here has been shown to make money.
+    pub fn from_stop_loss(loss: i64) -> Signals {
+        Signals {
+            stop_loss: loss,
+            take_profit: Some(loss * 2),
+            // Past its highest setting it would sell before the stop-loss could.
+            trail: Some((loss * 5 + 3) / 4).filter(|trail| *trail <= 50),
+            average_days: (loss * 6 + 2).clamp(20, 200),
+            above_average: Some(1),
+            below_average: Some(1),
+            calm: Some(15),
+            greed: Some(75),
+            dip: None,
+            wait_hours: 24,
+            second_look: true,
+            buy_needs: None,
+            sell_needs: None,
+        }
+    }
+}
+
 impl Strategy {
     /// Comparing tries every one on past prices, so there can't be too many.
     pub const MOST: u64 = 12;

@@ -2,6 +2,16 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.27.0 - 2026-12-29 - A better starting point
+
+### Added
+
+- A warning when “Falls this far below its average” would make a strategy miss most dips, or sell soon after buying.
+
+### Changed
+
+- New websites start with the Balanced strategy, which takes profit at 16% and can be used with real money. Your saved strategies haven't changed.
+
 ## 0.26.0 - 2026-12-29 - Fewer codes
 
 ### Added

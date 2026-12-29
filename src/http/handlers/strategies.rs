@@ -10,7 +10,7 @@ use laravel::validation::invalid;
 use serde::Serialize;
 
 use super::trading::check_signals;
-use crate::models::{Bot, Rules, Strategy, Trader, User};
+use crate::models::{Bot, ReadyMade, Rules, Strategy, Trader, User};
 use crate::trading::sense::Finding;
 use crate::trading::{pilot, sense};
 
@@ -76,6 +76,7 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
             using => using,
             // The practice bots that follow each one. They pick up any change to it.
             bots => bots,
+            ready => ReadyMade::all(),
             most => Strategy::MOST,
             rules => &rules,
         },

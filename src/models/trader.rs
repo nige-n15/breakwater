@@ -2,7 +2,7 @@ use laravel::db;
 use laravel::model::{model, update};
 use serde::Serialize;
 
-use super::{Strategy, Watch};
+use super::{Signals, Strategy, Style, Watch};
 
 /// A bot that trades real money, off until a person starts it with a two-step code. The first one is always there.
 #[model]
@@ -245,8 +245,19 @@ impl Trader {
         }
         match &self.rules {
             Some(rules) => Ok(rules.clone()),
-            None => Ok(Rules::cautious(Watch::current().await?.currency)),
+            None => self.untouched().await,
         }
+    }
+
+    /// The settings before anyone has saved any. They trade by the strategy it follows, which an update never changes.
+    async fn untouched(&self) -> laravel::Result<Rules> {
+        let rules = Rules::cautious(Watch::current().await?.currency);
+        let strategy = match self.strategy_id {
+            Some(id) => Strategy::find(id).await?,
+            None => None,
+        };
+
+        Ok(strategy.map_or_else(|| rules.clone(), |one| rules.with_signals(&one.signals)))
     }
 
     /// Riskier rules that haven't started yet, and when they do.
@@ -338,6 +349,8 @@ impl Trader {
 impl Rules {
     /// What the page starts with. Small amounts, and nothing here has been shown to make money.
     pub fn cautious(currency: String) -> Rules {
+        let signals = Signals::from_stop_loss(Style::BALANCED.loss);
+
         Rules {
             currency,
             coins: vec!["XBT".into()],
@@ -345,20 +358,20 @@ impl Rules {
             most_in_one: 30,
             biggest_buy: 10,
             most_a_day: 20,
-            stop_loss: 8,
+            stop_loss: signals.stop_loss,
             max_loss: 20,
-            average_days: 50,
-            above_average: Some(1),
-            calm: Some(15),
-            dip: None,
-            greed: Some(75),
-            wait_hours: 24,
-            second_look: true,
-            below_average: Some(1),
-            trail: None,
-            take_profit: None,
-            buy_needs: None,
-            sell_needs: None,
+            average_days: signals.average_days,
+            above_average: signals.above_average,
+            calm: signals.calm,
+            dip: signals.dip,
+            greed: signals.greed,
+            wait_hours: signals.wait_hours,
+            second_look: signals.second_look,
+            below_average: signals.below_average,
+            trail: signals.trail,
+            take_profit: signals.take_profit,
+            buy_needs: signals.buy_needs,
+            sell_needs: signals.sell_needs,
         }
     }
 

@@ -30,13 +30,14 @@ import {
     lossesToReach,
     rulesOf,
     selling,
-    signalsFrom,
     tradingPage,
     twin,
     withSignals,
     workedOut,
     type Draft,
+    type ReadyMade,
     type Rules,
+    type Signals,
     type Strategy,
 } from '../../resources/js/trading';
 import { warningAfter } from '../../resources/js/warning';
@@ -71,6 +72,30 @@ const rules: Rules = {
     buy_needs: null,
     sell_needs: null,
 };
+/** As src/models/strategy.rs works them out. */
+const signalsFrom = (loss: number): Signals => ({
+    stop_loss: loss,
+    take_profit: loss * 2,
+    trail: loss > 40 ? null : Math.ceil(loss * 1.25),
+    average_days: Math.min(200, Math.max(20, loss * 6 + 2)),
+    above_average: 1,
+    below_average: 1,
+    calm: 15,
+    greed: 75,
+    dip: null,
+    wait_hours: 24,
+    second_look: true,
+    buy_needs: null,
+    sell_needs: null,
+});
+const ready: ReadyMade = {
+    styles: [
+        { name: 'Careful', loss: 5, about: '' },
+        { name: 'Balanced', loss: 8, about: '' },
+        { name: 'Bold', loss: 12, about: '' },
+    ],
+    signals: Array.from({ length: 50 }, (_, i) => signalsFrom(i + 1)),
+};
 const coins = [
     { code: 'XBT', name: 'Bitcoin' },
     { code: 'ETH', name: 'Ethereum' },
@@ -87,6 +112,7 @@ const props: Props = {
     waiting: null,
     suggestion: null,
     strategies: [],
+    ready,
     using: null,
     fill: null,
     coins,
@@ -486,9 +512,12 @@ describe('one number', () => {
 
     it('works out a strategy for any stop-loss the server allows', () => {
         for (let loss = 1; loss <= 50; loss++) {
-            const draft = type(draftOf(rules), 'stop_loss', String(loss));
+            const draft = type(draftOf(rules, ready.signals), 'stop_loss', String(loss));
             expect(rulesOf(draft)).toEqual({ ...rules, ...signalsFrom(loss) });
-            expect(draftOf(rulesOf(draft)!)).toEqual({ ...draft, levels: draftOf(rulesOf(draft)!).levels });
+            expect(draftOf(rulesOf(draft)!, ready.signals)).toEqual({
+                ...draft,
+                levels: draftOf(rulesOf(draft)!, ready.signals).levels,
+            });
             const { trail, take_profit } = signalsFrom(loss);
             expect(trail ?? 51).toBeGreaterThan(loss);
             expect(take_profit).toBe(loss * 2);
@@ -497,7 +526,7 @@ describe('one number', () => {
 
     it('works out amounts the server allows for any loss limit it allows', () => {
         for (const limit of [1, 9, 10, 11, 20, 333, 10_000]) {
-            const next = rulesOf(type(draftOf(rules), 'max_loss', String(limit)));
+            const next = rulesOf(type(draftOf(rules, ready.signals), 'max_loss', String(limit)));
             expect(next).toEqual({ ...rules, max_loss: limit, ...amountsFrom(limit) });
         }
         // The settings everyone starts with.
@@ -508,7 +537,7 @@ describe('one number', () => {
 
     it('stays in charge while it is half typed, and leaves the other half alone', () => {
         const mine = { ...rules, coins: ['ETH'], biggest_buy: 12, most_in_coins: 45 };
-        const start = workedOut(draftOf(mine), 'signals');
+        const start = workedOut(draftOf(mine, ready.signals), 'signals');
         for (const half of ['', '0', '8.5', '99']) {
             const draft = type(start, 'stop_loss', half);
             expect(draft.leads).toEqual({ signals: true, amounts: false });
@@ -520,13 +549,13 @@ describe('one number', () => {
     });
 
     it('is not in charge of anything chosen by hand', () => {
-        const leads = (more: Partial<Rules>) => draftOf({ ...rules, ...signalsFrom(8), ...more }).leads;
+        const leads = (more: Partial<Rules>) => draftOf({ ...rules, ...signalsFrom(8), ...more }, ready.signals).leads;
         expect(leads({})).toEqual({ signals: true, amounts: true });
         expect(leads({ greed: 60 })).toEqual({ signals: false, amounts: true });
         expect(leads({ stop_loss: 9 }).signals).toBe(false);
         expect(leads({ biggest_buy: 11 })).toEqual({ signals: true, amounts: false });
 
-        const start = draftOf({ ...rules, ...signalsFrom(8) });
+        const start = draftOf({ ...rules, ...signalsFrom(8) }, ready.signals);
         const changed = byHand({ ...start, levels: { ...start.levels, trail: '9' } }, 'signals');
         expect(changed.leads).toEqual({ signals: false, amounts: true });
         const back = byHand({ ...changed, coins: [], levels: { ...start.levels, biggest_buy: '' } }, 'signals');
@@ -627,6 +656,7 @@ describe('strategies', () => {
         const view = (canChange: boolean, most = 12) =>
             renderToStaticMarkup(
                 <Strategies
+                    ready={ready}
                     colours={null}
                     canChange={canChange}
                     strategies={strategies}
@@ -659,7 +689,14 @@ describe('strategies', () => {
 
     const edit = (props: Partial<Parameters<typeof Editor>[0]> = {}) =>
         renderToStaticMarkup(
-            <Editor strategies={strategies} rules={rules} onSaved={() => {}} onCancel={() => {}} {...props} />,
+            <Editor
+                strategies={strategies}
+                ready={ready}
+                rules={rules}
+                onSaved={() => {}}
+                onCancel={() => {}}
+                {...props}
+            />,
         );
     const saving = (shown: string) => shown.match(/<button class="button"([^>]*)>/)![1];
 

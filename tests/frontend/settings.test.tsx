@@ -21,10 +21,10 @@ describe('colours', () => {
     it('stay readable whatever someone picks', () => {
         for (const colour of [...everything, ...Object.values(original)]) {
             expect(contrast(textOn(colour), colour), colour).toBeGreaterThanOrEqual(4.5);
-            for (const surface of ['#161c22', '#1c242b', '#2b3640']) {
+            for (const surface of ['#110e22', '#201b38', '#362c62']) {
                 expect(contrast(lighten(colour), surface), `${colour} on ${surface}`).toBeGreaterThanOrEqual(4.5);
             }
-            for (const surface of ['#ffffff', '#fbfcfd', '#edf3f6', '#e4ecf0']) {
+            for (const surface of ['#ffffff', '#eef2f8', '#e5edff']) {
                 expect(contrast(darken(colour), surface), `${colour} on ${surface}`).toBeGreaterThanOrEqual(4.5);
                 expect(contrast(darken(colour, 3), surface), `${colour} on ${surface}`).toBeGreaterThanOrEqual(3);
             }
@@ -44,6 +44,14 @@ describe('colours', () => {
             '--main': original.main,
             '--bitcoin': '#ffcc00',
             '--on-bitcoin': '#000000',
+        });
+    });
+
+    it('uses lavender controls on indigo and respects personal colours', () => {
+        expect(palette()).toMatchObject({ '--main': '#3155b2', '--button-dark': '#bba8ff' });
+        expect(palette({ ...original, main: '#441100' })).toMatchObject({
+            '--button-dark': '#441100',
+            '--button-text-dark': '#ffffff',
         });
     });
 
@@ -93,7 +101,9 @@ describe('two-step sign-in', () => {
         expect(page({})).toContain('Set it up');
         expect(page({})).not.toMatch(/Turn it on|Turn it off/);
 
-        const setup = page({ setup: { key: 'ABCDEFGH', link: 'otpauth://totp/x', path: 'M0 0h1v1h-1z', size: 21 } });
+        const setup = page({
+            setup: { key: 'ABCDEFGH', link: 'otpauth://totp/x', path: 'M0 0h1v1h-1z', size: 21 },
+        });
         expect(setup).toContain('ABCD EFGH');
         expect(setup).toContain('href="otpauth://totp/x"');
         expect(setup).toContain('viewBox="-4 -4 29 29"');
@@ -123,7 +133,14 @@ it('lists what is new', () => {
     const html = renderToStaticMarkup(
         <WhatsNew
             colours={null}
-            releases={[{ version: '9.1.0', day: '2020-06-01', name: 'A name', notes: '<ul><li>A change</li></ul>' }]}
+            releases={[
+                {
+                    version: '9.1.0',
+                    day: '2020-06-01',
+                    name: 'A name',
+                    notes: '<ul><li>A change</li></ul>',
+                },
+            ]}
         />,
     );
     expect(html).toContain('A name</h2>');

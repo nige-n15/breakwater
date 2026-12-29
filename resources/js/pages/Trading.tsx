@@ -113,7 +113,11 @@ export default function Trading(props: Props) {
     const saved = JSON.stringify(asked);
 
     return (
-        <SettingsPage colours={colours} current="/settings/trading">
+        <SettingsPage
+            colours={colours}
+            current="/settings/trading"
+            ask={<Ask canChange={canChange} draft={question} />}
+        >
             {props.bots.length > 1 && <Which bot={props.bot} bots={props.bots} />}
             <Status {...props}>
                 <button className="quiet help-choosing" onClick={() => setQuestion({ text: helpChoosing })}>
@@ -125,7 +129,6 @@ export default function Trading(props: Props) {
             <Change key={`${props.bot} ${saved} ${suggestion?.id}`} {...props} asked={asked} saved={saved} />
             {orders.length > 0 && <Orders orders={orders} />}
             <HowItWorks cap={props.cap} />
-            <Ask canChange={canChange} draft={question} />
         </SettingsPage>
     );
 }
@@ -173,6 +176,10 @@ function Status({ children, ...props }: Props & { children: ReactNode }) {
                     It can&apos;t buy until LIVE_MAX_GBP, the most it may ever use, is set in Coolify.
                 </Problem>
             )}
+            <span className="money real">
+                <Icon shape="real" />
+                Real money
+            </span>
             <p className={halted ? 'state halted' : buying ? 'state automatic' : 'state'}>
                 <Icon shape={icon} />
                 {words}
@@ -244,7 +251,10 @@ export function Stop({ bot, buying, holding }: { bot?: number; buying: boolean; 
     const { busy, problem, options } = useAction();
     const all = bot === undefined;
     const stop = (hand_over: boolean) =>
-        router.delete('/automatic-trading', { ...options, data: all ? { hand_over } : { bot, hand_over } });
+        router.delete('/automatic-trading', {
+            ...options,
+            data: all ? { hand_over } : { bot, hand_over },
+        });
 
     return (
         <>
@@ -379,7 +389,12 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                             <section className="waiting" aria-labelledby="waiting">
                                 <h2 id="waiting">
                                     <Icon shape="waiting" />
-                                    Starts {when(waiting.at, { weekday: 'long', hour: '2-digit', minute: '2-digit' })}
+                                    Starts{' '}
+                                    {when(waiting.at, {
+                                        weekday: 'long',
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                    })}
                                 </h2>
                                 <Changes changes={differences(rules, waiting.rules, coins)} />
                                 {canChange && (
@@ -406,11 +421,12 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                         </div>
                     )}
                     <fieldset className="levels" disabled={!canChange || saving}>
-                        <Group icon="limit" title="Your limits" note="It never buys past any of these.">
+                        <Group icon="limit" title="Spending limits" note="It never buys past any of these.">
                             <Limits
                                 {...field}
                                 coins={coins}
                                 mostCash={props.mostCash}
+                                cap={props.cap}
                                 loss={levelOf(draft, 'stop_loss')}
                             />
                         </Group>
@@ -832,6 +848,7 @@ export function HowMany({ which, draft, setDraft, errors, changes }: Editing & {
 
 /** Coins, currency and amounts. The amounts follow from the loss limit until someone changes one by hand. */
 export function Limits({
+    cap,
     coins,
     mostCash,
     loss,
@@ -839,6 +856,7 @@ export function Limits({
 }: Editing & {
     coins: Choice[];
     mostCash: string | null;
+    cap?: number | null;
     /** The stop-loss that goes with them, in percent. Null while it is half typed. */
     loss: number | null;
 }) {
@@ -859,6 +877,9 @@ export function Limits({
                         { icon: 'clock', name: 'In 24 hours', value: `£${levels.most_a_day}` },
                         { icon: 'pounds', name: 'Kept as cash', value: `${100 - Number(levels.most_in_coins)}%` },
                         { icon: 'share', name: 'In one coin', value: `${levels.most_in_one}%` },
+                        ...(cap == null
+                            ? []
+                            : [{ icon: 'limit' as const, name: 'Ceiling for all live bots', value: pounds(cap) }]),
                     ]}
                 />
                 <p className="note">
@@ -917,7 +938,10 @@ function Fiat({ draft, setDraft }: Editing) {
                     aria-describedby="fiat-help"
                     value={rest(draft.levels.most_in_coins)}
                     onChange={(event) =>
-                        setDraft({ ...draft, levels: { ...draft.levels, most_in_coins: rest(event.target.value) } })
+                        setDraft({
+                            ...draft,
+                            levels: { ...draft.levels, most_in_coins: rest(event.target.value) },
+                        })
                     }
                 />
                 <span>%</span>

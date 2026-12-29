@@ -521,6 +521,7 @@ describe('one number', () => {
         expect(simple).toMatch(/name="style" checked=""\/>Balanced/);
         expect(simple).toContain('About 20 losing trades in a row');
         expect(simple).toMatch(/Kept as cash<\/dt><dd>40%/);
+        expect(simple).toMatch(/Ceiling for all live bots<\/dt><dd>£100\.00/);
         for (const id of ['biggest_buy', 'most_in_coins', 'fiat', 'trail', 'greed']) {
             expect(simple).not.toContain(`id="${id}"`);
         }

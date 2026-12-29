@@ -142,6 +142,8 @@ struct AccountView {
     stale: bool,
     problem: Option<String>,
     total: f64,
+    cash: f64,
+    coins: f64,
     assets: Vec<AssetView>,
     orders: Vec<OpenOrderView>,
     trades: Vec<FillView>,
@@ -344,11 +346,19 @@ async fn account_view(now: i64) -> laravel::Result<Option<AccountView>> {
         .map(|account| (account.total, account.assets, account.orders, account.trades))
         .unwrap_or_default();
 
+    let cash: i64 = assets
+        .iter()
+        .filter(|asset| CURRENCIES.contains(&asset.code.as_str()))
+        .filter_map(|asset| asset.value)
+        .sum();
+
     Ok(Some(AccountView {
         checked,
         stale: checked.is_some_and(|checked| now - checked > 600),
         problem: snapshot.problem,
         total: money(total),
+        cash: money(cash),
+        coins: money(total - cash),
         assets: assets.into_iter().map(asset_view).collect(),
         orders: orders.into_iter().map(open_order_view).collect(),
         trades: trades.into_iter().take(20).map(fill_view).collect(),

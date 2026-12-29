@@ -5,30 +5,23 @@
 
 @source '../js';
 
-/*
- * One layout with two looks, so nothing moves when a device switches at sunset. By day it is slack water: one pale
- * sheet with round corners, ruled with hairlines. By night it is a lighthouse's watch room: separate dim tiles, where
- * a lit surface means something is wrong. Only the two lists below and the few rules after them know which it is.
- *
- * colours.ts adds the colours each person can choose, black or white to go on them, and versions that show up as lines
- * and dots on a light or a dark page.
- */
+/* Watchroom uses the same layout in both modes. Personal colours come from colours.ts. */
 html {
-    background: #edf3f6;
+    background: #eef2f8;
     color-scheme: light;
 }
 .page {
-    --base: #edf3f6;
-    --panel: #fbfcfd;
-    --raised: #e4ecf0;
+    --base: #eef2f8;
+    --panel: #ffffff;
+    --raised: #e5edff;
     --field: white;
-    --line: #dce4e9;
+    --line: #d7e1ed;
     --edge: #7b8d99;
     --rail: #b9c7cf;
-    --ink: #22323d;
-    --quiet: #55656f;
-    --up: #0f6f54;
-    --down: #b81f45;
+    --ink: #162941;
+    --quiet: #51637c;
+    --up: #09704b;
+    --down: #ad3145;
     --stop: #b3261e;
     --stop-edge: #b3261e;
     /* Trouble */
@@ -53,28 +46,24 @@ html {
     --bitcoin-line: var(--bitcoin-on-light);
     --ethereum-line: var(--ethereum-on-light);
     --other-line: var(--other-on-light);
-    --chosen: color-mix(in srgb, var(--main) 9%, var(--panel));
-    --on-chosen: var(--main-text);
-    /* The sheet is the colour of its own lines, which show through the 1px gaps between panels. */
-    --sheet: var(--line);
-    --sheet-round: 1.5rem;
-    --sheet-clip: clip;
-    --bare: var(--panel);
-    --gap: 1px;
-    --inset: 0.75rem;
-    --tile: 0;
-    --ring: 0 0 transparent;
+    --chosen: var(--raised);
+    --button: var(--main);
+    --button-text: var(--on-main);
+    --ask: var(--accent);
+    --ask-text: var(--on-accent);
+    --gap: 1rem;
+    --inset: clamp(1rem, 2.25vw, 2.5rem);
+    --tile: 0.8rem;
+    --ring: 0 0 0 1px var(--line);
     --shadow: 0 0.5rem 2rem rgb(34 50 61 / 16%);
-    /* Marks the bar for saving when there is something to save. */
-    --unsaved: inset 0 2px var(--main-line);
-    --round: 1.5rem;
-    --soft: 0.9rem;
-    --press: 99px;
+    --unsaved: 0 0 0 2px var(--main-line);
+    --round: 0.8rem;
+    --soft: 0.6rem;
+    --press: 0.55rem;
     --pad: 1.25rem;
-    /* The assistant's column, and the Ask button at its foot. */
-    --side: 22rem;
+    --side: clamp(21rem, 27vw, 26rem);
     /* The least height of anything that can be pressed. */
-    --tap: 2.25rem;
+    --tap: 2.5rem;
     min-height: 100dvh;
     background: var(--base);
     color: var(--ink);
@@ -85,29 +74,29 @@ html {
     letter-spacing: 0.01em;
 }
 [data-theme='dark'] {
-    background: #161c22;
+    background: #110e22;
     color-scheme: dark;
 }
 [data-theme='dark'] .page {
-    --base: #161c22;
-    --panel: #1c242b;
-    --raised: #2b3640;
-    --field: #161c22;
-    --line: #323e48;
-    --edge: #71828f;
-    --rail: #4b5965;
-    --ink: #d8e0e5;
-    --quiet: #a3b1bb;
-    --up: #58c79c;
-    --down: #f4848c;
+    --base: #110e22;
+    --panel: #201b38;
+    --raised: #362c62;
+    --field: #110e22;
+    --line: #40375f;
+    --edge: #9387ba;
+    --rail: #635783;
+    --ink: #f8f6ff;
+    --quiet: #c2badd;
+    --up: #68d6b4;
+    --down: #ff95a0;
     --stop: #b8390f;
     --stop-edge: #db6a44;
     --alert: #fdf0e4;
     --alert-edge: #b8390f;
     --on-alert: #2a1410;
     --alert-strong: #9c2a08;
-    --automatic: #d8e0e5;
-    --on-automatic: #161c22;
+    --automatic: #f8f6ff;
+    --on-automatic: #110e22;
     --bolt: var(--accent-on-light);
     --sand: var(--panel);
     --practice: #ffd34d;
@@ -120,22 +109,11 @@ html {
     --bitcoin-line: var(--bitcoin-on-dark);
     --ethereum-line: var(--ethereum-on-dark);
     --other-line: var(--other-on-dark);
-    --chosen: var(--raised);
-    --on-chosen: var(--ink);
-    --sheet: transparent;
-    --sheet-round: 0;
-    --sheet-clip: visible;
-    --bare: transparent;
-    --gap: 0.5rem;
-    --inset: 0.5rem;
-    --tile: 1.125rem;
-    --ring: 0 0 0 1px var(--line);
+    --button: var(--button-dark);
+    --button-text: var(--button-text-dark);
+    --ask: var(--ask-dark);
+    --ask-text: var(--ask-text-dark);
     --shadow: 0 0.5rem 2rem rgb(0 0 0 / 35%);
-    --unsaved: 0 0 0 1px var(--main-line);
-    --round: 1.125rem;
-    --soft: 0.7rem;
-    --press: 0.7rem;
-    --pad: 1rem;
 }
 @media (max-width: 48rem), (pointer: coarse) {
     .page {
@@ -145,45 +123,13 @@ html {
 @media (max-width: 48rem) {
     .page {
         --pad: 1rem;
-        --inset: 0.5rem;
+        --inset: 0.875rem;
+        --gap: 0.875rem;
     }
 }
 
-/* By night, switches sit in a groove and the Ask button is a lamp. */
-[data-theme='dark'] {
-    .switch {
-        padding: 0.125rem;
-        border: 1px solid var(--line);
-        background: var(--base);
-    }
-    .switch [aria-pressed='true'] {
-        border-color: transparent;
-        background: var(--main);
-        color: var(--on-main);
-    }
-    .ask-button {
-        justify-content: start;
-        border-color: var(--edge);
-        background: var(--raised);
-        color: var(--ink);
-    }
-    .ask-button:hover {
-        background: color-mix(in srgb, var(--raised) 88%, white);
-    }
-    .ask-button .icon {
-        display: grid;
-        place-items: center;
-        width: 3rem;
-        height: 100%;
-        margin-right: 0.9rem;
-        border-radius: 99px;
-        background: var(--accent);
-        color: var(--on-accent);
-    }
-    /* Pale words that are part of a bright label stay as they are. */
-    .trade.real {
-        background: color-mix(in srgb, var(--stop) 18%, var(--panel));
-    }
+[data-theme='dark'] .trade.real {
+    background: color-mix(in srgb, var(--stop) 18%, var(--panel));
 }
 
 /* Surfaces */
@@ -193,13 +139,10 @@ html {
     align-content: start;
     gap: var(--gap);
     margin: 0 var(--inset) var(--inset);
-    overflow: var(--sheet-clip);
-    border-radius: var(--sheet-round);
-    background: var(--sheet);
 }
 .panel {
     min-width: 0;
-    padding: 0.75rem var(--pad) 1rem;
+    padding: var(--pad);
     border-radius: var(--tile);
     background: var(--panel);
     box-shadow: var(--ring);
@@ -209,15 +152,8 @@ html {
 .practice > .panel {
     background: var(--sand);
 }
-/* On the sheet by day, on nothing by night. */
-.bare {
-    background: var(--bare);
-}
 .notice {
-    padding: 0.75rem var(--pad);
-}
-[data-theme='dark'] .notice {
-    padding: 0;
+    min-width: 0;
 }
 
 /* Words and figures */
@@ -349,11 +285,11 @@ h3 {
 }
 .button {
     border-color: var(--main-line);
-    background: var(--main);
-    color: var(--on-main);
+    background: var(--button);
+    color: var(--button-text);
 }
 .button:hover {
-    background: color-mix(in srgb, var(--main) 88%, black);
+    box-shadow: inset 0 0 0 2px var(--button-text);
 }
 .button.stop {
     border-color: var(--stop-edge);
@@ -408,7 +344,7 @@ h3 {
     min-height: var(--tap);
     padding-inline: 0.7rem;
     border: 1px solid transparent;
-    border-radius: 99px;
+    border-radius: var(--press);
     color: var(--quiet);
     font-size: 0.9375rem;
     font-weight: 500;
@@ -422,9 +358,9 @@ h3 {
     margin-right: 0.25em;
 }
 :is(.switch [aria-pressed='true'], .tabs :is([aria-pressed='true'], [aria-current])) {
-    border-color: color-mix(in srgb, var(--main-line) 40%, transparent);
+    border-color: var(--main-line);
     background: var(--chosen);
-    color: var(--on-chosen);
+    color: var(--main-text);
 }
 summary {
     display: flex;
@@ -460,7 +396,7 @@ summary > .icon:last-child {
     flex: none;
     width: 1.2rem;
     height: 1.2rem;
-    accent-color: var(--main);
+    accent-color: var(--button);
 }
 /* The arrows crowd the figure. The keyboard's own still work. */
 [type='number'] {
@@ -493,9 +429,6 @@ summary > .icon:last-child {
     height: 1.5rem;
     margin-right: 0.6rem;
     color: var(--alert-strong);
-}
-.workspace > .problem {
-    margin: 0 var(--inset) var(--inset);
 }
 .check {
     padding: 1rem;
@@ -620,7 +553,7 @@ summary > .icon:last-child {
     min-height: var(--tap);
     padding-inline: 0.9rem;
     border: 1px solid transparent;
-    border-radius: 99px;
+    border-radius: var(--press);
     color: var(--quiet);
     font-weight: 500;
     white-space: nowrap;
@@ -656,48 +589,181 @@ summary > .icon:last-child {
     }
 }
 
-/* The front page: a line about the money, and one of two views filling the rest of the screen. */
-.workspace {
+/* Shared navigation. The same controls move above the content on smaller screens. */
+.watchroom {
+    display: grid;
+    grid-template-columns: 14.5rem minmax(0, 1fr);
+    max-width: 112rem;
+    margin: auto;
+}
+.watchroom > .sheet {
+    padding-block: 1.6rem;
+    margin-bottom: 0;
+}
+.watchroom h1 {
+    font-size: clamp(2rem, 3vw, 2.5rem);
+    letter-spacing: -0.035em;
+}
+.watchroom h2 {
+    font-size: 1.2rem;
+    letter-spacing: -0.015em;
+}
+.navigation {
     display: flex;
     flex-direction: column;
-    /* A chart taller than this only looks more alarming. */
-    min-height: min(100dvh, 72rem);
+    align-items: start;
+    gap: 1.4rem;
+    padding: 1.8rem 1rem;
+    background: color-mix(in srgb, var(--panel) 55%, var(--base));
+    border-right: 1px solid var(--line);
 }
-.workspace > .sheet {
-    flex: 1 0 auto;
-    grid-template-rows: auto minmax(0, 1fr);
-    align-content: stretch;
+@media (min-width: 76rem) and (min-height: 46rem) {
+    .navigation {
+        position: sticky;
+        top: 0;
+        align-self: start;
+        min-height: 100dvh;
+        max-height: 100dvh;
+        overflow-y: auto;
+        z-index: 4;
+    }
+}
+.navigation .brand {
+    display: grid;
+    grid-template-columns: auto auto;
+    font-size: 1.35rem;
+    line-height: 1.2;
+}
+.navigation .brand > .icon {
+    grid-row: 1 / 3;
+    width: 2.3rem;
+    height: 2.3rem;
+    color: var(--main-text);
+}
+.navigation .edition {
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    color: var(--quiet);
+    font-size: 0.8125rem;
+}
+.navigation .tabs,
+.utilities {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+}
+.navigation .tabs > * {
+    min-height: 3rem;
+    font-weight: 600;
+}
+.navigation .tabs :is([aria-pressed='true'], [aria-current]) {
+    border-color: transparent;
+    box-shadow: inset 3px 0 var(--main-text);
+}
+.utilities {
+    margin-top: auto;
+    color: var(--quiet);
+    font-size: 0.9375rem;
+}
+.overview {
+    display: grid;
+    gap: 0.55rem;
+    padding: 1.25rem 0.4rem 0;
+    border-top: 1px solid var(--line);
+    overflow-wrap: anywhere;
+}
+.overview b {
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.3;
+}
+.hello,
+.why {
+    color: var(--quiet);
+    font-size: 0.9375rem;
 }
 .intro {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0 1rem;
-    min-height: 2.75rem;
-    padding: 0.25rem var(--pad);
-    background: var(--bare);
+    gap: 0 1.25rem;
 }
-[data-theme='dark'] .intro {
-    min-height: 0;
-    padding: 0 0.5rem;
+.intro h1 {
+    margin-right: auto;
 }
-.intro .why {
-    flex: 1 1 8.5rem;
-    color: var(--quiet);
+.intro .plain:not(.automatic) {
+    color: var(--main-text);
 }
-.intro a.plain {
-    margin-left: auto;
-}
-.page .intro .automatic {
+.page :is(.intro, .utilities) .plain {
     text-decoration: none;
 }
-.view {
-    display: grid;
-    min-height: 0;
-    background: var(--bare);
+.page :is(.intro, .utilities) .plain:hover {
+    text-decoration: underline;
 }
-.view > * {
-    background: var(--sheet);
+.watchroom .tabs {
+    flex-wrap: wrap;
+}
+.watchroom .tabs > * {
+    border-radius: var(--press);
+}
+.watchroom .sheet > .tabs {
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--line);
+}
+@media (max-width: 75.999rem) {
+    .watchroom {
+        display: block;
+    }
+    .navigation {
+        flex-flow: row wrap;
+        align-items: center;
+        gap: 0.5rem 1rem;
+        padding: 0.75rem var(--inset);
+        border: 0;
+        border-bottom: 1px solid var(--line);
+    }
+    .navigation .brand {
+        margin-right: auto;
+    }
+    .navigation .tabs {
+        flex-direction: row;
+        width: auto;
+        order: 1;
+        flex: 1 0 100%;
+    }
+    .navigation .tabs > * {
+        flex: 1;
+        justify-content: center;
+    }
+    .navigation .tabs :is([aria-pressed='true'], [aria-current]) {
+        box-shadow: inset 0 -3px var(--main-text);
+    }
+    .utilities,
+    .overview {
+        display: flex;
+        flex-flow: row wrap;
+        gap: 0.25rem 1rem;
+        align-items: center;
+        width: auto;
+    }
+    .utilities {
+        margin: 0;
+    }
+    .overview {
+        order: 2;
+        flex-basis: 100%;
+        padding: 0.5rem 0 0;
+    }
+    .overview b {
+        font-size: 1rem;
+    }
+    .watchroom > .sheet {
+        padding-top: 1rem;
+    }
+}
+.view {
+    min-width: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
     .view > * {
@@ -713,7 +779,7 @@ summary > .icon:last-child {
 /* The market */
 .desk {
     display: grid;
-    grid-template: 'chart' 'assistant' 'markets' 'tape' 'posts' / minmax(0, 1fr);
+    grid-template: 'markets' 'chart' 'assistant' 'tape' 'posts' / minmax(0, 1fr);
     gap: var(--gap);
     min-height: 0;
 }
@@ -721,6 +787,9 @@ summary > .icon:last-child {
     display: flex;
     flex-wrap: wrap;
     grid-area: markets;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
     align-items: center;
     gap: 0.4rem 1rem;
 }
@@ -745,11 +814,10 @@ summary > .icon:last-child {
     /* Keeps the words for screen readers inside, or they would widen the page. */
     position: relative;
     display: flex;
-    flex-basis: calc(100% + 1.25rem);
+    flex-basis: 100%;
     order: 2;
-    gap: 0.125rem;
-    margin-inline: -0.625rem;
-    padding-bottom: 0.5rem;
+    gap: 0.75rem;
+    padding-bottom: 0.25rem;
     overflow-x: auto;
     scrollbar-color: var(--rail) transparent;
     scrollbar-width: thin;
@@ -764,8 +832,9 @@ summary > .icon:last-child {
     gap: 0 0.65rem;
     width: 100%;
     height: 100%;
-    padding: 0.5rem 0.625rem;
-    border: 1px solid transparent;
+    padding: 0.85rem;
+    border: 1px solid var(--line);
+    background: var(--panel);
     border-radius: var(--soft);
     text-align: left;
 }
@@ -774,7 +843,7 @@ summary > .icon:last-child {
 }
 .quotes [aria-pressed='true'],
 .quotes [aria-pressed='true']:hover {
-    border-color: color-mix(in srgb, var(--main-line) 40%, transparent);
+    border-color: var(--main-line);
     background: var(--chosen);
 }
 .quotes button:focus-visible {
@@ -829,7 +898,7 @@ summary > .icon:last-child {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
-    padding: 0.65rem 0 0.25rem;
+    padding: var(--pad) 0 0.75rem;
 }
 :is(.chart > header, .chart-tools) {
     display: flex;
@@ -837,11 +906,13 @@ summary > .icon:last-child {
     align-items: center;
     gap: 0.35rem 1.1rem;
 }
-.chart > header {
+.chart > header,
+.chart-tools {
     padding-inline: var(--pad);
 }
 .chart-tools {
     column-gap: 0.6rem;
+    margin-top: 0.35rem;
     width: 100%;
 }
 .chart-tools .switch button {
@@ -853,13 +924,19 @@ summary > .icon:last-child {
 .chart .hitch {
     margin-inline: var(--pad);
 }
+.chart-style {
+    margin-left: auto;
+}
 .chart .now {
+    flex-basis: 100%;
+    flex-wrap: wrap;
     display: flex;
     align-items: baseline;
     gap: 0.7rem;
 }
 .chart .now b {
-    font-size: 1.375rem;
+    font-size: clamp(1.65rem, 2.5vw, 2.5rem);
+    letter-spacing: -0.03em;
     font-weight: 600;
     line-height: 1.2;
 }
@@ -898,6 +975,7 @@ summary > .icon:last-child {
     box-shadow: var(--shadow);
 }
 .guide ul {
+    bottom: 100%;
     right: 0;
 }
 .guide li + li {
@@ -907,7 +985,7 @@ summary > .icon:last-child {
     position: relative;
     isolation: isolate;
     flex: 1;
-    min-height: 20rem;
+    min-height: clamp(20rem, 40vh, 30rem);
 }
 .canvas {
     position: absolute;
@@ -948,6 +1026,7 @@ summary > .icon:last-child {
 
 .tape {
     grid-area: tape;
+    overflow-x: auto;
 }
 .tape h2 {
     margin-bottom: 0.25rem;
@@ -969,6 +1048,10 @@ summary > .icon:last-child {
     font-weight: 400;
 }
 
+.assistant,
+.trading > .panel {
+    background: var(--raised);
+}
 .assistant {
     display: grid;
     grid-area: assistant;
@@ -1137,103 +1220,18 @@ summary > .icon:last-child {
 }
 @media (min-width: 62rem) {
     .desk {
-        grid-template: 'markets markets markets' 'chart chart assistant' 1fr 'tape posts posts' / 19.5rem minmax(
-                0,
-                1fr
-            ) var(--side);
+        grid-template: 'markets markets' 'chart assistant' 'posts tape' / minmax(0, 1fr) var(--side);
+        align-items: start;
     }
     .desk:not(:has(.tape)) .posts {
         grid-column: 1 / -1;
     }
-}
-/* Everything on one screen. A panel with too much in it scrolls by itself. */
-@media (min-width: 80rem) {
-    .view:has(.desk) {
-        /* The rows below decide the height, not whatever is longest. */
-        min-height: 44rem;
-        contain: size;
-    }
-    .plot {
-        min-height: 0;
-    }
-    .desk {
-        grid-template: 'markets chart assistant' minmax(0, 1fr) 'tape posts assistant' 16rem / 19.5rem minmax(
-                0,
-                1fr
-            ) var(--side);
-    }
-    .desk:not(:has(.tape)) :is(.markets, .posts) {
-        grid-column: auto;
-    }
-    .desk:not(:has(.tape)) .markets {
-        grid-row: 1 / 3;
-    }
     .assistant {
-        padding-bottom: 4.75rem;
+        max-height: 38rem;
         overflow-y: auto;
     }
-    .posts {
-        overflow-y: auto;
-    }
-    .markets {
-        flex-flow: column;
-        align-items: stretch;
-    }
-    .markets header {
-        display: flex;
-        align-items: center;
-    }
-    .quotes {
-        flex: 1;
-        flex-direction: column;
-        min-height: 0;
-        padding-bottom: 0;
-        overflow: hidden auto;
-    }
-    .quotes li {
-        flex: none;
-    }
-    .quotes .name {
-        grid-column: 2;
-    }
-    .quotes .now {
-        display: contents;
-    }
-    .quotes .now b {
-        grid-column: 3;
-        text-align: right;
-    }
-    .quotes .move {
-        grid-row: 2;
-        grid-column: 3;
-        text-align: right;
-    }
-    .quotes .track {
-        grid-row: 2;
-        grid-column: 2;
-        margin: 0;
-    }
-}
-
-/* A small laptop has no room to spare around the chart. The list of markets shows the day's range too. */
-@media (min-width: 80rem) and (max-width: 90rem) {
-    .desk {
-        grid-template-columns: 18.5rem minmax(0, 1fr) var(--side);
-    }
-    .page {
-        --side: 21.5rem;
-    }
-    .chart .range {
-        display: none;
-    }
-    .chart-tools {
-        column-gap: 0.4rem;
-    }
-    .chart-tools .switch button {
-        padding-inline: 0.4rem;
-    }
-    .guide summary {
-        font-size: 0.875rem;
+    .posts ul {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
     }
 }
 
@@ -1344,23 +1342,6 @@ summary > .icon:last-child {
 :is(.sides, .tied, .end:not(.rose, .fell), .card > time) {
     color: var(--quiet);
 }
-.shares {
-    display: flex;
-    gap: 2px;
-    height: 0.5rem;
-    margin-block: 0.4rem 0.75rem;
-    overflow: hidden;
-    border-radius: 99px;
-}
-.shares:empty {
-    display: none;
-}
-.shares i {
-    flex-basis: 0;
-    min-width: 3px;
-    border: 1px solid var(--tone-line);
-    background: var(--tone);
-}
 .bar {
     height: 4px;
     margin-block: 0.35rem 0.2rem;
@@ -1388,7 +1369,14 @@ summary > .icon:last-child {
 .ledger .cards + details {
     border-top: 1px solid var(--line);
 }
-.ledger .panel:first-child .figure {
+@container (width < 34rem) {
+    .ledger .card > .origin {
+        grid-row: 4;
+        justify-self: start;
+        white-space: normal;
+    }
+}
+.ledger .figure {
     font-size: 1.1875rem;
 }
 @container (min-width: 34rem) {
@@ -1415,13 +1403,38 @@ summary > .icon:last-child {
         justify-self: start;
     }
 }
-@media (min-width: 68rem) {
+.balance {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 1rem 0.5rem;
+}
+.balance strong {
+    display: block;
+    font-size: clamp(1.65rem, 2.5vw, 2.35rem);
+    letter-spacing: -0.04em;
+    overflow-wrap: anywhere;
+}
+.balance > :is(dl, p) {
+    grid-column: 1 / -1;
+}
+.allocation {
+    width: 30cqi;
+    max-width: 8rem;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    mask: radial-gradient(circle, transparent 48%, black 50%);
+}
+@media (min-width: 62rem) {
     .ledger {
-        grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-        grid-template-rows: auto 1fr;
+        grid-template: 'holdings balance' 'trades waiting' / minmax(0, 1fr) var(--side);
+        align-items: start;
+    }
+    .ledger .balance {
+        grid-area: balance;
     }
     .ledger .panel:last-child {
-        grid-area: 1 / 2 / 3 / 3;
+        grid-area: trades;
     }
 }
 
@@ -1473,7 +1486,7 @@ summary > .icon:last-child {
 }
 .water-dot {
     border-color: var(--main-line);
-    background: var(--main);
+    background: var(--button);
 }
 .cash-dot {
     border-color: var(--cash-line);
@@ -1600,38 +1613,31 @@ figcaption .note {
 .changes {
     font-weight: 500;
 }
-.page > footer {
+.sheet > footer {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.25rem 2rem;
-    padding: 0.25rem calc(var(--inset) + var(--pad)) 1rem;
+    padding-block: 0.25rem 1rem;
     color: var(--quiet);
     font-size: 0.875rem;
 }
-:is(.page > footer, .sources) a {
+:is(.sheet > footer, .sources) a {
     display: inline-flex;
     align-items: center;
     min-height: var(--tap);
 }
-/* Leaves room at the end for the Ask button. */
-.page:has(.ask-button) {
-    padding-bottom: 4.5rem;
-}
-
-/* Asking. The buttons sit at the foot of the assistant's own column. */
+/* Ask and Paint sit in the navigation, clear of the chart and the settings. */
 .foot {
-    position: fixed;
-    right: calc(var(--inset) + 1rem);
-    bottom: calc(var(--inset) + 0.9rem);
-    z-index: 5;
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
-    width: calc(var(--side) - 2rem);
+    width: 100%;
 }
-/* The panels open over the buttons, whichever one was pressed. */
-.foot:has(.ask:not([inert])) {
-    z-index: 6;
+@media (max-width: 75.999rem) {
+    .foot {
+        width: auto;
+    }
 }
 .paint-button {
     display: flex;
@@ -1663,18 +1669,21 @@ figcaption .note {
     flex: 1;
     align-items: center;
     justify-content: center;
-    min-width: 0;
     height: 3rem;
     white-space: nowrap;
+    padding-inline: 0.85rem;
     border: 1px solid var(--accent-line);
-    border-radius: 99px;
-    background: var(--accent);
-    color: var(--on-accent);
+    border-radius: var(--press);
+    background: var(--ask);
+    color: var(--ask-text);
     font-size: 1.0625rem;
     font-weight: 600;
 }
+.question-label {
+    white-space: pre;
+}
 .ask-button:hover {
-    background: color-mix(in srgb, var(--accent) 90%, black);
+    box-shadow: inset 0 0 0 2px var(--ask-text);
 }
 .ask-button svg {
     width: 1.5rem;
@@ -1748,8 +1757,8 @@ figcaption .note {
 .mine {
     align-self: flex-end;
     border-radius: 1.1rem 1.1rem 0.3rem;
-    background: var(--main);
-    color: var(--on-main);
+    background: var(--button);
+    color: var(--button-text);
 }
 .reply {
     align-self: flex-start;
@@ -1811,6 +1820,8 @@ figcaption .note {
 
 /* Automatic trading: what it would do next, beside the settings that decide it */
 .status {
+    border-radius: var(--tile);
+    box-shadow: var(--ring);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -1994,11 +2005,11 @@ figcaption .note {
 }
 .toggle input:checked {
     border-color: var(--main-line);
-    background: var(--main);
+    background: var(--button);
 }
 .toggle input:checked::before {
     margin-left: auto;
-    background: var(--on-main);
+    background: var(--button-text);
 }
 .toggle input:disabled {
     opacity: 0.6;
@@ -2247,14 +2258,6 @@ figcaption .note {
         scrollbar-width: thin;
     }
 }
-@media (min-width: 80rem) {
-    .levels {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-    }
-    .strategy-form .levels {
-        grid-template-columns: minmax(0, 1fr);
-    }
-}
 
 /* Strategies: named sets of the settings above */
 .status select {
@@ -2480,8 +2483,8 @@ figcaption .note {
 }
 .bot .money.real {
     border-color: var(--main-line);
-    background: var(--main);
-    color: var(--on-main);
+    background: var(--button);
+    color: var(--button-text);
 }
 .bot .inside {
     display: grid;
@@ -2552,6 +2555,7 @@ figcaption .note {
 
 /* Appearance */
 .themes {
+    flex-wrap: wrap;
     width: fit-content;
     max-width: 100%;
     margin-top: 0.5rem;
@@ -2675,7 +2679,7 @@ figcaption .note {
         --panel: white;
         --ink: black;
     }
-    .page:has(.new-codes) :is(.top, .steps > :not(.new-codes), .quiet) {
+    .page:has(.new-codes) :is(.navigation, .sheet > h1, .sheet > nav, .top, .steps > :not(.new-codes), .quiet) {
         display: none;
     }
 }
@@ -2787,36 +2791,88 @@ figcaption .note {
     .top h1 {
         padding-left: 0.6rem;
     }
-    .intro {
-        column-gap: 0.75rem;
-        padding-block: 0.4rem;
+    .navigation {
+        gap: 0.35rem 0.5rem;
     }
-    .intro > :is(.hello, h1) {
-        flex-basis: 100%;
+    .navigation .brand {
+        font-size: 1.0625rem;
     }
-    .intro .why {
-        flex: none;
-        max-width: 100%;
+    .navigation .brand > .icon {
+        width: 1.6rem;
+        height: 1.6rem;
     }
-    .intro a.plain {
-        margin-left: 0;
-    }
-    /* The chart gives the day's lowest and highest itself. */
-    .quotes .track {
+    .question-label {
         display: none;
+    }
+    .foot button {
+        padding-inline: 0.6rem;
+        height: var(--tap);
+    }
+    .navigation .money {
+        font-size: 0.8125rem;
+        padding-inline: 0.45rem;
+    }
+    .navigation .money .icon,
+    .navigation .tabs .icon,
+    .utilities .icon {
+        display: none;
+    }
+    .navigation .tabs > * {
+        font-size: 0.9375rem;
+        white-space: normal;
+    }
+    .utilities {
+        margin-left: auto;
+    }
+    .utilities a.plain {
+        display: none;
+    }
+    .intro {
+        gap: 0 0.75rem;
+    }
+    .intro .plain {
+        font-size: 0.9375rem;
     }
     .quotes {
         display: grid;
-        overflow: clip;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.5rem;
+        max-height: 14rem;
+        overflow-y: auto;
+    }
+    .quotes .name {
+        overflow-wrap: anywhere;
+    }
+    .quotes .name small,
+    .quotes .track {
+        display: none;
+    }
+    .quotes .now {
+        overflow-wrap: anywhere;
+    }
+    .quotes button {
+        gap: 0.25rem;
+        padding: 0.6rem;
+    }
+    .quotes .badge {
+        grid-row: 1;
+        width: 1.6rem;
+        height: 1.6rem;
+    }
+    .quotes :is(.now, .track, .gone) {
+        grid-column: 1 / -1;
+    }
+    .quotes .name {
+        flex-wrap: wrap;
     }
     :is(.chart > header, .chart-tools) {
         gap: 0.35rem 0.75rem;
     }
     .chart .now {
-        display: contents;
+        gap: 0.25rem 0.7rem;
     }
     .chart .what {
-        flex: 1 0 auto;
+        flex-wrap: wrap;
     }
     .chart .range {
         margin-left: auto;
@@ -2830,7 +2886,8 @@ figcaption .note {
     .guide summary {
         font-size: 0.875rem;
     }
-    .chart .switch:not(.zoom) {
+    .chart-tools .switch:not(.zoom) {
+        flex-wrap: wrap;
         width: 100%;
     }
     .legend {
@@ -2844,14 +2901,6 @@ figcaption .note {
     .canvas {
         position: relative;
         height: 20rem;
-    }
-    .foot {
-        right: 0.75rem;
-        bottom: 0.75rem;
-        width: calc(100% - 1.5rem);
-    }
-    .foot > button {
-        box-shadow: var(--shadow);
     }
     .ask {
         border-radius: 0;
@@ -2901,7 +2950,8 @@ figcaption .note {
 }
 /* The narrowest phones have no room for the lighthouse. */
 @media (max-width: 23.5rem) {
-    .brand {
+    .brand,
+    .navigation .brand {
         grid-template-columns: auto;
     }
     .brand > .icon {

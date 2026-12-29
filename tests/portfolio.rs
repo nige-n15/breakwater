@@ -352,6 +352,8 @@ async fn refreshes_at_most_twice_a_minute_and_keeps_the_last_good_figures(app: A
     page()
         .await
         .equals("account.total", 338.5)
+        .equals("account.cash", 100.5)
+        .equals("account.coins", 238.0)
         .equals("account.problem", Value::Null)
         .has_count("account.assets", 5);
 

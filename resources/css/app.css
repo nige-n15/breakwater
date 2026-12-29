@@ -2223,6 +2223,9 @@ figcaption .note {
     padding-top: 0.75rem;
     border-top: 1px solid var(--line);
 }
+.past > section + section {
+    margin-top: 1rem;
+}
 .past .card {
     grid-template-columns: minmax(0, 1fr) auto;
 }

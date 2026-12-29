@@ -2208,6 +2208,12 @@ async fn trying_settings_on_the_page_changes_nothing(app: Application) -> larave
     // Prices swing 1% around a flat average, so it buys once and has no reason to sell.
     assert_eq!((&result["trades"], &result["still_open"]), (&json!(0), &json!(1)));
     assert!(result["start"].as_i64().unwrap() > 300 * SCALE);
+    // Climbing is met on every other day, and on all of the last 20 or so, which have both prices hour by hour.
+    let chances = &result["chances"];
+    assert_eq!(chances["each"][0][0], "above_average");
+    assert_eq!(chances["each"][0][1], chances["buys"]);
+    let [days, buys] = ["days", "buys"].map(|key| chances[key].as_i64().unwrap());
+    assert!((days / 2 + 9..=days / 2 + 12).contains(&buys), "{buys} of {days}");
     assert!(exchange.sides().is_empty() && trader_now().await?.rules.is_none());
 
     let silly = Rules {

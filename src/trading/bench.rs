@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use laravel::{db, task};
 
-use super::past::{self, Market, Past};
+use super::past::{self, Chances, Market, Past};
 use super::plan::Coin;
 use super::verdict::{self, Verdict};
 use super::{history, pilot};
@@ -68,7 +68,14 @@ impl Bench {
         .await?
     }
 
-    /// The same, and how far to believe it. Takes a few seconds.
+    /// How often they could have bought. `None` without enough prices.
+    pub async fn chances(&self, rules: &Rules) -> laravel::Result<Option<Chances>> {
+        let (Bench(prices), rules) = (self.clone(), rules.clone());
+
+        task::spawn_blocking(move || past::chances(&rules, &prices.markets, &prices.moods, prices.fee_bps)).await?
+    }
+
+    /// What they would have done, and how far to believe it. Takes a few seconds.
     pub async fn judge(&self, rules: &Rules) -> laravel::Result<Option<Verdict>> {
         let tries = count(rules).await?;
         let (Bench(prices), rules) = (self.clone(), rules.clone());

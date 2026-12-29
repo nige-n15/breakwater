@@ -6,7 +6,7 @@ import AutomaticProblems, { type AutomaticTrading } from '../../resources/js/com
 import type { Sum } from '../../resources/js/components/Compare';
 import NextCheck, { type Decision } from '../../resources/js/components/NextCheck';
 import Protection, { Advised, type Plan } from '../../resources/js/components/Protection';
-import { Result, type Past } from '../../resources/js/components/PastPrices';
+import { HowOften, Result, type Chances, type Past } from '../../resources/js/components/PastPrices';
 import Bots, { All, Create, Live, One as OneBot, type Bot, type LiveBot } from '../../resources/js/pages/Bots';
 import Warnings from '../../resources/js/components/Warnings';
 import VerdictOnPast, { type Verdict } from '../../resources/js/components/Verdict';
@@ -354,6 +354,37 @@ describe('past prices', () => {
     it('says when it stopped, or never bought', () => {
         expect(shown({ stopped: 300 * day })).toContain('reached your loss limit on');
         expect(shown({ trades: 0, still_open: 0 })).toContain('have bought anything');
+    });
+
+    it('says how often it could have bought, and which trigger held it back', () => {
+        const often = (more: Partial<Chances>, changed: Partial<Rules> = {}) =>
+            renderToStaticMarkup(
+                <HowOften
+                    chances={{
+                        days: 500,
+                        each: [
+                            ['above_average', 250],
+                            ['dip', 40],
+                        ],
+                        together: 4,
+                        buys: 4,
+                        ...more,
+                    }}
+                    rules={{ ...rules, ...changed }}
+                />,
+            );
+        const rare = often({}, { dip: 10 });
+        expect(rare).toContain('It could have bought on 4 of 500 days');
+        expect(rare).toMatch(/Climbing<\/p><p>250 days.*On a dip<\/p><p>40 days.*All at once<\/p><p>4 days/);
+        expect(rare).not.toContain('sold again at once');
+        expect(rare).not.toContain('any of your coins');
+
+        const missed = often({ buys: 1 }, { dip: 10, buy_needs: 1, coins: ['XBT', 'ETH'] });
+        expect(missed).toContain('On 3 days it had enough reasons to buy, but would have sold again at once');
+        expect(missed).toContain('any of your coins');
+        const alone = often({ each: [['dip', 1]], together: 1, buys: 1 }, { above_average: null, dip: 10 });
+        expect(alone).toContain('1 day<');
+        expect(alone).not.toContain('at once');
     });
 
     it('gives a verdict in words, with the dates, the luck and the tries', () => {

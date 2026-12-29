@@ -169,6 +169,53 @@ async fn short_waits_and_the_limit_for_a_day_both_count(_app: Application) -> la
 }
 
 #[laravel::test]
+async fn counts_the_days_it_could_have_bought(_app: Application) -> laravel::Result<()> {
+    // Days 210 to 212 are missing. It falls 6% on day 230, and the highest of 30 finishes forgets that 30 days later.
+    let gaps = |day: &i64| !(210..213).contains(day);
+    let price = |day| if day < 230 { 100 * SCALE } else { 94 * SCALE };
+    let fallen = || Market::from_closes(coin("XBT"), (0..270).filter(gaps).map(|day| (day * DAY, price(day))));
+    let count = |rules: &Rules, markets: &[Market]| past::chances(rules, markets, &HashMap::new(), FEE);
+
+    // The average starts at £100 and reaches £94 on the 20th day after the fall.
+    let both = Rules {
+        average_days: 20,
+        dip: Some(5),
+        ..simple()
+    };
+    let found = count(&both, &[fallen()])?.unwrap();
+    assert_eq!((found.days, found.together, found.buys), (67, 10, 10));
+    assert_eq!(found.each, [("above_average", 47), ("dip", 30)]);
+
+    // Either is enough.
+    let any = Rules {
+        buy_needs: Some(1),
+        ..both.clone()
+    };
+    assert_eq!(count(&any, &[fallen()])?.unwrap().together, 67);
+
+    // £94 is more than 1% below the average for the first 17 days, so it would have sold again at once.
+    let dips = Rules {
+        above_average: None,
+        below_average: Some(1),
+        ..both.clone()
+    };
+    let found = count(&dips, &[fallen()])?.unwrap();
+    assert_eq!((found.each, found.together, found.buys), (vec![("dip", 30)], 30, 13));
+
+    // Another coin at one price fills the gaps. One that is too new for an average changes nothing.
+    let level = Market::from_closes(coin("ETH"), (0..270).map(|day| (day * DAY, 100 * SCALE)));
+    let new = Market::from_closes(coin("SOL"), (255..270).map(|day| (day * DAY, 100 * SCALE)));
+    let found = count(&both, &[fallen(), level])?.unwrap();
+    assert_eq!((found.days, found.together), (70, 10));
+    assert_eq!(found.each, [("above_average", 70), ("dip", 30)]);
+    assert_eq!(count(&both, &[fallen(), new])?, count(&both, &[fallen()])?);
+
+    let short = Market::from_closes(coin("XBT"), (0..259).map(|day| (day * DAY, 100 * SCALE)));
+    assert!(count(&both, &[short])?.is_none());
+    Ok(())
+}
+
+#[laravel::test]
 async fn days_without_fear_and_greed_are_left_out(_app: Application) -> laravel::Result<()> {
     let fearful = Rules {
         greed: Some(50),
@@ -402,6 +449,9 @@ fn speed() -> laravel::Result<()> {
         let started = std::time::Instant::now();
         run(&follower(), &ten_years[..coins]);
         let replay = started.elapsed();
+        let started = std::time::Instant::now();
+        past::chances(&follower(), &ten_years[..coins], &HashMap::new(), FEE)?;
+        println!("{coins} coins: days it could have bought {:?}", started.elapsed());
         let started = std::time::Instant::now();
         let verdict = judged(&follower(), &ten_years[..coins], 1)?;
         println!(

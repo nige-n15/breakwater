@@ -113,7 +113,7 @@ pub const SETTINGS: [Setting; 17] = [
     signal(
         "dip",
         "It buys only when the price is at least this many percent below its 30-day high. With above_average on too, \
-         both must be true, which is rare",
+         both must be true, which is rare. With below_average on, it misses most dips",
         (1.0, 50.0),
         "on and higher, which buys less",
     ),
@@ -218,6 +218,13 @@ pub async fn look_at_trading_settings(assistant: &Assistant) -> laravel::Result<
                 "means": "You look at each buy first and may hold it back for four hours", "safer": "on",
             },
         ],
+        "how_it_buys": {
+            "follow_a_rise": "above_average on, dip off",
+            "buy_a_dip": "dip on, with above_average and below_average off. A simpler dip rule we tested on past prices \
+                          failed",
+            "own_mix": "anything else. Prefer one of the two above",
+            "with_either": "calm and greed are safety checks",
+        },
         "to_buy": "Every signal for buying that is on must agree, unless buy_needs asks for fewer. At least one must stay on.",
         "to_sell": "Any one signal for selling is enough, unless sell_needs asks for more.",
         "riskier_changes": "Once it has been switched on for the first time, a change that takes more risk starts \

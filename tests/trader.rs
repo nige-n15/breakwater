@@ -2210,6 +2210,11 @@ async fn trying_settings_on_the_page_changes_nothing(app: Application) -> larave
     assert!(result["start"].as_i64().unwrap() > 300 * SCALE);
     // Climbing is met on every other day, and on all of the last 20 or so, which have both prices hour by hour.
     let chances = &result["chances"];
+    // It never got 1% above its average with the settings in use.
+    assert_eq!(
+        (&result["now"]["trades"], &result["now"]["still_open"]),
+        (&json!(0), &json!(0))
+    );
     assert_eq!(chances["each"][0][0], "above_average");
     assert_eq!(chances["each"][0][1], chances["buys"]);
     let [days, buys] = ["days", "buys"].map(|key| chances[key].as_i64().unwrap());
@@ -2297,9 +2302,10 @@ async fn the_settings_everyone_starts_with_can_trade_real_money(app: Application
         .await
         .assert_ok()
         .assert_inertia()
-        .has_count("ready.signals", 50)
+        .has_count("ready.rise", 50)
+        .has_count("ready.dip", 50)
         .equals("ready.styles.1.name", "Balanced")
-        .equals("ready.signals.7", serde_json::to_value(start.signals())?);
+        .equals("ready.rise.7", serde_json::to_value(start.signals())?);
     Ok(())
 }
 
@@ -2311,6 +2317,16 @@ async fn every_ready_made_strategy_can_be_saved(_app: Application) -> laravel::R
         assert!(sense::refusal(&rules, &[], 80).is_none(), "{loss}");
         assert!(made.trail.is_none_or(|trail| trail > loss && trail <= 50), "{loss}");
         assert!((20..=200).contains(&made.average_days), "{loss}");
+        let dips = rules.with_signals(&Signals::buying_dips(loss));
+        assert!(sense::refusal(&dips, &[], 80).is_none(), "{loss}");
+        assert!(protect::takes_gains(&dips), "{loss}");
+        assert!(
+            !noticed(&dips)
+                .1
+                .iter()
+                .any(|field| ["dip", "below_average"].contains(field)),
+            "{loss}"
+        );
     }
     let bold = Signals::from_stop_loss(12);
     assert_eq!(
@@ -3285,9 +3301,16 @@ async fn a_wrong_code_after_the_warning_changes_nothing_and_the_next_one_saves(
             .json(json!({ "rules": churn(), "code": code, "anyway": anyway }))
             .await
     };
+    // Both things that are missing are asked for at once, with the settings in use beside the new ones.
+    let both = press("", false).await;
+    both.assert_invalid(&["lost", "code"]);
+    let lost = both.json()["errors"]["lost"][0].as_str().unwrap().to_owned();
+    assert!(lost.contains("The settings you use now"), "{lost}");
     // The warning comes first, so it doesn't use up the code.
     let right = code(&user);
-    press(&right, false).await.assert_invalid(&["lost"]);
+    let warned = press(&right, false).await;
+    warned.assert_invalid(&["lost"]);
+    assert!(warned.json()["errors"]["code"].is_null());
     press("wrong", true).await.assert_invalid(&["code"]);
     assert!(trader_now().await?.waiting().is_none());
     press(&right, true).await.assert_valid(&[]);

@@ -193,7 +193,7 @@ export function Editor({
     const [before] = useState(() => (strategy ? withSignals(rules, strategy.signals) : rules));
     const [name, setName] = useState(strategy?.name ?? '');
     const [draft, setDraft] = useState<Draft>(() =>
-        strategy ? draftOf(before, ready.signals) : workedOut(draftOf(before, ready.signals), 'signals'),
+        strategy ? draftOf(before, ready) : workedOut(draftOf(before, ready), 'signals'),
     );
     const typed = rulesOf(draft);
     const seen = useOutlook(typed ?? before, '');

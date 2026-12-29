@@ -10,6 +10,7 @@ import CodeInput from '../components/CodeInput';
 import Facts from '../components/Facts';
 import Icon, { type Shape } from '../components/Icon';
 import NextCheck, { useOutlook } from '../components/NextCheck';
+import LostBefore from '../components/LostBefore';
 import PastPrices from '../components/PastPrices';
 import Problem, { Hitch } from '../components/Problem';
 import { ProtectionCheck, useProtection } from '../components/Protection';
@@ -25,7 +26,9 @@ import { currencyName } from '../markets';
 import {
     average,
     buying as buySignals,
+    buyingBy,
     byHand,
+    clash,
     differences,
     draftOf,
     follows,
@@ -39,9 +42,11 @@ import {
     selling,
     stopLoss,
     type ReadyMade,
+    type Way,
     switchedOn,
     tradingPage,
     twin,
+    wayOfDraft,
     workedOut,
     type Choice,
     type Difference,
@@ -202,7 +207,7 @@ function Start({ bot, hasTwoFactor, cap, rules, coins, bots }: Props) {
     const protection = useProtection(rules);
     const { busy, errors, options } = useAction();
     const [code, setCode] = useState('');
-    const { warned, note } = useWarning(JSON.stringify([bot, rules]));
+    const warning = useWarning(JSON.stringify([bot, rules]));
     const { lost: _, ...problems } = errors;
     if (!hasTwoFactor) {
         return <NeedsPhone>You need two-step sign-in to switch it on.</NeedsPhone>;
@@ -216,13 +221,13 @@ function Start({ bot, hasTwoFactor, cap, rules, coins, bots }: Props) {
                     event.preventDefault();
                     router.post(
                         '/automatic-trading',
-                        { bot, code, anyway: warned !== null },
+                        { bot, code, anyway: warning.agreed },
                         {
                             ...options,
                             onSuccess: () => setCode(''),
                             onError: (errors) => {
                                 options.onError(errors);
-                                note(errors);
+                                warning.note(errors);
                                 if (errors.code) {
                                     setCode('');
                                 }
@@ -243,12 +248,12 @@ function Start({ bot, hasTwoFactor, cap, rules, coins, bots }: Props) {
                     .map((why) => (
                         <Problem key={why}>{why}</Problem>
                     ))}
-                {warned && <Problem>Not switched on yet. {warned} To go ahead, press “Switch it on anyway”.</Problem>}
+                <LostBefore warning={warning} not="Not switched on yet" anyway="switch it on" />
                 <CodeInput label="The 6 digits in your authenticator app" value={code} onChange={setCode} />
                 {!protection.checked && <p className="note">Check your protection first.</p>}
                 <button className="button" disabled={busy || cap === null || !protection.checked}>
                     <Icon shape="play" />
-                    {busy ? 'Checking with Kraken…' : warned ? 'Switch it on anyway' : 'Switch it on'}
+                    {busy ? 'Checking with Kraken…' : 'Switch it on'}
                 </button>
             </form>
         </details>
@@ -333,7 +338,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                 ...(filled ? withSignals(asked, filled.signals) : (suggestion?.rules ?? asked)),
                 ...(props.untouched && !suggestion && props.mostCash && { currency: props.mostCash }),
             },
-            ready.signals,
+            ready,
         ),
     );
     const [strategy, setStrategy] = useState(filled?.id ?? using);
@@ -352,18 +357,18 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     const seen = useOutlook(canChange && changed ? typed : null, saved, bot);
     const needsCode = changed && ((seen.current && seen.outlook?.needsCode) || errors.code !== undefined);
     const field = { draft, setDraft, errors, changes };
-    const { warned, note } = useWarning(JSON.stringify(typed));
+    const warning = useWarning(JSON.stringify(typed));
 
     const save = (rules: Rules, strategy: number | null) => {
         router.put(
             '/settings/trading',
-            { bot, rules: { ...rules }, code: code || null, strategy, anyway: warned !== null },
+            { bot, rules: { ...rules }, code: code || null, strategy, anyway: warning.agreed },
             {
                 ...options,
                 onSuccess: () => setCode(''),
                 onError: (errors) => {
                     options.onError(errors);
-                    note(errors);
+                    warning.note(errors);
                     if (errors.code) {
                         setCode('');
                     }
@@ -380,7 +385,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                         changes={differences(asked, suggestion.rules, coins)}
                         reasons={suggestion.reasons}
                         filled={typed !== null && differences(typed, suggestion.rules, coins).length === 0}
-                        onFill={() => setDraft(draftOf(suggestion.rules, ready.signals))}
+                        onFill={() => setDraft(draftOf(suggestion.rules, ready))}
                     />
                 </div>
             )}
@@ -391,7 +396,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                 rules={typed}
                 canChange={canChange}
                 onChoose={(one) => {
-                    setDraft(draftOf(withSignals(typed ?? asked, one.signals), ready.signals));
+                    setDraft(draftOf(withSignals(typed ?? asked, one.signals), ready));
                     setStrategy(one.id);
                 }}
                 onSaved={setStrategy}
@@ -405,7 +410,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                     ready={typed !== null}
                     at={props.nextCheck}
                 >
-                    {canChange && <PastPrices rules={typed} />}
+                    {canChange && <PastPrices rules={typed} bot={bot} />}
                 </NextCheck>
                 <form
                     onSubmit={(event) => {
@@ -470,7 +475,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                 .map(([name, why]) => (
                                     <Problem key={name}>Not saved. {why}</Problem>
                                 ))}
-                            {warned && <Problem>Not saved yet. {warned} To save it, press “Save anyway”.</Problem>}
+                            <LostBefore warning={warning} not="Not saved yet" anyway="save it" />
                             {changed && <Changes changes={changes} />}
                             {picked && strategy === using && edited && (
                                 <p>Automatic trading uses the strategy “{picked.name}”, so this changes both.</p>
@@ -495,7 +500,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                     seen={protection}
                                     rules={typed}
                                     coins={coins}
-                                    onFill={(rules) => setDraft(draftOf(rules, ready.signals))}
+                                    onFill={(rules) => setDraft(draftOf(rules, ready))}
                                 />
                             )}
                             {typed && seen.outlook && (
@@ -528,13 +533,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                 disabled={saving || (typed !== null && !unsaved) || (needsCode && !hasTwoFactor)}
                             >
                                 <Icon shape="save" />
-                                {saving
-                                    ? 'Saving…'
-                                    : typed && !unsaved
-                                      ? 'Saved'
-                                      : warned
-                                        ? 'Save anyway'
-                                        : 'Save settings'}
+                                {saving ? 'Saving…' : typed && !unsaved ? 'Saved' : 'Save settings'}
                             </button>
                             {(unsaved || !typed) && (
                                 <button
@@ -542,7 +541,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                     className="plain"
                                     disabled={saving}
                                     onClick={() => {
-                                        setDraft(draftOf(asked, ready.signals));
+                                        setDraft(draftOf(asked, ready));
                                         setStrategy(using);
                                         clear();
                                     }}
@@ -618,6 +617,7 @@ export function SignalLevels({
     ...field
 }: Editing & { styles: ReadyMade['styles']; onStyle?: (name: string) => void }) {
     const { draft } = field;
+    const [own, setOwn] = useState(false);
     const { leads, lead, change, settle } = useHalf('signals', field);
     // The coins have nothing to do with it.
     const typed = rulesOf({ ...draft, coins: ['any'] });
@@ -626,6 +626,8 @@ export function SignalLevels({
 
     return (
         <Group icon="decide" title="Pick a style" note="It fills in the whole strategy. You can change any of it.">
+            <HowItBuys {...field} own={own} setOwn={setOwn} />
+            <h3>How much can it fall?</h3>
             <fieldset className="choices styles" aria-label="Style">
                 {styles.map(({ name, loss, about }) => (
                     <label key={name}>
@@ -635,6 +637,7 @@ export function SignalLevels({
                             checked={leads && levelOf(draft, 'stop_loss') === loss}
                             onChange={() => {
                                 settle({ ...draft, levels: { ...draft.levels, stop_loss: String(loss) } });
+                                setOwn(false);
                                 onStyle?.(name);
                             }}
                         />
@@ -642,7 +645,7 @@ export function SignalLevels({
                         <span className="note">{about}</span>
                         <span className="rose">
                             <Icon shape="rising" />
-                            Takes profit at {draft.made[loss - 1]?.take_profit}%
+                            Takes profit at {draft.made.rise[loss - 1]?.take_profit}%
                         </span>
                         <span className="fell">
                             <Icon shape="falling" />
@@ -665,17 +668,89 @@ export function SignalLevels({
     );
 }
 
+/** The first choice in a strategy. It is worked out from the triggers that are on, so nothing else is saved. */
+function HowItBuys({
+    draft,
+    setDraft,
+    own,
+    setOwn,
+}: Editing & {
+    /** Whether they asked for their own mix, though nothing has been changed yet. */
+    own: boolean;
+    setOwn: (own: boolean) => void;
+}) {
+    const way = own ? 'mix' : wayOfDraft(draft);
+    const problem = clash(draft);
+    const choose = (way: Way) => {
+        setOwn(false);
+        setDraft(buyingBy(draft, way));
+    };
+
+    return (
+        <>
+            <h3>How should it buy?</h3>
+            <fieldset className="choices styles" aria-label="How it buys">
+                <label>
+                    <input type="radio" name="way" checked={way === 'rise'} onChange={() => choose('rise')} />
+                    Follow a rise
+                    <span className="note">Buys while the price is above its average. Sells when it falls below.</span>
+                </label>
+                <label>
+                    <input type="radio" name="way" checked={way === 'dip'} onChange={() => choose('dip')} />
+                    Buy a dip
+                    <span className="note">
+                        Buys after a fall from its recent high. We tested a simpler dip rule, and it failed.
+                    </span>
+                </label>
+                <label>
+                    <input type="radio" name="way" checked={way === 'mix'} onChange={() => setOwn(true)} />
+                    My own mix
+                    <span className="note">Choose any triggers you like, under Advanced.</span>
+                </label>
+            </fieldset>
+            {problem && (
+                <div className="repair">
+                    <Hitch>
+                        {problem === 'rise and dip'
+                            ? 'It waits for a climb and a dip at the same time. That is rare, so it may hardly ever buy.'
+                            : 'It buys dips, but also sells below its average, where most dips are. So it may miss most of them.'}
+                    </Hitch>
+                    <div className="actions">
+                        {problem === 'rise and dip' && (
+                            <button type="button" className="quiet" onClick={() => choose('rise')}>
+                                <Icon shape="rising" />
+                                Follow a rise instead
+                            </button>
+                        )}
+                        <button type="button" className="quiet" onClick={() => choose('dip')}>
+                            <Icon shape="falling" />
+                            {problem === 'rise and dip' ? 'Buy a dip instead' : 'Stop selling below its average'}
+                        </button>
+                    </div>
+                </div>
+            )}
+        </>
+    );
+}
+
 /** Every trigger but the stop-loss, which stays on the page. */
 export function SignalDetails(field: Editing) {
+    const isWay = ({ key }: Field) => key === 'above_average' || key === 'dip';
     const { draft, setDraft } = field;
 
     return (
         <div className="details">
             <Group icon="buy" title="Buy triggers" note={needingNow(draft, 'buy_needs')}>
                 <HowMany which="buy_needs" {...field} />
-                {buySignals.map((one) => (
+                {buySignals.filter(isWay).map((one) => (
                     <Level key={one.key} field={one} {...field} />
                 ))}
+                <h3>Safety checks, whichever way it buys</h3>
+                {buySignals
+                    .filter((one) => !isWay(one))
+                    .map((one) => (
+                        <Level key={one.key} field={one} {...field} />
+                    ))}
                 <div className="level">
                     <Toggle
                         label="The assistant can hold back a buy"

@@ -65,15 +65,18 @@ impl Style {
 #[derive(Serialize)]
 pub struct ReadyMade {
     styles: [Style; 3],
-    /// For each stop-loss it can have, from 1%.
-    signals: Vec<Signals>,
+    /// Follows a rise, for each stop-loss it can have, from 1%.
+    rise: Vec<Signals>,
+    /// Buys a dip, for the same ones.
+    dip: Vec<Signals>,
 }
 
 impl ReadyMade {
     pub fn all() -> ReadyMade {
         ReadyMade {
             styles: Style::ALL,
-            signals: (1..=Signals::MOST_LOSS).map(Signals::from_stop_loss).collect(),
+            rise: (1..=Signals::MOST_LOSS).map(Signals::from_stop_loss).collect(),
+            dip: (1..=Signals::MOST_LOSS).map(Signals::buying_dips).collect(),
         }
     }
 }
@@ -101,6 +104,17 @@ impl Signals {
             second_look: true,
             buy_needs: None,
             sell_needs: None,
+        }
+    }
+
+    /// The same, but it buys after a fall. It can't also ask for a climb, or sell below the average, or it would miss
+    /// most dips. `sense.rs` warns about both.
+    pub fn buying_dips(loss: i64) -> Signals {
+        Signals {
+            above_average: None,
+            below_average: None,
+            dip: Some(5),
+            ..Signals::from_stop_loss(loss)
         }
     }
 }

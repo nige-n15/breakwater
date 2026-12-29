@@ -255,12 +255,11 @@ export interface Draft {
     on: Record<Key, boolean>;
     /** Whether the rest of each half still follows from its one number. */
     leads: Record<Half, boolean>;
-    /** Every signal that follows from each stop-loss. */
-    made: Signals[];
+    made: Made;
 }
 
 /** `made` is only needed where the strategy can be changed. */
-export function draftOf(rules: Rules, made: Signals[] = []): Draft {
+export function draftOf(rules: Rules, made: Made = { rise: [], dip: [] }): Draft {
     const each = <T>(value: (field: Field) => T) =>
         Object.fromEntries(fields.map((field) => [field.key, value(field)])) as Record<Key, T>;
     return {
@@ -280,9 +279,18 @@ export function draftOf(rules: Rules, made: Signals[] = []): Draft {
 export interface ReadyMade {
     /** Each made from its stop-loss in percent. */
     styles: { name: string; loss: number; about: string }[];
-    /** Every signal that follows from a stop-loss of 1%, 2% and so on. */
-    signals: Signals[];
+    /** Every signal that follows from a stop-loss of 1%, 2% and so on, when it follows a rise. */
+    rise: Signals[];
+    /** The same when it buys a dip. */
+    dip: Signals[];
 }
+
+/** How it buys. The server keeps only the triggers, so this is worked out from which are on. */
+export type Way = 'rise' | 'dip';
+export type Made = Pick<ReadyMade, Way>;
+
+const wayOf = (climbing: boolean, dip: boolean): Way | 'mix' => (climbing === dip ? 'mix' : dip ? 'dip' : 'rise');
+export const wayOfDraft = ({ on }: Draft) => wayOf(on.above_average, on.dip);
 
 /**
  * The amounts that follow from the loss limit: half of it for each order, and two orders a day. They don't depend on
@@ -298,7 +306,10 @@ export const lossesToReach = (limit: number, order: number, loss: number) =>
     Math.max(1, Math.floor((limit * 100) / (order * (loss + 1.6))));
 
 const leaders = {
-    signals: { key: 'stop_loss', from: (loss: number, made: Signals[]): Signals | undefined => made[loss - 1] },
+    signals: {
+        key: 'stop_loss',
+        from: (loss: number, made: Made, way: Way): Signals | undefined => made[way][loss - 1],
+    },
     amounts: { key: 'max_loss', from: amountsFrom },
 } as const;
 /** The two halves of the settings, each worked out from one number until someone changes it by hand. */
@@ -311,16 +322,17 @@ export function levelOf(draft: Draft, key: Key): number | null {
     return Number.isInteger(level) && level >= min && level <= max ? level : null;
 }
 
-const worksOut = (rules: Rules, half: Half, made: Signals[]) => {
-    const part = leaders[half].from(rules[leaders[half].key], made);
+const worksOut = (rules: Rules, half: Half, made: Made) => {
+    const way = wayOf(rules.above_average !== null, rules.dip !== null) === 'dip' ? 'dip' : 'rise';
+    const part = leaders[half].from(rules[leaders[half].key], made, way);
     return part !== undefined && Object.entries(part).every(([key, level]) => rules[key as keyof Rules] === level);
 };
 
 /** Works one half out from its number. Until that is a number, the others stay as they were. */
-export function workedOut(draft: Draft, half: Half): Draft {
+export function workedOut(draft: Draft, half: Half, way: Way = wayOfDraft(draft) === 'dip' ? 'dip' : 'rise'): Draft {
     const { key, from } = leaders[half];
     const level = levelOf(draft, key);
-    const part: Partial<Rules> | undefined = level === null ? undefined : from(level, draft.made);
+    const part: Partial<Rules> | undefined = level === null ? undefined : from(level, draft.made, way);
     if (part === undefined) {
         return draft;
     }
@@ -347,6 +359,47 @@ export function byHand(draft: Draft, half: Half): Draft {
     const levels = { ...draft.levels, ...Object.fromEntries(others.map(({ key, min }) => [key, String(min)])) };
     const rules = rulesOf({ ...draft, levels, coins: ['any'] });
     return { ...draft, leads: { ...draft.leads, [half]: rules !== null && worksOut(rules, half, draft.made) } };
+}
+
+/**
+ * The draft, buying one way and not the other. If the rest was chosen by hand, only what the two ways differ in changes,
+ * and a way to take a gain if there is none, because real money needs one.
+ */
+export function buyingBy(draft: Draft, way: Way): Draft {
+    if (draft.leads.signals) {
+        return workedOut(draft, 'signals', way);
+    }
+    const made = draft.made[way][(levelOf(draft, 'stop_loss') ?? 8) - 1];
+    if (!made) {
+        return draft;
+    }
+    const gains = draft.on.trail || draft.on.take_profit;
+    const keys = [
+        'above_average',
+        'dip',
+        'below_average',
+        ...(gains ? [] : (['trail', 'take_profit'] as const)),
+    ] as const;
+    const next = { ...draft, on: { ...draft.on }, levels: { ...draft.levels } };
+    for (const key of keys) {
+        const level = made[key];
+        next.on[key] = level !== null;
+        if (level !== null && !draft.on[key]) {
+            next.levels[key] = String(level);
+        }
+    }
+    return byHand(next, 'signals');
+}
+
+/** What keeps it from buying much, if two of its triggers work against each other. src/trading/sense.rs finds the same. */
+export function clash(draft: Draft): 'rise and dip' | 'dip and average' | null {
+    const { on } = draft;
+    const buys = switchedOn(draft, 'buy_needs');
+    const sells = switchedOn(draft, 'sell_needs');
+    if (on.above_average && on.dip) {
+        return Math.min(draft.buy_needs ?? buys, buys) === buys ? 'rise and dip' : null;
+    }
+    return on.dip && on.below_average && Math.min(draft.sell_needs ?? 1, sells) === 1 ? 'dip and average' : null;
 }
 
 /** How many of a group's triggers are switched on. */

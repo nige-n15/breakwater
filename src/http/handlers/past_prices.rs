@@ -12,12 +12,16 @@ use crate::trading::trader;
 pub struct Tried {
     #[serde(flatten)]
     past: Past,
+    /// The same for the settings the bot uses now. `None` when they are these.
+    now: Option<Past>,
     chances: Option<Chances>,
 }
 
 /// Nothing is kept. `null` without enough past prices.
 pub async fn store(form: Valid<Change>) -> laravel::Result<Json<Option<Tried>>> {
-    check(&form.rules, &Trader::pick(form.bot).await?).await?;
+    let trader = Trader::pick(form.bot).await?;
+    check(&form.rules, &trader).await?;
+    let used = trader.rules_now().await?;
     let tried = async {
         let bench = trader::bench(&form.rules, form.rules.greed.is_some()).await?;
         let Some(past) = bench.replay(&form.rules).await? else {
@@ -26,6 +30,11 @@ pub async fn store(form: Valid<Change>) -> laravel::Result<Json<Option<Tried>>> 
 
         Ok(Some(Tried {
             past,
+            now: if used == form.rules {
+                None
+            } else {
+                trader::try_on_past(&used).await?
+            },
             chances: bench.chances(&form.rules).await?,
         }))
     };

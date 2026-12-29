@@ -35,7 +35,11 @@ export interface Chances {
     buys: number;
 }
 
-type WithChances = Past & { chances: Chances | null };
+type WithChances = Past & {
+    chances: Chances | null;
+    /** The same for the settings in use. Null when they are these. */
+    now: Past | null;
+};
 
 interface Tried {
     key: string;
@@ -47,7 +51,7 @@ export const money = (amount: number) => pounds(Math.abs(amount) / 1e8);
 export const gain = (amount: number) => (amount < 0 ? `Lost ${money(amount)}` : `Made ${money(amount)}`);
 
 /** Tries whatever is in the form, saved or not. Pass null while something typed is missing or out of range. */
-export default function PastPrices({ rules }: { rules: Rules | null }) {
+export default function PastPrices({ rules, bot }: { rules: Rules | null; bot: number }) {
     const http = useHttp<Record<string, never>, WithChances | null>({});
     const [tried, setTried] = useState<Tried | null>(null);
     const key = JSON.stringify(rules);
@@ -57,7 +61,7 @@ export default function PastPrices({ rules }: { rules: Rules | null }) {
             setTried({ key, past: null, problem });
             return false;
         };
-        http.transform(() => ({ rules }) as unknown as Record<string, never>);
+        http.transform(() => ({ rules, bot }) as unknown as Record<string, never>);
         // Every failure is already shown by the callbacks.
         http.post('/settings/trading/past-prices', {
             onSuccess: (past: WithChances | null) =>
@@ -73,7 +77,7 @@ export default function PastPrices({ rules }: { rules: Rules | null }) {
         <div className="past">
             {tried?.key === key && tried.past && (
                 <>
-                    <Result past={tried.past} rules={rules} />
+                    <Result past={tried.past} now={tried.past.now} rules={rules} />
                     {rules && tried.past.chances && <HowOften chances={tried.past.chances} rules={rules} />}
                 </>
             )}
@@ -88,10 +92,11 @@ export default function PastPrices({ rules }: { rules: Rules | null }) {
     );
 }
 
-export function Result({ past, rules }: { past: Past; rules: Rules | null }) {
+export function Result({ past, now = null, rules }: { past: Past; now?: Past | null; rules: Rules | null }) {
     const months = Math.round((past.to - past.from) / 86_400 / 30.4);
     const facts = [
         { name: 'These settings', made: past.made, fall: past.worst_fall },
+        ...(now ? [{ name: 'The ones you use now', made: now.made, fall: now.worst_fall }] : []),
         { name: 'Buying once and keeping it', made: past.kept, fall: past.kept_worst_fall },
     ];
 

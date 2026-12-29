@@ -302,12 +302,32 @@ impl Trader {
     }
 
     /// Whether part of a change takes on more risk, and so starts later. Nothing can cost anything until it is
-    /// first switched on, which needs a code.
+    /// first switched on, which needs a code. It waits even while the bot is off, or someone could switch it off, loosen
+    /// everything and switch it on again.
     pub fn delays(&self, settled: &Rules, new: &Rules) -> bool {
         self.started_at.is_some() && settled.is_riskier_as(new)
     }
 
-    /// When a change starts, if one at least as risky is waiting already. That one has had its code.
+    /// Whether it could buy or sell now. One that is off still sells what it holds, and an order may not be settled.
+    pub async fn is_trading(&self) -> laravel::Result<bool> {
+        if self.buying || self.halted.is_some() {
+            return Ok(true);
+        }
+        let holding = Position::query()
+            .filter(Position::trader_id.eq(self.id))
+            .exists()
+            .await?;
+
+        Ok(holding
+            || TraderOrder::query()
+                .filter(TraderOrder::trader_id.eq(self.id))
+                .filter(TraderOrder::state.eq("sent"))
+                .exists()
+                .await?)
+    }
+
+    /// When a change starts, if one at least as risky is waiting already. That one has had its code, if it
+    /// needed any.
     pub fn already_waiting(&self, new: &Rules) -> Option<i64> {
         self.waiting()
             .filter(|(waiting, _)| !waiting.is_riskier_as(new))

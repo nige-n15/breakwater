@@ -220,8 +220,8 @@ pub async fn look_at_trading_settings(assistant: &Assistant) -> laravel::Result<
         ],
         "to_buy": "Every signal for buying that is on must agree, unless buy_needs asks for fewer. At least one must stay on.",
         "to_sell": "Any one signal for selling is enough, unless sell_needs asks for more.",
-        "riskier_changes": "Once it has been switched on for the first time, a change that takes more risk needs a \
-                            code from their phone and starts 24 hours after saving. Safer changes start at once.",
+        "riskier_changes": "Once it has been switched on for the first time, a change that takes more risk starts \
+                            24 hours after saving, and may need a code from their phone. Safer changes start at once.",
         "saved_but_not_started_yet": trader.waiting().map(|(_, at)| json!({ "starts": time(at) })),
         "account": account.map(|account| json!({
             "total_pounds": pounds(account.total),
@@ -265,7 +265,7 @@ pub async fn try_trading_settings(
             "coin": one.name, "do": one.action, "amount": one.amount, "because": one.reason,
         })).collect::<Vec<_>>(),
         "takes_more_risk_than_now": now.is_riskier_as(&new),
-        "would_need_a_code_and_wait_a_day": trader.delays(&trader.settled().await?, &new),
+        "riskier_part_would_wait_a_day": trader.delays(&trader.settled().await?, &new),
         "warnings": warnings(&new)?,
         "on_past_prices": {
             "with_these": past.map(tried),

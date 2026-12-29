@@ -514,6 +514,11 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                 ) : (
                                     <NeedsPhone>This takes more risk, so it needs two-step sign-in.</NeedsPhone>
                                 ))}
+                            {changed && !needsCode && seen.current && seen.outlook?.delayed && (
+                                <p>
+                                    This takes more risk, so that part doesn&apos;t start straight away. It waits a day.
+                                </p>
+                            )}
                             <button
                                 className="button"
                                 disabled={saving || (typed !== null && !unsaved) || (needsCode && !hasTwoFactor)}

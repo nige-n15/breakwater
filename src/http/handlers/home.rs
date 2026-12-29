@@ -95,6 +95,15 @@ struct AutomaticView {
     problem: Option<String>,
     /// Orders nobody has said they checked on Kraken, newest first.
     unchecked: Vec<Unchecked>,
+    /// Riskier settings that start later, so whoever didn't ask for them can cancel.
+    waiting: Vec<WaitingView>,
+}
+
+#[derive(Serialize)]
+struct WaitingView {
+    bot: i64,
+    name: String,
+    at: i64,
 }
 
 #[derive(Serialize)]
@@ -316,6 +325,16 @@ async fn automatic_view() -> laravel::Result<AutomaticView> {
                 side: order.side,
                 name: portfolio::friendly(&order.coin),
                 amount: markets::money(order.pounds, "GBP", 2),
+            })
+            .collect(),
+        waiting: all
+            .iter()
+            .filter_map(|one| {
+                Some(WaitingView {
+                    bot: one.id,
+                    name: one.name.clone(),
+                    at: one.waiting()?.1,
+                })
             })
             .collect(),
     })

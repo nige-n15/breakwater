@@ -1828,6 +1828,138 @@ async fn asking_for_fewer_buy_triggers_needs_a_code_and_a_day(app: Application) 
     Ok(())
 }
 
+/// Riskier than `rules()`, by a different amount each time.
+fn riskier(stop_loss: i64) -> Rules {
+    Rules { stop_loss, ..rules() }
+}
+
+#[laravel::test]
+async fn one_code_lasts_a_day_for_settings_on_that_device(app: Application) -> laravel::Result<()> {
+    let _exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    let typed = save(&app, &user, &riskier(9), Some(&code(&user))).await;
+    typed.assert_valid(&[]).assert_cookie_present("code_typed");
+    let again = async |stop_loss: i64| {
+        app.put("/settings/trading")
+            .acting_as(&user)
+            .with_cookies_from(&typed)
+            .json(json!({ "rules": riskier(stop_loss) }))
+            .await
+    };
+    let needs_code = async || -> Value {
+        app.post("/settings/trading/outlook")
+            .acting_as(&user)
+            .with_cookies_from(&typed)
+            .json(json!({ "rules": riskier(30) }))
+            .await
+            .assert_ok()
+            .json()["needsCode"]
+            .clone()
+    };
+
+    app.travel(23.hours());
+    assert_eq!(needs_code().await, false);
+    again(10).await.assert_valid(&[]);
+    // It still waits a whole day.
+    let trader = trader_now().await?;
+    assert_eq!(trader.rules_now().await?.stop_loss, 8);
+    let (waiting, at) = trader.waiting().unwrap();
+    assert_eq!(
+        (waiting.stop_loss, at),
+        (10, laravel::now().timestamp().as_second() + DAY)
+    );
+
+    // Another device hasn't typed one.
+    save(&app, &user, &riskier(11), None).await.assert_invalid(&["code"]);
+    app.travel(2.hours());
+    assert_eq!(needs_code().await, true);
+    again(11).await.assert_invalid(&["code"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_recent_code_counts_only_for_whoever_typed_it_and_never_switches_on(app: Application) -> laravel::Result<()> {
+    let _exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    let now = laravel::now().timestamp().as_second();
+    let with = async |who: u64| {
+        app.put("/settings/trading")
+            .acting_as(&user)
+            .cookie("code_typed", format!("{who} {now}"))
+            .json(json!({ "rules": riskier(9) }))
+            .await
+    };
+    with(user.id + 1).await.assert_invalid(&["code"]);
+    with(user.id).await.assert_valid(&[]);
+
+    trader::stop(Some(1), false).await?;
+    app.post("/automatic-trading")
+        .acting_as(&user)
+        .cookie("code_typed", format!("{} {now}", user.id))
+        .json(json!({ "anyway": true }))
+        .await
+        .assert_invalid(&["code"]);
+    assert!(!trader_now().await?.buying);
+    // Nor does it raise what all the bots may lose.
+    together(20).await?;
+    app.put("/settings/live-limit")
+        .acting_as(&user)
+        .cookie("code_typed", format!("{} {now}", user.id))
+        .json(json!({ "max_loss": 9_000 }))
+        .await
+        .assert_invalid(&["code"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn off_and_empty_needs_no_code_but_still_waits(app: Application) -> laravel::Result<()> {
+    let _exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    trader::stop(Some(1), false).await?;
+    save(&app, &user, &riskier(20), None).await.assert_valid(&[]);
+    // The warnings don't go with the code.
+    save(&app, &user, &churn(), None).await.assert_invalid(&["lost"]);
+    let greedless = Rules {
+        trail: None,
+        stop_loss: 21,
+        ..rules()
+    };
+    save(&app, &user, &greedless, None)
+        .await
+        .assert_invalid(&["rules.take_profit"]);
+
+    // Switching off, loosening it and switching on again doesn't skip the day.
+    app.post("/automatic-trading")
+        .acting_as(&user)
+        .json(json!({ "code": code(&user) }))
+        .await
+        .assert_valid(&[]);
+    let trader = trader_now().await?;
+    assert_eq!((trader.buying, trader.rules_now().await?.stop_loss), (true, 8));
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("automatic.waiting", 1)
+        .equals("automatic.waiting.0.bot", 1);
+    save(&app, &user, &riskier(21), None).await.assert_invalid(&["code"]);
+    app.travel(1.days());
+    assert_eq!(trader_now().await?.rules_now().await?.stop_loss, 20);
+    Ok(())
+}
+
+#[laravel::test]
+async fn off_but_still_holding_needs_a_code(app: Application) -> laravel::Result<()> {
+    let _exchange = holding(&app).await?;
+    let user = owner().await?;
+    trader::stop(Some(1), false).await?;
+    save(&app, &user, &riskier(20), None).await.assert_invalid(&["code"]);
+    trader::stop(Some(1), true).await?;
+    save(&app, &user, &riskier(20), None).await.assert_valid(&[]);
+    Ok(())
+}
+
 #[laravel::test]
 async fn suggests_the_currency_with_the_most_cash(app: Application) -> laravel::Result<()> {
     let exchange = exchange(&app);
@@ -2742,7 +2874,7 @@ async fn the_assistant_tries_settings_and_is_told_why_some_are_refused(app: Appl
     let tried = try_trading_settings(vec![to("above_average", "0"), to("biggest_buy", "20")]).await?;
     assert_eq!(tried["next_check_with_these_would"][0]["do"], "buy");
     assert_eq!(tried["takes_more_risk_than_now"], true);
-    assert_eq!(tried["would_need_a_code_and_wait_a_day"], false, "it has never been on");
+    assert_eq!(tried["riskier_part_would_wait_a_day"], false, "it has never been on");
     assert_eq!(tried["on_past_prices"]["with_these"]["trades_still_open"], 1);
     assert_eq!(tried["on_past_prices"]["with_the_settings_now"]["trades_still_open"], 0);
     assert!(exchange.sides().is_empty() && trader_now().await?.rules.is_none());
@@ -3982,6 +4114,9 @@ async fn changing_a_shared_strategy_reaches_every_bot_with_one_code(app: Applica
         stop_loss: 20,
         ..safer.clone()
     };
+    change(&riskier, None).await.assert_invalid(&["code"]);
+    // One of them being off makes no difference while the other is on.
+    trader::stop(Some(1), false).await?;
     change(&riskier, None).await.assert_invalid(&["code"]);
     assert!(live(1).await?.waiting().is_none() && live(2).await?.waiting().is_none());
     change(&riskier, Some(&code(&user))).await.assert_valid(&[]);

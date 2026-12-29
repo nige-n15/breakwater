@@ -30,7 +30,7 @@ This is not the test the [roadmap](roadmap.md#gates-for-real-money) asks for bef
 
 - Each person has at most one, with a reason for every change. It is theirs alone.
 - It goes when anyone saves settings, when they turn it down, or after a week. An old one must not undo a newer change.
-- The page fills it in and marks what would change. Nothing counts until they press Save, and the usual rules apply: more risk needs a code and waits a day.
+- The page fills it in and marks what would change. Nothing counts until they press Save, and the usual rules apply: more risk waits a day, and may need a code.
 
 ### The assistant's tools
 

@@ -2,6 +2,18 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.26.0 - 2026-12-29 - Fewer codes
+
+### Added
+
+- The front page says when riskier settings are waiting to start, and lets you cancel them.
+
+### Changed
+
+- A code you type now counts for 24 hours when you change trading settings on the same device.
+- A bot that is off and holds no coins needs no code to change its settings.
+- Riskier settings still wait a day before they start. Switching on real trading still needs a new code every time.
+
 ## 0.25.1 - 2026-12-29 - A warning you can answer
 
 ### Fixed

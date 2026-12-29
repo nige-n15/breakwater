@@ -39,6 +39,7 @@ import {
     type Rules,
     type Strategy,
 } from '../../resources/js/trading';
+import { warningAfter } from '../../resources/js/warning';
 import server from '../../src/models/trader.rs?raw';
 
 vi.mock('@inertiajs/react', () => ({
@@ -534,6 +535,21 @@ describe('one number', () => {
         expect(mine).toContain('You chose these by hand');
         expect(mine).not.toContain('checked=""/>Balanced');
         expect(mine.split('Work them out for me')).toHaveLength(2);
+    });
+});
+
+describe('the warning about past prices', () => {
+    it('is not forgotten when the next press fails for another reason', () => {
+        const warning = warningAfter(null, { lost: 'This lost £20.' }, 'these settings');
+        expect(warning).toEqual({ about: 'these settings', why: 'This lost £20.' });
+        expect(warningAfter(warning, { code: "That code didn't work." }, 'these settings')).toBe(warning);
+        expect(warningAfter(null, { code: "That code didn't work." }, 'these settings')).toBeNull();
+    });
+
+    it('is about the settings that were tried last', () => {
+        const before = { about: 'these settings', why: 'This lost £20.' };
+        const after = warningAfter(before, { lost: 'This lost £5.' }, 'other settings');
+        expect(after).toEqual({ about: 'other settings', why: 'This lost £5.' });
     });
 });
 

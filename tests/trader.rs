@@ -3007,6 +3007,31 @@ async fn real_money_follows_a_losing_strategy_only_after_a_warning(app: Applicat
 }
 
 #[laravel::test]
+async fn a_wrong_code_after_the_warning_changes_nothing_and_the_next_one_saves(
+    app: Application,
+) -> laravel::Result<()> {
+    let _exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    let press = async |code: &str, anyway: bool| {
+        app.put("/settings/trading")
+            .acting_as(&user)
+            .json(json!({ "rules": churn(), "code": code, "anyway": anyway }))
+            .await
+    };
+    // The warning comes first, so it doesn't use up the code.
+    let right = code(&user);
+    press(&right, false).await.assert_invalid(&["lost"]);
+    press("wrong", true).await.assert_invalid(&["code"]);
+    assert!(trader_now().await?.waiting().is_none());
+    press(&right, true).await.assert_valid(&[]);
+    assert_eq!(
+        trader_now().await?.waiting().map(|(rules, _)| rules.clone()),
+        Some(churn())
+    );
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_bot_follows_its_strategy_and_says_its_test_is_old(app: Application) -> laravel::Result<()> {
     let _exchange = exchange(&app);
     let user = owner().await?;

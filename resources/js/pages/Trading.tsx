@@ -53,6 +53,7 @@ import {
     type Rules,
     type Strategy,
 } from '../trading';
+import { useWarning } from '../warning';
 
 /** As in src/trading/guards.rs. */
 export interface Guard {
@@ -199,8 +200,10 @@ function Status({ children, ...props }: Props & { children: ReactNode }) {
 
 function Start({ bot, hasTwoFactor, cap, rules, coins, bots }: Props) {
     const protection = useProtection(rules);
-    const { busy, problem, errors, options } = useAction();
+    const { busy, errors, options } = useAction();
     const [code, setCode] = useState('');
+    const { warned, note } = useWarning(JSON.stringify([bot, rules]));
+    const { lost: _, ...problems } = errors;
     if (!hasTwoFactor) {
         return <NeedsPhone>You need two-step sign-in to switch it on.</NeedsPhone>;
     }
@@ -211,8 +214,21 @@ function Start({ bot, hasTwoFactor, cap, rules, coins, bots }: Props) {
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
-                    router.post('/automatic-trading', { bot, code, anyway: Boolean(errors.lost) }, options);
-                    setCode('');
+                    router.post(
+                        '/automatic-trading',
+                        { bot, code, anyway: warned !== null },
+                        {
+                            ...options,
+                            onSuccess: () => setCode(''),
+                            onError: (errors) => {
+                                options.onError(errors);
+                                note(errors);
+                                if (errors.code) {
+                                    setCode('');
+                                }
+                            },
+                        },
+                    );
                 }}
             >
                 <p>
@@ -222,12 +238,17 @@ function Start({ bot, hasTwoFactor, cap, rules, coins, bots }: Props) {
                     . You could lose it.
                 </p>
                 <ProtectionCheck seen={protection} rules={rules} coins={coins} />
-                {problem && <Problem>{problem}</Problem>}
+                {Object.values(problems)
+                    .slice(0, 1)
+                    .map((why) => (
+                        <Problem key={why}>{why}</Problem>
+                    ))}
+                {warned && <Problem>Not switched on yet. {warned} To go ahead, press “Switch it on anyway”.</Problem>}
                 <CodeInput label="The 6 digits in your authenticator app" value={code} onChange={setCode} />
                 {!protection.checked && <p className="note">Check your protection first.</p>}
                 <button className="button" disabled={busy || cap === null || !protection.checked}>
                     <Icon shape="play" />
-                    {busy ? 'Checking with Kraken…' : errors.lost ? 'Switch it on anyway' : 'Switch it on'}
+                    {busy ? 'Checking with Kraken…' : warned ? 'Switch it on anyway' : 'Switch it on'}
                 </button>
             </form>
         </details>
@@ -327,18 +348,24 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     const seen = useOutlook(canChange && changed ? typed : null, saved, bot);
     const needsCode = changed && ((seen.current && seen.outlook?.needsCode) || errors.code !== undefined);
     const field = { draft, setDraft, errors, changes };
-    // The warning is about exactly these settings. Any others have to be tried first.
-    const [tried, setTried] = useState('');
-    const lost = errors.lost !== undefined && tried === JSON.stringify(typed);
+    const { warned, note } = useWarning(JSON.stringify(typed));
 
     const save = (rules: Rules, strategy: number | null) => {
         router.put(
             '/settings/trading',
-            { bot, rules: { ...rules }, code: code || null, strategy, anyway: lost },
-            options,
+            { bot, rules: { ...rules }, code: code || null, strategy, anyway: warned !== null },
+            {
+                ...options,
+                onSuccess: () => setCode(''),
+                onError: (errors) => {
+                    options.onError(errors);
+                    note(errors);
+                    if (errors.code) {
+                        setCode('');
+                    }
+                },
+            },
         );
-        setTried(JSON.stringify(rules));
-        setCode('');
     };
 
     return (
@@ -434,9 +461,12 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                     </fieldset>
                     {canChange && (
                         <div className={unsaved ? 'panel save-bar changed' : 'panel save-bar'}>
-                            {Object.entries(errors).map(([name, why]) => (
-                                <Problem key={name}>Not saved. {why}</Problem>
-                            ))}
+                            {Object.entries(errors)
+                                .filter(([name]) => name !== 'lost')
+                                .map(([name, why]) => (
+                                    <Problem key={name}>Not saved. {why}</Problem>
+                                ))}
+                            {warned && <Problem>Not saved yet. {warned} To save it, press “Save anyway”.</Problem>}
                             {changed && <Changes changes={changes} />}
                             {picked && strategy === using && edited && (
                                 <p>Automatic trading uses the strategy “{picked.name}”, so this changes both.</p>
@@ -493,7 +523,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                     ? 'Saving…'
                                     : typed && !unsaved
                                       ? 'Saved'
-                                      : lost
+                                      : warned
                                         ? 'Save anyway'
                                         : 'Save settings'}
                             </button>

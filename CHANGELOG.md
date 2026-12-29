@@ -2,6 +2,14 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.25.1 - 2026-12-29 - A warning you can answer
+
+### Fixed
+
+- When settings lost money on past prices, the page now says which button saves them anyway.
+- A mistyped code no longer brings that warning back. Type the next code and press again.
+- Your code stays in the box unless it was wrong.
+
 ## 0.25.0 - 2026-12-28 - A clearer view of your money
 
 ### Changed

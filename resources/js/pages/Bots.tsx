@@ -27,6 +27,7 @@ import {
     type Rules,
     type Strategy,
 } from '../trading';
+import { useWarning } from '../warning';
 import { Limits, Stop } from './Trading';
 
 export interface Bot {
@@ -505,10 +506,7 @@ export function Create({
             },
         );
     };
-    const [refused, setRefused] = useState<string | null>(null);
-    const asking = JSON.stringify([strategy, money, all]);
-    // The warning is about exactly these choices. Any other has to be tried first.
-    const lost = refused === asking;
+    const { warned, note } = useWarning(JSON.stringify([strategy, money, all]));
 
     return (
         <form
@@ -529,13 +527,13 @@ export function Create({
                 } else if (all) {
                     router.post(
                         '/settings/bots',
-                        { name, strategy, pounds: Number(money), rules: all, anyway: lost },
+                        { name, strategy, pounds: Number(money), rules: all, anyway: warned !== null },
                         {
                             ...options,
                             onSuccess: onAdded,
                             onError: (errors) => {
                                 options.onError(errors);
-                                setRefused(errors.lost ? asking : null);
+                                note(errors);
                             },
                         },
                     );
@@ -607,9 +605,12 @@ export function Create({
                             canAsk={false}
                         />
                     )}
-                    {Object.entries(errors).map(([key, why]) => (
-                        <Problem key={key}>Not started. {why}</Problem>
-                    ))}
+                    {Object.entries(errors)
+                        .filter(([key]) => key !== 'lost')
+                        .map(([key, why]) => (
+                            <Problem key={key}>Not started. {why}</Problem>
+                        ))}
+                    {warned && <Problem>Not started yet. {warned} To go ahead, press “Start it anyway”.</Problem>}
                     <p className="note">It is tried on past prices before it starts.</p>
                     <button className="button" disabled={busy || protection.asking || !all}>
                         <Icon shape="play" />
@@ -619,7 +620,7 @@ export function Create({
                               ? 'Check protection'
                               : busy
                                 ? 'Trying it on past prices…'
-                                : lost
+                                : warned
                                   ? 'Start it anyway'
                                   : 'Test it, then start'}
                     </button>

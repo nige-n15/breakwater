@@ -10,7 +10,7 @@ use laravel::prelude::*;
 use laravel::validation::{InvalidInput, ValidRequest, invalid};
 use serde::Serialize;
 
-use crate::models::{Position, ReadyMade, Rules, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
+use crate::models::{Position, ReadyMade, Rules, Signals, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::money;
 use crate::trading::verdict::Answer;
 use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, guards, pilot, portfolio, protect, sense, trader};
@@ -198,35 +198,10 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: ValidRequest
     let mut changes = vec![(trader, new)];
     // Every other live bot that follows the strategy changes with it, by the same rules.
     if let Some(strategy) = strategy_id {
-        for other in Trader::following(strategy).await? {
-            let asked = other.asked().await?;
-            let new = asked.with_signals(&signals);
-            if other.id != id && new != asked {
-                check_signals(&new, &[asked, other.settled().await?])?;
-                changes.push((other, new));
-            }
-        }
+        let others = followers(strategy, &signals).await?;
+        changes.extend(others.into_iter().filter(|(other, _)| other.id != id));
     }
-
-    let (mut needs_code, mut lost) = (false, None);
-    for (trader, new) in &changes {
-        if trader.delays(&trader.settled().await?, new) && trader.already_waiting(new).is_none() {
-            needs_a_gain(new)?;
-            needs_code |= trader.is_trading().await?;
-            if anyway != Some(true) && lost.is_none() {
-                lost = lost_money(new, Some(&trader.rules_now().await?)).await?;
-            }
-        }
-    }
-    let needs_code = needs_code && !two_factor::has_code_for_settings(&request, &user);
-    if let Some(lost) = lost {
-        return Err(still_to_do(lost, needs_code.then_some((&user, code.as_deref()))));
-    }
-    let typed = if needs_code {
-        Some(confirm(&user, code.as_deref()).await?)
-    } else {
-        None
-    };
+    let typed = approve(&request, &user, &changes, code.as_deref(), anyway).await?;
 
     // All of them or none, so a strategy never differs from what runs it, except while a riskier part waits its day.
     db::transaction(async |_| {
@@ -263,8 +238,54 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: ValidRequest
     })
 }
 
-/// Saves one bot's settings. Whoever calls this must have checked whether it needs a code.
-async fn put(mut trader: Trader, new: Rules, strategy_id: Option<i64>) -> laravel::Result<()> {
+/// Every live bot that a change to a strategy reaches, with the settings it gives them. Their coins and amounts stay.
+pub(super) async fn followers(strategy: i64, signals: &Signals) -> laravel::Result<Vec<(Trader, Rules)>> {
+    let mut changes = Vec::new();
+    for trader in Trader::following(strategy).await? {
+        let asked = trader.asked().await?;
+        let new = asked.with_signals(signals);
+        if new != asked {
+            check_signals(&new, &[asked, trader.settled().await?])?;
+            changes.push((trader, new));
+        }
+    }
+
+    Ok(changes)
+}
+
+/// Everything a person must do before any of these settings are saved: a way to take a gain, the warning about past
+/// prices, then a code. Call it before `put`. The cookie notes a code that was just typed, so send it back.
+pub(super) async fn approve(
+    request: &Request,
+    user: &User,
+    changes: &[(Trader, Rules)],
+    code: Option<&str>,
+    anyway: Option<bool>,
+) -> laravel::Result<Option<Cookie>> {
+    let (mut needs_code, mut lost) = (false, None);
+    for (trader, new) in changes {
+        if trader.delays(&trader.settled().await?, new) && trader.already_waiting(new).is_none() {
+            needs_a_gain(new)?;
+            needs_code |= trader.is_trading().await?;
+            if anyway != Some(true) && lost.is_none() {
+                lost = lost_money(new, Some(&trader.rules_now().await?)).await?;
+            }
+        }
+    }
+    let needs_code = needs_code && !two_factor::has_code_for_settings(request, user);
+    if let Some(lost) = lost {
+        return Err(still_to_do(lost, needs_code.then_some((user, code))));
+    }
+
+    Ok(if needs_code {
+        Some(confirm(user, code).await?)
+    } else {
+        None
+    })
+}
+
+/// Saves one bot's settings. Whoever calls this must have called `approve` first.
+pub(super) async fn put(mut trader: Trader, new: Rules, strategy_id: Option<i64>) -> laravel::Result<()> {
     let current = trader.settled().await?;
     if !trader.delays(&current, &new) {
         return update!(trader {

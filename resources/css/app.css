@@ -2296,6 +2296,18 @@ figcaption .note {
     width: 100%;
     margin-top: 0.3rem;
 }
+.rename {
+    flex-basis: 100%;
+}
+.rename input {
+    flex: 1 1 14rem;
+    max-width: 24rem;
+    min-width: 0;
+    font-weight: 600;
+}
+.rename > .problem {
+    flex-basis: 100%;
+}
 /* Short figures, each under its name */
 .facts {
     display: flex;

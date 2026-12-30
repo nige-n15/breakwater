@@ -93,7 +93,7 @@ Built, in `src/trading/trader.rs`. Every five minutes it looks at the coins a pe
 - `LIVE_MAX_GBP` is shared. So is a limit on what they may lose together, which starts as the first bot's own. A lower one starts at once, and a higher one needs a code and a day. It counts bots that have been deleted.
 - If one bot's prices can't be read, the others still sell, but nothing is bought.
 - An order that isn't clear halts all of them, because they share one account.
-- Bots that follow the same strategy change together, with one code. Cancelling a waiting change for one of them leaves the others alone, and that one stops following the strategy.
+- Bots that follow the same strategy change together, with one code, whether it is changed on the Trading page or the Strategies page. Cancelling a waiting change for one of them leaves the others alone, and that one stops following the strategy.
 
 **What keeps it safe**
 

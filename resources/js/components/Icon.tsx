@@ -51,6 +51,7 @@ import evening from '@phosphor-icons/core/duotone/moon-stars-duotone.svg?raw';
 import posts from '@phosphor-icons/core/duotone/newspaper-duotone.svg?raw';
 import newChat from '@phosphor-icons/core/duotone/note-pencil-duotone.svg?raw';
 import palette from '@phosphor-icons/core/duotone/palette-duotone.svg?raw';
+import edit from '@phosphor-icons/core/duotone/pencil-simple-duotone.svg?raw';
 import send from '@phosphor-icons/core/duotone/paper-plane-tilt-duotone.svg?raw';
 import pause from '@phosphor-icons/core/duotone/pause-circle-duotone.svg?raw';
 import pot from '@phosphor-icons/core/duotone/piggy-bank-duotone.svg?raw';
@@ -115,6 +116,7 @@ const shapes = {
     coins,
     watch,
     choose,
+    edit,
     search,
     zoomIn,
     zoomOut,

@@ -1,13 +1,16 @@
 import { Link, router, useHttp } from '@inertiajs/react';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 
 import { useAction } from '../action';
 import type { Colours } from '../colours';
 import { explain } from '../components/Ask';
+import CodeInput from '../components/CodeInput';
 import Icon from '../components/Icon';
+import LostBefore from '../components/LostBefore';
+import { useOutlook, type Preview } from '../components/NextCheck';
 import { gain, money, type Past } from '../components/PastPrices';
-import { useOutlook } from '../components/NextCheck';
 import Problem, { Hitch } from '../components/Problem';
+import { ProtectionCheck, useProtection } from '../components/Protection';
 import SettingsPage from '../components/SettingsPage';
 import Summary from '../components/Summary';
 import Triggers from '../components/Triggers';
@@ -21,17 +24,20 @@ import {
     twin,
     withSignals,
     workedOut,
+    type Choice,
     type Draft,
     type Finding,
     type ReadyMade,
     type Rules,
     type Strategy,
 } from '../trading';
-import { SignalLevels } from './Trading';
+import { useWarning } from '../warning';
+import { Changes, NeedsPhone, SignalLevels } from './Trading';
 
 export interface Props {
     colours: Colours | null;
     canChange: boolean;
+    hasTwoFactor: boolean;
     strategies: Strategy[];
     ready: ReadyMade;
     /** The live bots that follow each strategy, by its id. */
@@ -53,14 +59,17 @@ export interface Following {
     name: string;
     /** When the riskier part of a change to it starts. */
     waiting: number | null;
+    /** The settings last saved for it, with its own coins and amounts. */
+    rules: Rules;
+    coins: Choice[];
 }
 
 export default function Strategies(props: Props) {
     const { colours, canChange, strategies, ready, using, bots, most, rules, findings, breakEven } = props;
     // One form at a time, so nothing half-typed is ever out of sight.
     const [opened, setEditing] = useState<number | 'new' | null>(null);
-    const free = strategies.some(({ id }) => id === opened && !using[id]);
-    const editing = opened === 'new' || free ? opened : null;
+    const there = strategies.some(({ id }) => id === opened);
+    const editing = opened === 'new' || there ? opened : null;
     const [added, setAdded] = useState<string | null>(null);
     const close = () => setEditing(null);
     const http = useHttp<Record<string, never>, { id: number; past: Past | null }[]>({});
@@ -140,6 +149,8 @@ export default function Strategies(props: Props) {
                         key={one.id}
                         strategy={one}
                         bots={bots[one.id]}
+                        using={using[one.id]}
+                        hasTwoFactor={props.hasTwoFactor}
                         strategies={strategies}
                         ready={ready}
                         rules={rules}
@@ -167,13 +178,17 @@ export default function Strategies(props: Props) {
     );
 }
 
-/** Makes a strategy, or changes one that no live bot uses. */
+/**
+ * Makes a strategy, or changes one. Live bots that follow it change too, so riskier parts need a code and wait a day.
+ */
 export function Editor({
     strategy,
     bots = [],
+    using = [],
+    hasTwoFactor = false,
     strategies,
     ready,
-    rules,
+    rules: usual,
     onSaved,
     onCancel,
 }: {
@@ -181,6 +196,9 @@ export function Editor({
     strategy?: Strategy;
     /** The practice bots that follow it. */
     bots?: string[];
+    /** The live bots that follow it. */
+    using?: Following[];
+    hasTwoFactor?: boolean;
     strategies: Strategy[];
     ready: ReadyMade;
     /** What automatic trading uses. A new one starts from its stop-loss, and its coins and amounts are never changed. */
@@ -189,6 +207,10 @@ export function Editor({
     onCancel: () => void;
 }) {
     const { busy, errors, options } = useAction();
+    const [code, setCode] = useState('');
+    const live = using.length > 0;
+    // With real money, what one order could lose or make is worked out from that bot's own coins and amounts.
+    const rules = using[0]?.rules ?? usual;
     // Kept from when it was opened, so a later change to the page's settings doesn't look like one made here.
     const [before] = useState(() => (strategy ? withSignals(rules, strategy.signals) : rules));
     const [name, setName] = useState(strategy?.name ?? '');
@@ -196,9 +218,18 @@ export function Editor({
         strategy ? draftOf(before, ready) : workedOut(draftOf(before, ready), 'signals'),
     );
     const typed = rulesOf(draft);
-    const seen = useOutlook(typed ?? before, '');
+    const seen = useOutlook<Preview>(
+        typed ?? before,
+        '',
+        1,
+        strategy ? `/settings/strategies/${strategy.id}/outlook` : undefined,
+    );
     const changes = strategy && typed ? differences(before, typed, []) : [];
-    const unsaved = !strategy || !typed || changes.length > 0 || name.trim() !== strategy.name;
+    const changed = changes.length > 0;
+    const protection = useProtection(live ? typed : null);
+    const warning = useWarning(JSON.stringify(typed));
+    const needsCode = live && changed && ((seen.current && seen.outlook?.needsCode) || errors.code !== undefined);
+    const unsaved = !strategy || !typed || changed || name.trim() !== strategy.name;
     const field = { draft, setDraft, errors, changes };
     const title = strategy ? `Change “${strategy.name}”` : 'New strategy';
 
@@ -218,10 +249,24 @@ export function Editor({
     };
 
     const save = (rules: Rules) => {
-        const done = { ...options, onSuccess: () => onSaved(name.trim()) };
+        const done = {
+            ...options,
+            onSuccess: () => onSaved(name.trim()),
+            onError: (errors: Record<string, string>) => {
+                options.onError(errors);
+                warning.note(errors);
+                if (errors.code) {
+                    setCode('');
+                }
+            },
+        };
         const form = { name, rules: { ...rules } };
         if (strategy) {
-            router.put(`/settings/strategies/${strategy.id}`, form, done);
+            router.put(
+                `/settings/strategies/${strategy.id}`,
+                { ...form, code: code || null, anyway: warning.agreed },
+                done,
+            );
         } else {
             router.post('/settings/strategies', form, done);
         }
@@ -261,10 +306,34 @@ export function Editor({
             <fieldset className="levels" disabled={busy}>
                 <SignalLevels styles={ready.styles} {...field} onStyle={suggest} />
             </fieldset>
-            <div className="panel save-bar">
-                {Object.entries(errors).map(([key, why]) => (
-                    <Problem key={key}>Not saved. {why}</Problem>
-                ))}
+            <div className={live && unsaved ? 'panel save-bar changed' : 'panel save-bar'}>
+                {Object.entries(errors)
+                    .filter(([key]) => key !== 'lost')
+                    .map(([key, why]) => (
+                        <Problem key={key}>Not saved. {why}</Problem>
+                    ))}
+                <LostBefore warning={warning} not="Not saved yet" anyway="save it" />
+                {live && (
+                    <p className="follows">
+                        <Icon shape="real" />
+                        <span>
+                            <b>
+                                {using.map(({ name }) => `“${name}”`).join(', ')}{' '}
+                                {using.length === 1 ? 'follows' : 'follow'} this strategy with real money, so{' '}
+                                {using.length === 1 ? 'it changes' : 'they change'} too.
+                            </b>
+                        </span>
+                    </p>
+                )}
+                {live && changed && <Changes changes={changes} />}
+                {live && typed && (
+                    <ProtectionCheck
+                        seen={protection}
+                        rules={typed}
+                        coins={using[0].coins}
+                        onFill={(rules) => setDraft(draftOf(rules, ready))}
+                    />
+                )}
                 {typed && (
                     <Warnings
                         findings={seen.outlook?.findings ?? []}
@@ -284,7 +353,19 @@ export function Editor({
                         </span>
                     </p>
                 )}
-                <button className="button" disabled={busy || !unsaved}>
+                {needsCode &&
+                    (hasTwoFactor ? (
+                        <>
+                            <p>This takes more risk, so that part needs a code and starts in 24 hours.</p>
+                            <CodeInput label="The 6 digits in your authenticator app" value={code} onChange={setCode} />
+                        </>
+                    ) : (
+                        <NeedsPhone>This takes more risk, so it needs two-step sign-in.</NeedsPhone>
+                    ))}
+                {live && changed && !needsCode && seen.current && seen.outlook?.delayed && (
+                    <p>This takes more risk, so that part doesn&apos;t start straight away. It waits a day.</p>
+                )}
+                <button className="button" disabled={busy || !unsaved || (needsCode && !hasTwoFactor)}>
                     <Icon shape="save" />
                     {busy ? 'Saving…' : 'Save strategy'}
                 </button>
@@ -292,7 +373,7 @@ export function Editor({
                     <Icon shape="no" />
                     Cancel
                 </button>
-                <p className="note">This doesn&apos;t change automatic trading.</p>
+                {!live && <p className="note">This doesn&apos;t change automatic trading.</p>}
             </div>
         </form>
     );
@@ -343,22 +424,18 @@ export function One({
     onChange?: () => void;
 }) {
     const { busy, problem, options } = useAction();
-    const [name, setName] = useState(strategy.name);
     const url = `/settings/strategies/${strategy.id}`;
     const live = using.length > 0;
     const starts = using.flatMap(({ waiting }) => waiting ?? []);
 
     return (
-        <section className="panel strategy" aria-labelledby={`strategy-${strategy.id}`}>
+        <section className="panel strategy" aria-label={strategy.name}>
             <header className="actions">
-                <h2 id={`strategy-${strategy.id}`}>
-                    <Icon shape="decide" />
-                    {strategy.name}
-                </h2>
+                <Name strategy={strategy} canChange={canChange} />
                 {using.length > 0 && (
                     <p>
                         <Icon shape="auto" />
-                        Used with real money by {using.map(({ name }) => name).join(', ')}
+                        Used with real money by <BotLinks bots={using} />
                         {starts.length > 0 &&
                             `. Its riskier changes start ${when(Math.min(...starts), { weekday: 'long', hour: '2-digit', minute: '2-digit' })}`}
                     </p>
@@ -374,57 +451,32 @@ export function One({
             <Triggers signals={strategy.signals} />
             <Warnings findings={findings} same={same} />
             {problem && <Problem>{problem}</Problem>}
-            {canChange && live && (
-                <p className="note">
-                    Real money follows this one, so riskier changes need a code and wait a day. Only the Trading page
-                    can do that.
-                </p>
-            )}
             {canChange && (
                 <div className="actions">
+                    <button className="quiet" disabled={locked || busy} onClick={onChange}>
+                        <Icon shape="change" />
+                        Change
+                    </button>
                     {!live && (
-                        <button className="quiet" disabled={locked || busy} onClick={onChange}>
-                            <Icon shape="change" />
-                            Change
-                        </button>
+                        <Link className="plain" href={tradingPage(1, strategy.id)}>
+                            <Icon shape="real" />
+                            Use it with real money
+                        </Link>
                     )}
-                    <Link className={live ? 'quiet' : 'plain'} href={tradingPage(using[0]?.id ?? 1, strategy.id)}>
-                        <Icon shape="real" />
-                        {live ? 'Change it on the Trading page' : 'Use it with real money'}
-                    </Link>
                     <button className="plain" disabled={busy} onClick={() => router.post(`${url}/copy`, {}, options)}>
                         <Icon shape="copy" />
                         Copy
                     </button>
-                    {live && (
-                        <details className="drop">
-                            <Summary icon="change">Rename</Summary>
-                            <form
-                                onSubmit={(event) => {
-                                    event.preventDefault();
-                                    router.put(url, { name }, options);
-                                }}
-                            >
-                                <label>
-                                    Its name
-                                    <input
-                                        type="text"
-                                        required
-                                        maxLength={40}
-                                        value={name}
-                                        onChange={(event) => setName(event.target.value)}
-                                    />
-                                </label>
-                                <button className="button" disabled={busy || name.trim() === strategy.name}>
-                                    <Icon shape="save" />
-                                    Save name
-                                </button>
-                            </form>
-                        </details>
-                    )}
-                    {!live && (
-                        <details className="drop">
-                            <Summary icon="remove">Delete</Summary>
+                    <details className="drop">
+                        <Summary icon="remove">Delete</Summary>
+                        {live ? (
+                            <div>
+                                <p>
+                                    Real money follows this one, so it can&apos;t be deleted. Choose another strategy
+                                    first for <BotLinks bots={using} />.
+                                </p>
+                            </div>
+                        ) : (
                             <div>
                                 <p>This can&apos;t be undone.</p>
                                 <button
@@ -436,10 +488,97 @@ export function One({
                                     Delete it
                                 </button>
                             </div>
-                        </details>
-                    )}
+                        )}
+                    </details>
                 </div>
             )}
         </section>
     );
 }
+
+/** The strategy's name, changed right where it is. */
+export function Name({
+    strategy,
+    canChange,
+    open = false,
+}: {
+    strategy: Strategy;
+    canChange: boolean;
+    open?: boolean;
+}) {
+    const { busy, problem, options, clear } = useAction();
+    // Null while nobody is changing it.
+    const [typed, setTyped] = useState<string | null>(open ? strategy.name : null);
+    if (typed === null) {
+        return (
+            <>
+                <h2>
+                    <Icon shape="decide" />
+                    {strategy.name}
+                </h2>
+                {canChange && (
+                    <button
+                        className="plain"
+                        aria-label={`Edit name of “${strategy.name}”`}
+                        onClick={() => setTyped(strategy.name)}
+                    >
+                        <Icon shape="edit" />
+                        Edit name
+                    </button>
+                )}
+            </>
+        );
+    }
+    const close = () => {
+        clear();
+        setTyped(null);
+    };
+
+    return (
+        <form
+            className="actions rename"
+            onSubmit={(event) => {
+                event.preventDefault();
+                if (typed.trim() === strategy.name) {
+                    close();
+                    return;
+                }
+                router.put(`/settings/strategies/${strategy.id}`, { name: typed }, { ...options, onSuccess: close });
+            }}
+        >
+            {problem && <Problem>Not saved. {problem}</Problem>}
+            <input
+                type="text"
+                aria-label="Its name"
+                required
+                autoFocus
+                maxLength={40}
+                disabled={busy}
+                value={typed}
+                onChange={(event) => setTyped(event.target.value)}
+                onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                        close();
+                    }
+                }}
+            />
+            <button className="button" disabled={busy}>
+                <Icon shape="save" />
+                {busy ? 'Saving…' : 'Save name'}
+            </button>
+            <button type="button" className="plain" disabled={busy} onClick={close}>
+                <Icon shape="no" />
+                Cancel
+            </button>
+        </form>
+    );
+}
+
+/** Live bots by name, each linked to where its strategy is chosen. */
+const BotLinks = ({ bots }: { bots: Following[] }) =>
+    bots.map(({ id, name }, index) => (
+        <Fragment key={id}>
+            {index > 0 && ', '}
+            <Link href={tradingPage(id)}>{name}</Link>
+        </Fragment>
+    ));

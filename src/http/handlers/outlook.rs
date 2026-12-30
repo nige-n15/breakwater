@@ -31,7 +31,8 @@ pub struct Which {
     bot: Option<i64>,
 }
 
-/// With the saved settings.
+/// With the saved settings. While a riskier part waits its day the decisions still follow the old ones, but the warnings
+/// are about what was last saved, because that is what the page shows.
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     Query(which): Query<Which>,
@@ -39,8 +40,15 @@ pub async fn show(
 ) -> laravel::Result<Json<Outlook>> {
     let trader = Trader::pick(which.bot).await?;
     let rules = trader.rules_now().await?;
+    let asked = trader.asked().await?;
 
-    outlook(&trader, &rules, two_factor::has_code_for_settings(&request, &user)).await
+    outlook(
+        &trader,
+        &rules,
+        &asked,
+        two_factor::has_code_for_settings(&request, &user),
+    )
+    .await
 }
 
 /// With settings that haven't been saved. Nothing is kept.
@@ -52,11 +60,13 @@ pub async fn store(
     let trader = Trader::pick(form.bot).await?;
     check(&form.rules, &trader).await?;
     check_coins(&form.rules, Some(trader.id)).await?;
+    let recent_code = two_factor::has_code_for_settings(&request, &user);
 
-    outlook(&trader, &form.rules, two_factor::has_code_for_settings(&request, &user)).await
+    outlook(&trader, &form.rules, &form.rules, recent_code).await
 }
 
-async fn outlook(trader: &Trader, rules: &Rules, recent_code: bool) -> laravel::Result<Json<Outlook>> {
+/// What `rules` would do, and what is worth knowing about the `shown` ones.
+async fn outlook(trader: &Trader, rules: &Rules, shown: &Rules, recent_code: bool) -> laravel::Result<Json<Outlook>> {
     let delayed = trader.delays(&trader.settled().await?, rules);
     let decisions = trader::outlook(trader.id, rules).await.map_err(|error| {
         let why = error.to_string();
@@ -72,7 +82,7 @@ async fn outlook(trader: &Trader, rules: &Rules, recent_code: bool) -> laravel::
     let needs_code = delayed && !recent_code && trader.already_waiting(rules).is_none() && trader.is_trading().await?;
 
     Ok(Json(Outlook {
-        findings: sense::review(rules, fee),
+        findings: sense::review(shown, fee),
         break_even: sense::percent(sense::break_even_bps(fee)),
         decisions,
         delayed,

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import AutomaticProblems, { type AutomaticTrading } from '../../resources/js/components/Automatic';
 import type { Sum } from '../../resources/js/components/Compare';
 import NextCheck, { type Decision } from '../../resources/js/components/NextCheck';
+import LostBefore from '../../resources/js/components/LostBefore';
 import Protection, { Advised, type Plan } from '../../resources/js/components/Protection';
 import { HowOften, Result, type Chances, type Past } from '../../resources/js/components/PastPrices';
 import Bots, { All, Create, Live, One as OneBot, type Bot, type LiveBot } from '../../resources/js/pages/Bots';
@@ -22,7 +23,9 @@ import {
     amountsFrom,
     average,
     buying,
+    buyingBy,
     byHand,
+    clash,
     describe as describeStrategy,
     differences,
     draftOf,
@@ -88,13 +91,20 @@ const signalsFrom = (loss: number): Signals => ({
     buy_needs: null,
     sell_needs: null,
 });
+const dipsFrom = (loss: number): Signals => ({
+    ...signalsFrom(loss),
+    above_average: null,
+    below_average: null,
+    dip: 5,
+});
 const ready: ReadyMade = {
     styles: [
         { name: 'Careful', loss: 5, about: '' },
         { name: 'Balanced', loss: 8, about: '' },
         { name: 'Bold', loss: 12, about: '' },
     ],
-    signals: Array.from({ length: 50 }, (_, i) => signalsFrom(i + 1)),
+    rise: Array.from({ length: 50 }, (_, i) => signalsFrom(i + 1)),
+    dip: Array.from({ length: 50 }, (_, i) => dipsFrom(i + 1)),
 };
 const coins = [
     { code: 'XBT', name: 'Bitcoin' },
@@ -351,6 +361,12 @@ describe('past prices', () => {
         expect(result).toContain('show what comes next');
     });
 
+    it('puts the settings in use beside them', () => {
+        expect(shown()).not.toContain('The ones you use now');
+        const beside = renderToStaticMarkup(<Result past={past} now={{ ...past, made: -20e8 }} rules={rules} />);
+        expect(beside).toMatch(/These settings.*Lost £1\.42.*The ones you use now.*Lost £20\.00/);
+    });
+
     it('says when it stopped, or never bought', () => {
         expect(shown({ stopped: 300 * day })).toContain('reached your loss limit on');
         expect(shown({ trades: 0, still_open: 0 })).toContain('have bought anything');
@@ -543,11 +559,11 @@ describe('one number', () => {
 
     it('works out a strategy for any stop-loss the server allows', () => {
         for (let loss = 1; loss <= 50; loss++) {
-            const draft = type(draftOf(rules, ready.signals), 'stop_loss', String(loss));
+            const draft = type(draftOf(rules, ready), 'stop_loss', String(loss));
             expect(rulesOf(draft)).toEqual({ ...rules, ...signalsFrom(loss) });
-            expect(draftOf(rulesOf(draft)!, ready.signals)).toEqual({
+            expect(draftOf(rulesOf(draft)!, ready)).toEqual({
                 ...draft,
-                levels: draftOf(rulesOf(draft)!, ready.signals).levels,
+                levels: draftOf(rulesOf(draft)!, ready).levels,
             });
             const { trail, take_profit } = signalsFrom(loss);
             expect(trail ?? 51).toBeGreaterThan(loss);
@@ -557,7 +573,7 @@ describe('one number', () => {
 
     it('works out amounts the server allows for any loss limit it allows', () => {
         for (const limit of [1, 9, 10, 11, 20, 333, 10_000]) {
-            const next = rulesOf(type(draftOf(rules, ready.signals), 'max_loss', String(limit)));
+            const next = rulesOf(type(draftOf(rules, ready), 'max_loss', String(limit)));
             expect(next).toEqual({ ...rules, max_loss: limit, ...amountsFrom(limit) });
         }
         // The settings everyone starts with.
@@ -568,7 +584,7 @@ describe('one number', () => {
 
     it('stays in charge while it is half typed, and leaves the other half alone', () => {
         const mine = { ...rules, coins: ['ETH'], biggest_buy: 12, most_in_coins: 45 };
-        const start = workedOut(draftOf(mine, ready.signals), 'signals');
+        const start = workedOut(draftOf(mine, ready), 'signals');
         for (const half of ['', '0', '8.5', '99']) {
             const draft = type(start, 'stop_loss', half);
             expect(draft.leads).toEqual({ signals: true, amounts: false });
@@ -580,13 +596,13 @@ describe('one number', () => {
     });
 
     it('is not in charge of anything chosen by hand', () => {
-        const leads = (more: Partial<Rules>) => draftOf({ ...rules, ...signalsFrom(8), ...more }, ready.signals).leads;
+        const leads = (more: Partial<Rules>) => draftOf({ ...rules, ...signalsFrom(8), ...more }, ready).leads;
         expect(leads({})).toEqual({ signals: true, amounts: true });
         expect(leads({ greed: 60 })).toEqual({ signals: false, amounts: true });
         expect(leads({ stop_loss: 9 }).signals).toBe(false);
         expect(leads({ biggest_buy: 11 })).toEqual({ signals: true, amounts: false });
 
-        const start = draftOf({ ...rules, ...signalsFrom(8) }, ready.signals);
+        const start = draftOf({ ...rules, ...signalsFrom(8) }, ready);
         const changed = byHand({ ...start, levels: { ...start.levels, trail: '9' } }, 'signals');
         expect(changed.leads).toEqual({ signals: false, amounts: true });
         const back = byHand({ ...changed, coins: [], levels: { ...start.levels, biggest_buy: '' } }, 'signals');
@@ -614,7 +630,74 @@ describe('one number', () => {
     });
 });
 
+describe('how it buys', () => {
+    const start = (more: Partial<Rules>) => draftOf({ ...rules, ...signalsFrom(8), ...more }, ready);
+
+    it('goes with everything else that follows the stop-loss', () => {
+        const dips = buyingBy(start({}), 'dip');
+        expect(rulesOf(dips)).toEqual({ ...rules, ...dipsFrom(8) });
+        expect(dips.leads.signals).toBe(true);
+        // A new stop-loss keeps buying the same way.
+        const wider = workedOut({ ...dips, levels: { ...dips.levels, stop_loss: '12' } }, 'signals');
+        expect(rulesOf(wider)).toEqual({ ...rules, ...dipsFrom(12) });
+        expect(draftOf(rulesOf(wider)!, ready).leads.signals).toBe(true);
+        expect(rulesOf(buyingBy(wider, 'rise'))).toEqual({ ...rules, ...signalsFrom(12) });
+    });
+
+    it('is put right with one press, leaving the rest as it was chosen', () => {
+        // What everyone started with before, and a dip.
+        const mine = start({ dip: 10, greed: 60, trail: null, take_profit: null });
+        expect(clash(mine)).toBe('rise and dip');
+        const rise = rulesOf(buyingBy(mine, 'rise'))!;
+        expect(rise).toEqual({ ...rules, ...signalsFrom(8), greed: 60 });
+        const dip = rulesOf(buyingBy(mine, 'dip'))!;
+        expect(dip).toEqual({ ...rules, ...dipsFrom(8), dip: 10, greed: 60 });
+        expect([rise, dip].map((one) => clash(draftOf(one, ready)))).toEqual([null, null]);
+
+        // One way to take a gain is enough, so the other stays off.
+        const trailing = start({ dip: 10, trail: 12, take_profit: null });
+        expect(rulesOf(buyingBy(trailing, 'dip'))).toMatchObject({ trail: 12, take_profit: null });
+    });
+
+    it('says when it would miss most dips, and only then', () => {
+        const dips = { above_average: null, dip: 7 };
+        expect(clash(start(dips))).toBe('dip and average');
+        expect(clash(buyingBy(start(dips), 'dip'))).toBeNull();
+        expect(clash(start({ ...dips, sell_needs: 2 }))).toBeNull();
+        expect(clash(start({ dip: 7, buy_needs: 2 }))).toBeNull();
+        expect(clash(start({}))).toBeNull();
+    });
+
+    it('is the first choice on the page, with a button for each repair', () => {
+        const follows = page({ rules: { ...rules, ...signalsFrom(8) } });
+        expect(follows).toMatch(/name="way" checked=""\/>Follow a rise/);
+        expect(follows).not.toContain('instead');
+        expect(page({ rules: { ...rules, ...dipsFrom(5) } })).toMatch(/name="way" checked=""\/>Buy a dip/);
+        const clashing = page({ rules: { ...rules, dip: 10 } });
+        expect(clashing).toMatch(/name="way" checked=""\/>My own mix/);
+        for (const words of ['may hardly ever buy', 'Follow a rise instead', 'Buy a dip instead']) {
+            expect(clashing).toContain(words);
+        }
+        expect(page({ rules: { ...rules, dip: 10, above_average: null } })).toContain('Stop selling below its average');
+    });
+});
+
 describe('the warning about past prices', () => {
+    it('asks for a tick, and says what it is for', () => {
+        const box = (agreed: boolean) =>
+            renderToStaticMarkup(
+                <LostBefore
+                    warning={{ warned: 'This lost £20.', agreed, agree: () => {}, note: () => {} }}
+                    not="Not saved yet"
+                    anyway="save it"
+                />,
+            );
+        expect(box(false)).toContain('Not saved yet. This lost £20. Tick the box to save it anyway.');
+        expect(box(false)).toMatch(/type="checkbox" required=""\/>/);
+        expect(box(true)).not.toContain('Tick the box');
+        expect(box(true)).toContain('checked=""');
+    });
+
     it('is not forgotten when the next press fails for another reason', () => {
         const warning = warningAfter(null, { lost: 'This lost £20.' }, 'these settings');
         expect(warning).toEqual({ about: 'these settings', why: 'This lost £20.' });

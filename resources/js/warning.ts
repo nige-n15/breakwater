@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-/** The server said that some settings lost money on past prices. They are saved only if the person presses again. */
+/** The server said that some settings lost money on past prices. They are used only if the person ticks a box. */
 export interface Warning {
     /** The settings it is about. Any others have to be tried first. */
     about: string;
@@ -13,10 +13,15 @@ export const warningAfter = (before: Warning | null, errors: Record<string, stri
 
 export function useWarning(about: string) {
     const [warning, setWarning] = useState<Warning | null>(null);
+    const [ticked, setTicked] = useState<string | null>(null);
+    const warned = warning?.about === about ? warning.why : null;
 
     return {
         /** Why to think again about these settings, or null if there is no warning about them. */
-        warned: warning?.about === about ? warning.why : null,
+        warned,
+        /** Whether they ticked the box about these settings. It stays ticked until the settings change. */
+        agreed: warned !== null && ticked === about,
+        agree: (yes: boolean) => setTicked(yes ? about : null),
         note: (errors: Record<string, string>) => setWarning((before) => warningAfter(before, errors, about)),
     };
 }

@@ -7,7 +7,7 @@ use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::{ValidRequest, invalid};
+use laravel::validation::{InvalidInput, ValidRequest, invalid};
 use serde::Serialize;
 
 use crate::models::{Position, ReadyMade, Rules, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
@@ -208,15 +208,21 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: ValidRequest
         }
     }
 
-    let mut needs_code = false;
+    let (mut needs_code, mut lost) = (false, None);
     for (trader, new) in &changes {
         if trader.delays(&trader.settled().await?, new) && trader.already_waiting(new).is_none() {
             needs_a_gain(new)?;
-            warn_if_lost(new, anyway).await?;
             needs_code |= trader.is_trading().await?;
+            if anyway != Some(true) && lost.is_none() {
+                lost = lost_money(new, Some(&trader.rules_now().await?)).await?;
+            }
         }
     }
-    let typed = if needs_code && !two_factor::has_code_for_settings(&request, &user) {
+    let needs_code = needs_code && !two_factor::has_code_for_settings(&request, &user);
+    if let Some(lost) = lost {
+        return Err(still_to_do(lost, needs_code.then_some((&user, code.as_deref()))));
+    }
+    let typed = if needs_code {
         Some(confirm(&user, code.as_deref()).await?)
     } else {
         None
@@ -346,31 +352,64 @@ pub(super) fn needs_a_gain(rules: &Rules) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Says so before real money follows settings that lost money on past prices. Only for switching on and for taking more
-/// risk, so stopping and safer changes never wait for a test.
-pub(super) async fn warn_if_lost(rules: &Rules, anyway: Option<bool>) -> laravel::Result<()> {
-    if anyway == Some(true) {
-        return Ok(());
-    }
+/// What to say before real money follows settings that lost money on past prices, beside the ones in use `now`. Only for
+/// switching on and for taking more risk, so stopping and safer changes never wait for a test.
+pub(super) async fn lost_money(rules: &Rules, now: Option<&Rules>) -> laravel::Result<Option<String>> {
     let judged = async { trader::bench(rules, rules.greed.is_some()).await?.judge(rules).await };
     let verdict = judged.await.map_err(super::past_prices::unavailable)?;
-    if let Some(verdict) = verdict.filter(|verdict| verdict.answer == Answer::LostMoney) {
-        invalid!(lost => format!("{} A practice bot can try them without risking real money.", verdict.summary));
+    let Some(verdict) = verdict.filter(|verdict| verdict.answer == Answer::LostMoney) else {
+        return Ok(None);
+    };
+    let before = match now {
+        Some(now) => trader::try_on_past(now)
+            .await
+            .map_err(super::past_prices::unavailable)?,
+        None => None,
+    };
+    let beside = before.map_or_else(String::new, |past| {
+        let made = if past.made < 0 { "lost" } else { "made" };
+        format!(" The settings you use now {made} {}.", money(past.made.abs(), "GBP", 2))
+    });
+
+    Ok(Some(format!(
+        "{}{beside} A practice bot can try them without risking real money.",
+        verdict.summary
+    )))
+}
+
+/// Everything a save still needs, at once. A code that was typed isn't checked, so it isn't used up. `code` is `None`
+/// when none is needed.
+pub(super) fn still_to_do(lost: String, code: Option<(&User, Option<&str>)>) -> laravel::Error {
+    let mut errors = InvalidInput::new();
+    errors.add("lost", lost);
+    if let Some((user, code)) = code
+        && let Some(missing) = missing_code(user, code)
+    {
+        errors.add("code", missing);
     }
 
-    Ok(())
+    errors.into()
+}
+
+fn missing_code(user: &User, code: Option<&str>) -> Option<&'static str> {
+    if !user.has_two_factor() {
+        return Some("Set up two-step sign-in first.");
+    }
+
+    code.is_none_or(|code| code.trim().is_empty())
+        .then_some("Type the 6 digits in your authenticator app.")
 }
 
 /// Passes only for someone with two-step sign-in and a code that works. Send the cookie back, so this device is known to
 /// have typed one.
 pub(super) async fn confirm(user: &User, code: Option<&str>) -> laravel::Result<Cookie> {
-    if !user.has_two_factor() {
-        invalid!(code => "Set up two-step sign-in first.");
+    if let Some(missing) = missing_code(user, code) {
+        invalid!(code => missing);
     }
-    let Some(code) = code.map(str::trim).filter(|code| !code.is_empty()) else {
-        invalid!(code => "Type the 6 digits in your authenticator app.");
-    };
-    if let Some(problem) = two_factor::check(user, code).await?.problem() {
+    if let Some(problem) = two_factor::check(user, code.unwrap_or_default().trim())
+        .await?
+        .problem()
+    {
         invalid!(code => problem);
     }
 

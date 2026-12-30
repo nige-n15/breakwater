@@ -2,6 +2,19 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.29.0 - 2026-12-29 - Choose how it buys
+
+### Added
+
+- A strategy now starts with one question: how should it buy? Follow a rise, buy a dip, or your own mix.
+- If two parts of a strategy work against each other, the page says so and has a button to put it right.
+- “Try on past prices” shows the settings you use now beside the ones you are trying.
+
+### Changed
+
+- If settings lost money on past prices, you tick a box to use them anyway. It stays ticked until you change the settings.
+- If a save also needs a code, the page asks for both at once.
+
 ## 0.28.0 - 2026-12-29 - How often would it buy?
 
 ### Added

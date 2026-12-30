@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::task;
 use laravel::validation::invalid;
 
-use super::trading::{confirm, needs_a_gain, warn_if_lost};
+use super::trading::{confirm, lost_money, needs_a_gain, still_to_do};
 use crate::models::{Trader, User};
 use crate::trading::trader;
 
@@ -38,7 +38,11 @@ pub async fn store(Authenticated(user): Authenticated<User>, form: Valid<Start>)
     }
     let rules = bot.rules_now().await?;
     needs_a_gain(&rules)?;
-    warn_if_lost(&rules, form.anyway).await?;
+    if form.anyway != Some(true)
+        && let Some(lost) = lost_money(&rules, None).await?
+    {
+        return Err(still_to_do(lost, Some((&user, form.code.as_deref()))));
+    }
     // A new one every time, however recently one was typed.
     let typed = confirm(&user, form.code.as_deref()).await?;
     trader::start(bot.id).await?;

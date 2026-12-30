@@ -13,6 +13,7 @@ import SettingsPage from '../components/SettingsPage';
 import Summary from '../components/Summary';
 import Trades, { type Trade } from '../components/Trades';
 import Triggers from '../components/Triggers';
+import LostBefore from '../components/LostBefore';
 import VerdictOnPast, { type Verdict } from '../components/Verdict';
 import Window from '../components/Window';
 import { date, pounds, when } from '../format';
@@ -506,7 +507,7 @@ export function Create({
             },
         );
     };
-    const { warned, note } = useWarning(JSON.stringify([strategy, money, all]));
+    const warning = useWarning(JSON.stringify([strategy, money, all]));
 
     return (
         <form
@@ -527,13 +528,13 @@ export function Create({
                 } else if (all) {
                     router.post(
                         '/settings/bots',
-                        { name, strategy, pounds: Number(money), rules: all, anyway: warned !== null },
+                        { name, strategy, pounds: Number(money), rules: all, anyway: warning.agreed },
                         {
                             ...options,
                             onSuccess: onAdded,
                             onError: (errors) => {
                                 options.onError(errors);
-                                note(errors);
+                                warning.note(errors);
                             },
                         },
                     );
@@ -610,7 +611,7 @@ export function Create({
                         .map(([key, why]) => (
                             <Problem key={key}>Not started. {why}</Problem>
                         ))}
-                    {warned && <Problem>Not started yet. {warned} To go ahead, press “Start it anyway”.</Problem>}
+                    <LostBefore warning={warning} not="Not started yet" anyway="start it" />
                     <p className="note">It is tried on past prices before it starts.</p>
                     <button className="button" disabled={busy || protection.asking || !all}>
                         <Icon shape="play" />
@@ -620,9 +621,7 @@ export function Create({
                               ? 'Check protection'
                               : busy
                                 ? 'Trying it on past prices…'
-                                : warned
-                                  ? 'Start it anyway'
-                                  : 'Test it, then start'}
+                                : 'Test it, then start'}
                     </button>
                 </>
             ) : (

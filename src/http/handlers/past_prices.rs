@@ -1,18 +1,36 @@
 //! What settings that haven't been saved would have done on past prices.
 
 use laravel::prelude::*;
+use serde::Serialize;
 
 use super::trading::{Change, check};
 use crate::models::Trader;
-use crate::trading::past::Past;
+use crate::trading::past::{Chances, Past};
 use crate::trading::trader;
 
-/// Nothing is kept. `null` without enough past prices.
-pub async fn store(form: Valid<Change>) -> laravel::Result<Json<Option<Past>>> {
-    check(&form.rules, &Trader::pick(form.bot).await?).await?;
-    let past = trader::try_on_past(&form.rules).await.map_err(unavailable)?;
+#[derive(Serialize)]
+pub struct Tried {
+    #[serde(flatten)]
+    past: Past,
+    chances: Option<Chances>,
+}
 
-    Ok(Json(past))
+/// Nothing is kept. `null` without enough past prices.
+pub async fn store(form: Valid<Change>) -> laravel::Result<Json<Option<Tried>>> {
+    check(&form.rules, &Trader::pick(form.bot).await?).await?;
+    let tried = async {
+        let bench = trader::bench(&form.rules, form.rules.greed.is_some()).await?;
+        let Some(past) = bench.replay(&form.rules).await? else {
+            return Ok(None);
+        };
+
+        Ok(Some(Tried {
+            past,
+            chances: bench.chances(&form.rules).await?,
+        }))
+    };
+
+    Ok(Json(tried.await.map_err(unavailable)?))
 }
 
 pub(super) fn unavailable(error: laravel::Error) -> laravel::Error {

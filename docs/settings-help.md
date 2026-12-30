@@ -18,6 +18,8 @@ An AI helps someone choose automatic trading's settings, by asking about them, t
 - It starts with the account's total as cash. It pays Kraken's fee each way and buys a little above the price.
 - It is compared with buying the same amount of the same coins on the first day and keeping them.
 
+It also counts the days each buy trigger was met, the days enough of them were met together, and the days it could have bought. Those counts leave out the limits and the wait between trades. A day without prices isn't counted, nor is a coin without enough history. A buy that would be sold again at once doesn't count, because it is never made.
+
 What it leaves out, which the page and the assistant both say:
 
 - It looks once a day, at the finishing price. The real thing looks every five minutes, so it reacts to moves inside a day.

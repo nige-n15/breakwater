@@ -2,7 +2,7 @@ import { useHttp } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { date, pounds } from '../format';
-import type { Rules } from '../trading';
+import { describe, type Rules, type Trigger } from '../trading';
 import { explain } from './Ask';
 import Icon from './Icon';
 import { Hitch } from './Problem';
@@ -24,9 +24,22 @@ export interface Past {
     by_hour: boolean;
 }
 
+/** On how many days a strategy could have bought, before its limits and the wait between trades. */
+export interface Chances {
+    days: number;
+    /** Days each buy trigger was met. */
+    each: [Trigger['key'], number][];
+    /** Days enough of them were met at the same time. */
+    together: number;
+    /** The same, leaving out days it would have sold again at once. It never buys then. */
+    buys: number;
+}
+
+type WithChances = Past & { chances: Chances | null };
+
 interface Tried {
     key: string;
-    past: Past | null;
+    past: WithChances | null;
     problem: string | null;
 }
 
@@ -35,7 +48,7 @@ export const gain = (amount: number) => (amount < 0 ? `Lost ${money(amount)}` : 
 
 /** Tries whatever is in the form, saved or not. Pass null while something typed is missing or out of range. */
 export default function PastPrices({ rules }: { rules: Rules | null }) {
-    const http = useHttp<Record<string, never>, Past | null>({});
+    const http = useHttp<Record<string, never>, WithChances | null>({});
     const [tried, setTried] = useState<Tried | null>(null);
     const key = JSON.stringify(rules);
 
@@ -47,7 +60,7 @@ export default function PastPrices({ rules }: { rules: Rules | null }) {
         http.transform(() => ({ rules }) as unknown as Record<string, never>);
         // Every failure is already shown by the callbacks.
         http.post('/settings/trading/past-prices', {
-            onSuccess: (past: Past | null) =>
+            onSuccess: (past: WithChances | null) =>
                 setTried({ key, past, problem: past ? null : "There aren't enough past prices for that coin yet." }),
             onError: (errors: Record<string, string>) => void fail(Object.values(errors)[0]),
             onHttpException: (response: { status: number; data: string }) =>
@@ -58,7 +71,12 @@ export default function PastPrices({ rules }: { rules: Rules | null }) {
 
     return (
         <div className="past">
-            {tried?.key === key && (tried.past ? <Result past={tried.past} rules={rules} /> : null)}
+            {tried?.key === key && tried.past && (
+                <>
+                    <Result past={tried.past} rules={rules} />
+                    {rules && tried.past.chances && <HowOften chances={tried.past.chances} rules={rules} />}
+                </>
+            )}
             {tried?.key === key && tried.problem && <Hitch role="alert">{tried.problem}</Hitch>}
             {tried?.key !== key && (
                 <button type="button" className="quiet" disabled={!rules || http.processing} onClick={look}>
@@ -101,6 +119,46 @@ export function Result({ past, rules }: { past: Past; rules: Rules | null }) {
             <p className="note">
                 A rough guide, from {past.by_hour ? 'hourly' : 'daily'} prices
                 {rules && ` and £${rules.biggest_buy} a buy`}. It can&apos;t show what comes next.
+            </p>
+        </section>
+    );
+}
+
+/** How often its buy triggers were met, so the one that holds it back is easy to see. */
+export function HowOften({ chances, rules }: { chances: Chances; rules: Rules }) {
+    const { days, each, together, buys } = chances;
+    const names = new Map(describe(rules).buys.map(({ key, name }) => [key, name]));
+    const refused = together - buys;
+
+    return (
+        <section aria-labelledby="often">
+            <h3 id="often">
+                <Icon shape="buy" />
+                It could have bought on {buys} of {days} days
+            </h3>
+            <ul className="cards">
+                {each.map(([key, met]) => (
+                    <li key={key} className="card">
+                        <p>{names.get(key)}</p>
+                        <p>{met === 1 ? '1 day' : `${met} days`}</p>
+                    </li>
+                ))}
+                {each.length > 1 && (
+                    <li className="card">
+                        <p>{rules.buy_needs === null ? 'All at once' : `Any ${rules.buy_needs} at once`}</p>
+                        <p>{together === 1 ? '1 day' : `${together} days`}</p>
+                    </li>
+                )}
+            </ul>
+            {refused > 0 && (
+                <p>
+                    On {refused} {refused === 1 ? 'day' : 'days'} it had enough reasons to buy, but would have sold
+                    again at once. It never buys then.
+                </p>
+            )}
+            <p className="note">
+                {rules.coins.length > 1 && 'A day counts if it was true for any of your coins. '}
+                Your limits and the wait between trades would make it buy less often.
             </p>
         </section>
     );

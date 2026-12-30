@@ -22,6 +22,19 @@ pub(super) const HIGH_DAYS: usize = 30;
 pub(super) const USUAL_DAYS: usize = 90;
 /// The check that counts the others, when not all of them have to agree.
 pub(super) const COUNT: &str = "Buy triggers";
+/// The buy triggers: the setting in `Rules` each one is, and what its check is called.
+pub(super) const TRIGGERS: [(&str, &str); 4] = [
+    ("above_average", CLIMBING),
+    ("dip", DIP),
+    ("calm", CALM),
+    ("greed", GREED),
+];
+const CLIMBING: &str = "Price against its average";
+const DIP: &str = "Fall from its recent high";
+pub(super) const CALM: &str = "Today's move";
+const GREED: &str = "Fear & Greed";
+/// Whether the market is fit to buy in.
+pub(super) const MARKET: &str = "The market";
 /// Seconds before it tries again when Kraken didn't fill a buy.
 const TRY_AGAIN: i64 = 3_600;
 
@@ -573,7 +586,7 @@ fn signals(rules: &Rules, money: &Money, coin: &Coin) -> Vec<Check> {
     let mut signals = Vec::new();
 
     if let Some(least) = rules.above_average {
-        let name = "Price against its average";
+        let name = CLIMBING;
         let days = rules.average_days;
         signals.push(match average(&coin.closes, days) {
             None => unknown(name, &format!("{days}-day average")),
@@ -608,7 +621,7 @@ fn signals(rules: &Rules, money: &Money, coin: &Coin) -> Vec<Check> {
     }
 
     if let Some(most) = rules.calm {
-        let name = "Today's move";
+        let name = CALM;
         signals.push(match (coin.closes.last(), usual_move(&coin.closes)) {
             (Some(&yesterday), Some(usual)) => {
                 let today = gap(coin.bid, yesterday);
@@ -646,7 +659,7 @@ fn signals(rules: &Rules, money: &Money, coin: &Coin) -> Vec<Check> {
     }
 
     if let Some(least) = rules.dip {
-        let name = "Fall from its recent high";
+        let name = DIP;
         let recent = &coin.closes[coin.closes.len().saturating_sub(HIGH_DAYS)..];
         signals.push(match recent.iter().max() {
             Some(&high) if recent.len() == HIGH_DAYS => {
@@ -683,14 +696,14 @@ fn signals(rules: &Rules, money: &Money, coin: &Coin) -> Vec<Check> {
     if let Some(most) = rules.greed {
         signals.push(match money.greed {
             None => Check {
-                name: "Fear & Greed",
+                name: GREED,
                 ok: false,
                 needed,
                 detail: "The Fear & Greed Index can't be read".into(),
                 sum: None,
             },
             Some(index) => Check {
-                name: "Fear & Greed",
+                name: GREED,
                 ok: index <= most,
                 needed,
                 detail: format!("The Fear & Greed Index is {index}. Your limit is {most}"),
@@ -875,7 +888,7 @@ fn smallest_buy(coin: &Coin) -> laravel::Result<i64> {
 /// Whether the market is fit to buy in, and wouldn't be sold again straight away.
 fn market(rules: &Rules, coin: &Coin) -> Check {
     let check = |ok, detail: String, sum| Check {
-        name: "The market",
+        name: MARKET,
         ok,
         needed: true,
         detail,

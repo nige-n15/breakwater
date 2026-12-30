@@ -97,6 +97,78 @@ pub fn run(
     Ok(Some(prices.beside_keeping(past, rules, costs)))
 }
 
+/// On how many days a strategy could have bought. This is only its triggers, not its limits or the wait between trades.
+/// A day counts when it was so for at least one coin, at any price looked at that day.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Chances {
+    /// Days with a price and enough history to judge every trigger.
+    pub days: i64,
+    /// For each buy trigger that is on, the setting it is and the days it was met.
+    pub each: Vec<(&'static str, i64)>,
+    /// Enough of them were met at the same time.
+    pub together: i64,
+    /// The same, and it wouldn't have sold again at once, which it never buys for.
+    pub buys: i64,
+}
+
+/// `None` when there aren't enough days to say anything, as in `run`.
+pub fn chances(
+    rules: &Rules,
+    markets: &[Market],
+    moods: &HashMap<i64, i64>,
+    fee_bps: i64,
+) -> laravel::Result<Option<Chances>> {
+    Prices::new(markets, rules.greed.map(|_| moods), WARM_UP)
+        .map(|prices| prices.chances(rules, Costs::normal(fee_bps), true))
+        .transpose()
+}
+
+/// Which triggers were met, for one price or for a whole day.
+#[derive(Clone, Copy, Default)]
+struct Met {
+    each: [bool; plan::TRIGGERS.len()],
+    together: bool,
+    buys: bool,
+}
+
+impl Met {
+    /// `None` when something it needs to know is missing.
+    fn at(rules: &Rules, money: &Money, coin: &mut Coin, price: i64, costs: Costs) -> laravel::Result<Option<Met>> {
+        coin.open = true;
+        quote(coin, price, costs);
+        let checks = &plan::decide(rules, money, std::slice::from_ref(coin))?[0].checks;
+        let mut met = Met {
+            together: true,
+            ..Met::default()
+        };
+        for check in checks {
+            if let Some(at) = plan::TRIGGERS.iter().position(|(_, name)| *name == check.name) {
+                // A trigger without figures couldn't be worked out.
+                if check.sum.is_none() {
+                    return Ok(None);
+                }
+                met.each[at] = check.ok;
+                met.together &= check.ok || !check.needed;
+            } else if check.name == plan::COUNT {
+                met.together &= check.ok;
+            } else if check.name == plan::MARKET {
+                met.buys = check.ok;
+            }
+        }
+        met.buys &= met.together;
+
+        Ok(Some(met))
+    }
+
+    fn add(&mut self, other: Met) {
+        for (one, other) in self.each.iter_mut().zip(other.each) {
+            *one |= other;
+        }
+        self.together |= other.together;
+        self.buys |= other.buys;
+    }
+}
+
 /// In hundredths of a percent.
 #[derive(Clone, Copy)]
 pub(super) struct Costs {
@@ -317,6 +389,51 @@ impl Prices {
         }
     }
 
+    /// Without `skips` it asks about every price. The answer is the same, only slower.
+    fn chances(&self, rules: &Rules, costs: Costs, skips: bool) -> laravel::Result<Chances> {
+        let mut coins = self.coins.clone();
+        let (mut days, mut each) = (0, [0; plan::TRIGGERS.len()]);
+        let (mut together, mut buys) = (0, 0);
+        for day in &self.days {
+            let money = Money {
+                greed: day.greed,
+                ..Money::default()
+            };
+            let mut today: Option<Met> = None;
+            for (at, coin) in coins.iter_mut().enumerate() {
+                let candles = self.candles[at][day.steps.clone()].iter().flatten();
+                let closes: Vec<i64> = candles.map(|candle| candle.close).collect();
+                if let Some(met) = met_today(rules, &money, coin, &closes, costs, skips)? {
+                    today.get_or_insert_default().add(met);
+                }
+                coin.closes.extend(day.finishes[at]);
+            }
+            let Some(met) = today else {
+                continue;
+            };
+            days += 1;
+            for (days, met) in each.iter_mut().zip(met.each) {
+                *days += i64::from(met);
+            }
+            together += i64::from(met.together);
+            buys += i64::from(met.buys);
+        }
+        let on = [rules.above_average, rules.dip, rules.calm, rules.greed];
+
+        Ok(Chances {
+            days,
+            each: plan::TRIGGERS
+                .iter()
+                .zip(each)
+                .zip(on)
+                .filter(|(_, on)| on.is_some())
+                .map(|(((setting, _), days), _)| (*setting, days))
+                .collect(),
+            together,
+            buys,
+        })
+    }
+
     /// Buys at about `count` moments spread evenly over the time tried, whatever the signals say, and sells when
     /// the rules do. For each coin, oldest first. It never buys what would be sold again at once.
     pub fn entries(&self, rules: &Rules, costs: Costs, count: usize) -> laravel::Result<Vec<Vec<Entry>>> {
@@ -361,7 +478,7 @@ impl Prices {
                     if decision
                         .checks
                         .iter()
-                        .any(|check| check.name == "The market" && check.ok)
+                        .any(|check| check.name == plan::MARKET && check.ok)
                     {
                         open.push((
                             step,
@@ -602,7 +719,7 @@ impl Run<'_> {
             // The count can be higher in between than at either end, so it is taken from the triggers themselves.
             let (mut could, mut never) = (0, false);
             for (low, high) in at_low[at].checks.iter().zip(&at_high[at].checks) {
-                let possible = low.ok || high.ok || (around && low.name == "Today's move");
+                let possible = low.ok || high.ok || (around && low.name == plan::CALM);
                 if !low.needed {
                     could += i64::from(possible);
                 } else if low.name != plan::COUNT {
@@ -734,6 +851,50 @@ impl Run<'_> {
             .next()
             .map_or(0, |candle| candle.close)
     }
+}
+
+/// What was met at any of one day's prices. `None` without a price, or without enough history.
+///
+/// Each trigger is met at one of three prices if it is met at all: the lowest, the highest, or the nearest to yesterday's.
+/// The rest are only looked at when enough triggers could be met together.
+fn met_today(
+    rules: &Rules,
+    money: &Money,
+    coin: &mut Coin,
+    closes: &[i64],
+    costs: Costs,
+    skips: bool,
+) -> laravel::Result<Option<Met>> {
+    let yesterday = coin.closes.last().copied().unwrap_or_default();
+    let ends = [
+        closes.iter().min(),
+        closes.iter().max(),
+        closes.iter().min_by_key(|close| (*close - yesterday).abs()),
+    ];
+    let mut today = Met::default();
+    if skips {
+        for price in ends.into_iter().flatten() {
+            let Some(met) = Met::at(rules, money, coin, *price, costs)? else {
+                return Ok(None);
+            };
+            today.add(met);
+        }
+        let could = today.each.iter().filter(|met| **met).count() as i64;
+        if could < rules.buys_at() {
+            return Ok((!closes.is_empty()).then_some(today));
+        }
+    }
+    for price in closes {
+        if skips && today.buys {
+            break;
+        }
+        let Some(met) = Met::at(rules, money, coin, *price, costs)? else {
+            return Ok(None);
+        };
+        today.add(met);
+    }
+
+    Ok((!closes.is_empty()).then_some(today))
 }
 
 enum Found {
@@ -986,7 +1147,7 @@ mod tests {
                 .wrapping_add(1_442_695_040_888_963_407);
             ((seed >> 33) % most as u64) as i64
         };
-        let mut trades = 0;
+        let (mut trades, mut chances) = (0, 0);
         for round in 0..10 {
             let markets = made_up(&mut random);
             let prices = Prices::new(&markets, None, 30).unwrap();
@@ -1018,9 +1179,14 @@ mod tests {
                     .unwrap()
             });
             assert_eq!(fast.past, slow.past, "round {round}: {rules:?}");
+            let [quick, whole] = [true, false].map(|skips| prices.chances(&rules, Costs::normal(80), skips).unwrap());
+            assert_eq!(quick, whole, "round {round}: {rules:?}");
+            assert!(quick.days > 0 && quick.buys <= quick.together);
+            chances += quick.buys;
             trades += fast.past.trades;
         }
         assert!(trades > 50, "only {trades} trades were compared");
+        assert!(chances > 50, "only {chances} days were compared");
         Ok(())
     }
 

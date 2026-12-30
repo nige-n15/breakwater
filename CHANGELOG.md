@@ -2,6 +2,12 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.28.0 - 2026-12-29 - How often would it buy?
+
+### Added
+
+- “Try on past prices” now says on how many days a strategy could have bought, and how often each reason to buy was met, alone and all at once. So you can see which ones rarely happen together.
+
 ## 0.27.0 - 2026-12-29 - A better starting point
 
 ### Added

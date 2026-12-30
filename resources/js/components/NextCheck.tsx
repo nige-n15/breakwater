@@ -22,17 +22,21 @@ export interface Decision {
     checks: { name: string; ok: boolean; needed: boolean; detail: string; sum: Sum | null }[];
 }
 
-export interface Outlook {
-    decisions: Decision[];
+/** What a save would need, and what is worth knowing first. */
+export interface Preview {
     delayed: boolean;
     needsCode: boolean;
     findings: Finding[];
+}
+
+export interface Outlook extends Preview {
+    decisions: Decision[];
     breakEven: string;
 }
 
-interface Seen {
+interface Seen<T> {
     key: string;
-    outlook: Outlook | null;
+    outlook: T | null;
     problem: string | null;
 }
 
@@ -40,10 +44,15 @@ interface Seen {
  * Asks the server what the next check would do, soon after the settings stop changing and once a minute after that.
  * Pass null for the saved settings.
  */
-export function useOutlook(rules: Rules | null, saved: string, bot = 1) {
+export function useOutlook<T extends Preview = Outlook>(
+    rules: Rules | null,
+    saved: string,
+    bot = 1,
+    url = '/settings/trading/outlook',
+) {
     const key = rules ? JSON.stringify(rules) : saved;
-    const http = useHttp<Record<string, never>, Outlook>({});
-    const [seen, setSeen] = useState<Seen>({ key, outlook: null, problem: null });
+    const http = useHttp<Record<string, never>, T>({});
+    const [seen, setSeen] = useState<Seen<T>>({ key, outlook: null, problem: null });
 
     const look = useEffectEvent(() => {
         if (document.hidden) {
@@ -54,13 +63,12 @@ export function useOutlook(rules: Rules | null, saved: string, bot = 1) {
             return false;
         };
         const callbacks = {
-            onSuccess: (outlook: Outlook) => setSeen({ key, outlook, problem: null }),
+            onSuccess: (outlook: T) => setSeen({ key, outlook, problem: null }),
             onError: (errors: Record<string, string>) => void fail(Object.values(errors)[0]),
             onHttpException: (response: { status: number; data: string }) =>
                 fail(explain(response.status, response.data)),
             onNetworkError: () => fail("The website can't be reached."),
         };
-        const url = '/settings/trading/outlook';
         http.transform(() => (rules ? { rules, bot } : {}) as Record<string, never>);
         // Every failure is already shown by the callbacks above.
         (rules ? http.post(url, callbacks) : http.get(bot === 1 ? url : `${url}?bot=${bot}`, callbacks)).catch(
@@ -100,7 +108,7 @@ export default function NextCheck({
     at,
     children,
 }: {
-    seen: ReturnType<typeof useOutlook>;
+    seen: ReturnType<typeof useOutlook<Outlook>>;
     /** Whether it may buy, and whether it has anything to sell. */
     buying: boolean;
     holding: boolean;

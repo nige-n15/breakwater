@@ -260,7 +260,7 @@ function Start({ bot, hasTwoFactor, cap, rules, coins, bots }: Props) {
     );
 }
 
-function NeedsPhone({ children }: { children: ReactNode }) {
+export function NeedsPhone({ children }: { children: ReactNode }) {
     return (
         <p>
             {children}{' '}
@@ -395,6 +395,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                 using={using}
                 rules={typed}
                 canChange={canChange}
+                shared={others.length > 0}
                 onChoose={(one) => {
                     setDraft(draftOf(withSignals(typed ?? asked, one.signals), ready));
                     setStrategy(one.id);
@@ -773,7 +774,7 @@ export function SignalDetails(field: Editing) {
     );
 }
 
-function Changes({ changes, reasons = {} }: { changes: Difference[]; reasons?: Record<string, string> }) {
+export function Changes({ changes, reasons = {} }: { changes: Difference[]; reasons?: Record<string, string> }) {
     return (
         <ul className="changes">
             {changes.map(({ key, text }) => (

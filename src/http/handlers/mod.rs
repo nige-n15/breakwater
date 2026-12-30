@@ -24,6 +24,7 @@ pub mod sign_in_code;
 pub mod strategies;
 pub mod strategy_comparisons;
 pub mod strategy_copies;
+pub mod strategy_outlooks;
 pub mod suggestion;
 pub mod trading;
 pub mod two_factor;

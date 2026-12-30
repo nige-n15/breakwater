@@ -14,6 +14,7 @@ export default function StrategyBar({
     using,
     rules,
     canChange,
+    shared,
     onChoose,
     onSaved,
 }: {
@@ -24,6 +25,8 @@ export default function StrategyBar({
     /** What is in the form. Null while something typed is missing or out of range. */
     rules: Rules | null;
     canChange: boolean;
+    /** Whether another live bot follows the chosen one, so saving it here would change that bot too. */
+    shared: boolean;
     onChoose: (strategy: Strategy) => void;
     onSaved: (id: number) => void;
 }) {
@@ -63,7 +66,7 @@ export default function StrategyBar({
             )}
             {canChange && differs && (
                 <>
-                    {current && chosen !== using && (
+                    {current && chosen !== using && !shared && (
                         <button
                             type="button"
                             className="quiet"

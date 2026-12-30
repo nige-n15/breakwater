@@ -11,7 +11,7 @@ import { HowOften, Result, type Chances, type Past } from '../../resources/js/co
 import Bots, { All, Create, Live, One as OneBot, type Bot, type LiveBot } from '../../resources/js/pages/Bots';
 import Warnings from '../../resources/js/components/Warnings';
 import VerdictOnPast, { type Verdict } from '../../resources/js/components/Verdict';
-import Strategies, { Editor, One } from '../../resources/js/pages/Strategies';
+import Strategies, { Editor, Name, One } from '../../resources/js/pages/Strategies';
 import Trading, {
     AmountDetails,
     Guards,
@@ -712,7 +712,7 @@ describe('the warning about past prices', () => {
     });
 });
 
-const live = { id: 1, name: 'First bot', waiting: null };
+const live = { id: 1, name: 'First bot', waiting: null, rules, coins };
 
 describe('strategies', () => {
     const calm: Strategy = {
@@ -773,6 +773,7 @@ describe('strategies', () => {
                     ready={ready}
                     colours={null}
                     canChange={canChange}
+                    hasTwoFactor
                     strategies={strategies}
                     using={{ 1: [live] }}
                     bots={{}}
@@ -789,7 +790,7 @@ describe('strategies', () => {
             'New strategy',
             'Compare on past prices',
             'Copy',
-            'Rename',
+            'Edit name',
             'Delete',
             'Use it with real money',
         ];
@@ -846,23 +847,39 @@ describe('strategies', () => {
         expect(edit({ strategy: dips })).not.toContain('ractice bot');
     });
 
-    it('are changed only on the Trading page while real money follows them', () => {
+    it('can be changed here while real money follows them, saying which bots change too', () => {
         const one = (using: boolean) =>
             renderToStaticMarkup(<One strategy={calm} canChange using={using ? [live] : []} />);
-        expect(one(true)).toContain('Change it on the Trading page');
-        expect(one(true)).toContain('need a code and wait a day');
-        expect(one(true)).toContain('href="/settings/trading?strategy=1"');
-        expect(one(true)).not.toContain('</span>Change</button>');
+        expect(one(true)).toContain('</span>Change</button>');
+        expect(one(true)).toContain('href="/settings/trading"');
+        expect(one(true)).not.toContain('Use it with real money');
         expect(one(false)).toContain('</span>Change</button>');
         expect(one(false)).toContain('href="/settings/trading?strategy=1"');
+
+        const second = { ...live, id: 2, name: 'Second bot' };
+        const changed = edit({ strategy: calm, using: [live], hasTwoFactor: true });
+        expect(changed).toContain('“First bot” follows this strategy with real money, so it changes too.');
+        expect(changed).toContain('Check my protection');
+        expect(changed).not.toContain('doesn&#x27;t change automatic trading');
+        expect(edit({ strategy: calm, using: [live, second] })).toContain('“First bot”, “Second bot” follow this');
+        expect(edit({ strategy: dips })).toContain('doesn&#x27;t change automatic trading');
+    });
+
+    it('are renamed right where the name is', () => {
+        const name = (open: boolean) => renderToStaticMarkup(<Name strategy={calm} canChange open={open} />);
+        expect(name(false)).toMatch(/<h2>.*Calm<\/h2><button[^>]*>.*Edit name/);
+        expect(name(true)).toContain('value="Calm"');
+        expect(name(true)).toContain('Save name');
+        expect(name(true)).not.toContain('<h2>');
     });
 
     it('never offer to delete the one in use', () => {
         const one = (using: boolean) =>
             renderToStaticMarkup(<One strategy={calm} canChange using={using ? [live] : []} />);
-        expect(one(true)).toContain('Used with real money by First bot');
-        expect(one(true)).not.toContain('Delete');
-        expect(one(false)).toContain('Delete');
+        expect(one(true)).toMatch(/Used with real money by <a[^>]*>First bot<\/a>/);
+        expect(one(true)).toContain('can&#x27;t be deleted');
+        expect(one(true)).not.toContain('Delete it');
+        expect(one(false)).toContain('Delete it');
     });
 
     it('are named when another one is exactly the same', () => {

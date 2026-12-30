@@ -2,6 +2,15 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.30.0 - 2026-12-30 - Change any strategy in one place
+
+### Changed
+
+- You can now change any strategy on the Strategies page, even one that real money follows. It names the bots that will change before you save.
+- Riskier changes to a strategy that real money follows still need a code and wait a day, just as before.
+- To rename a strategy, press “Edit name” beside its name and type over it.
+- If a strategy can't be deleted because real money follows it, the page says which bot and takes you to it.
+
 ## 0.29.1 - 2026-12-30 - Warnings match what you saved
 
 ### Fixed

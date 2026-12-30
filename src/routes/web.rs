@@ -6,8 +6,8 @@ use laravel::rate_limit::Limit;
 use crate::http::handlers::{
     appearance, approvals, automatic_trading, bots, briefings, buying, home, live, live_bots, live_limit, markets,
     outlook, past_prices, pictures, posts, protection, protection_advice, questions, recovery_codes, releases, session,
-    settings, sign_in_code, strategies, strategy_comparisons, strategy_copies, suggestion, trading, two_factor,
-    waiting_settings, watchlist,
+    settings, sign_in_code, strategies, strategy_comparisons, strategy_copies, strategy_outlooks, suggestion, trading,
+    two_factor, waiting_settings, watchlist,
 };
 use crate::http::middleware::block_read_only_changes;
 
@@ -55,6 +55,7 @@ pub fn routes(route: &mut Router) {
             route.put("/settings/strategies/{strategy}", strategies::update);
             route.delete("/settings/strategies/{strategy}", strategies::destroy);
             route.post("/settings/strategies/{strategy}/copy", strategy_copies::store);
+            route.post("/settings/strategies/{strategy}/outlook", strategy_outlooks::store);
             route.post("/automatic-trading", automatic_trading::store);
             route.put("/automatic-trading", automatic_trading::update);
             route.delete("/automatic-trading", automatic_trading::destroy);

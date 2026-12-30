@@ -2377,7 +2377,7 @@ async fn changing_the_strategy_in_use_changes_both_but_never_skips_the_code(app:
         .acting_as(&user)
         .json(json!({ "rules": mixed }))
         .await
-        .assert_invalid(&["strategy"]);
+        .assert_invalid(&["code"]);
     save(&app, &user, &mixed, None).await.assert_invalid(&["code"]);
     assert_ne!(strategies().await?.remove(0).signals, mixed.signals());
     assert_eq!(trader_now().await?.rules_now().await?, rules());
@@ -2388,6 +2388,74 @@ async fn changing_the_strategy_in_use_changes_both_but_never_skips_the_code(app:
     assert_eq!((now.stop_loss, now.greed), (8, Some(50)));
     app.travel(1.days());
     assert_eq!(trader_now().await?.rules_now().await?, mixed);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_strategy_in_use_changes_on_its_own_page_by_the_same_rules(app: Application) -> laravel::Result<()> {
+    let _exchange = started(&app, rules()).await?;
+    let user = owner().await?;
+    let change = async |rules: &Rules, code: Option<String>| {
+        app.put("/settings/strategies/1")
+            .acting_as(&user)
+            .json(json!({ "name": "Mine", "rules": rules, "code": code }))
+            .await
+    };
+    let look = async |rules: &Rules| -> (Value, Value) {
+        let seen = app
+            .post("/settings/strategies/1/outlook")
+            .acting_as(&user)
+            .json(json!({ "rules": rules }))
+            .await
+            .assert_ok()
+            .json();
+        (seen["delayed"].clone(), seen["needsCode"].clone())
+    };
+
+    // Safer starts at once, without a code. Its coins and amounts are not the strategy's to change.
+    let safer = Rules {
+        stop_loss: 5,
+        biggest_buy: 5_000,
+        ..rules()
+    };
+    assert_eq!(look(&safer).await, (json!(false), json!(false)));
+    change(&safer, None).await.assert_valid(&[]);
+    let trader = trader_now().await?;
+    assert!(trader.waiting().is_none());
+    assert_eq!(
+        trader.rules_now().await?,
+        Rules {
+            stop_loss: 5,
+            ..rules()
+        }
+    );
+
+    // Riskier needs a code, and nothing at all is saved without it, not even the name.
+    let riskier = Rules {
+        stop_loss: 30,
+        ..rules()
+    };
+    assert_eq!(look(&riskier).await, (json!(true), json!(true)));
+    let mut strategy = strategies().await?.remove(0);
+    update!(strategy {
+        name: "Before".to_string()
+    })
+    .await?;
+    change(&riskier, None).await.assert_invalid(&["code"]);
+    let strategy = strategies().await?.remove(0);
+    assert_eq!((&*strategy.name, strategy.signals.stop_loss), ("Before", 5));
+
+    change(&riskier, Some(code(&user)))
+        .await
+        .assert_valid(&[])
+        .assert_cookie_present("code_typed");
+    let strategy = strategies().await?.remove(0);
+    assert_eq!((&*strategy.name, strategy.signals.stop_loss), ("Mine", 30));
+    let trader = trader_now().await?;
+    assert_eq!(trader.rules_now().await?.stop_loss, 5);
+    assert_eq!(trader.waiting().unwrap().0, &riskier);
+    app.travel(1.days());
+    assert_eq!(trader_now().await?.rules_now().await?, riskier);
     Ok(())
 }
 
@@ -4324,7 +4392,7 @@ async fn changing_a_shared_strategy_reaches_every_bot_with_one_code(app: Applica
 }
 
 #[laravel::test]
-async fn a_strategy_any_live_bot_follows_is_changed_only_on_its_page(app: Application) -> laravel::Result<()> {
+async fn changing_a_strategy_reaches_only_the_bots_that_follow_it(app: Application) -> laravel::Result<()> {
     let _exchange = started(&app, rules()).await?;
     let user = owner().await?;
     app.post("/settings/strategies")
@@ -4346,7 +4414,23 @@ async fn a_strategy_any_live_bot_follows_is_changed_only_on_its_page(app: Applic
         .acting_as(&user)
         .json(json!({ "rules": Rules { stop_loss: 40, ..rules() } }))
         .await
-        .assert_invalid(&["strategy"]);
+        .assert_valid(&[]);
+    // It has never been switched on, so nothing waits.
+    assert_eq!(
+        live(2).await?.rules_now().await?,
+        Rules {
+            stop_loss: 40,
+            ..ether()
+        }
+        .with_signals(
+            &Rules {
+                stop_loss: 40,
+                ..rules()
+            }
+            .signals()
+        )
+    );
+    assert_eq!(live(1).await?.rules_now().await?, rules());
     app.delete("/settings/strategies/2")
         .acting_as(&user)
         .await

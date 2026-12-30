@@ -2,6 +2,12 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.29.1 - 2026-12-30 - Warnings match what you saved
+
+### Fixed
+
+- After you saved a change that waits a day, the Trading page could still warn you about the old settings. The warnings are now about the settings you just saved.
+
 ## 0.29.0 - 2026-12-29 - Choose how it buys
 
 ### Added

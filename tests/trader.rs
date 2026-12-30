@@ -1592,6 +1592,33 @@ async fn safer_changes_start_at_once_and_riskier_ones_the_next_day(app: Applicat
 }
 
 #[laravel::test]
+async fn warnings_are_about_the_settings_last_saved(app: Application) -> laravel::Result<()> {
+    let both = Rules {
+        above_average: Some(1),
+        dip: Some(10),
+        ..rules()
+    };
+    let _exchange = started(&app, both.clone()).await?;
+    let user = owner().await?;
+    let warned = async || -> bool {
+        let page = app.get("/settings/trading/outlook").acting_as(&user).await;
+        let findings = page.assert_ok().json()["findings"].clone();
+        findings.as_array().unwrap().iter().any(|one| one["field"] == "dip")
+    };
+    assert!(warned().await);
+
+    // Buying without the dip takes more risk, so the old settings are used for another day.
+    let new = Rules { dip: None, ..both };
+    save(&app, &user, &new, Some(&code(&user))).await;
+    let trader = trader_now().await?;
+    assert_eq!(trader.waiting().unwrap().0, &new);
+    assert_eq!(trader.rules_now().await?.dip, Some(10));
+    assert!(!warned().await);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn swapping_the_only_coin_can_be_cancelled_and_looks_after_what_it_holds(
     app: Application,
 ) -> laravel::Result<()> {

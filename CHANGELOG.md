@@ -2,6 +2,21 @@
 
 The "What's new" page shows this file, newest first. Each heading is a version, a date and a short name, and the newest version matches `Cargo.toml`. The rest follows [Keep a Changelog](https://keepachangelog.com).
 
+## 0.31.0 - 2026-12-30 - See what your bots are doing
+
+### Added
+
+- The Trading page now shows every bot: whether it is on, its strategy, what it has made or lost, and when it next checks.
+- For each coin a bot holds, you can see what it paid, what it is worth now, and the stop-loss and take-profit waiting on Kraken. You are warned if there is no stop-loss there.
+- Each bot's trades are listed with the reason for each one.
+- You can try a strategy on past prices while you are changing it.
+
+### Changed
+
+- Each bot has its own page for its coins, spending limits, strategy and on/off switch. Open it from the Trading page.
+- When to buy and sell is now chosen only on the Strategies page.
+- The Bots page has gone. Practice bots are on the Trading page, under their own heading.
+
 ## 0.30.0 - 2026-12-30 - Change any strategy in one place
 
 ### Changed

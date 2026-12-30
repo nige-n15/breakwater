@@ -33,7 +33,7 @@ pub fn routes(route: &mut Router) {
             route.get("/posts", posts::index);
             route.get("/whats-new", releases::index);
             route.post("/live/stop", live::stop);
-            route.get("/settings/trading", trading::edit);
+            route.get("/settings/trading", bots::index);
             route.put("/settings/trading", trading::update);
             route.get("/settings/trading/outlook", outlook::show);
             route.post("/settings/trading/outlook", outlook::store);
@@ -41,11 +41,12 @@ pub fn routes(route: &mut Router) {
             route.delete("/settings/trading/suggestion", suggestion::destroy);
             route.post("/settings/protection", protection::store);
             route.post("/settings/protection/advice", protection_advice::store);
-            route.get("/settings/bots", bots::index);
+            route.get("/settings/bots", bots::moved);
             route.post("/settings/bots", bots::store);
             route.put("/settings/bots/{bot}", bots::update);
             route.delete("/settings/bots/{bot}", bots::destroy);
             route.post("/settings/live-bots", live_bots::store);
+            route.get("/settings/live-bots/{trader}", trading::edit);
             route.delete("/settings/live-bots/{trader}", live_bots::destroy);
             route.put("/settings/live-limit", live_limit::update);
             route.delete("/settings/trading/waiting", waiting_settings::destroy);

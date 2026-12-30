@@ -1,5 +1,5 @@
 //! Bots that trade real money, besides the first one. Each is set up here switched off, and then looked after on its own
-//! Trading page like the first.
+//! page like the first.
 
 use laravel::model::{create, update};
 use laravel::prelude::*;

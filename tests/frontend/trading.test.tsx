@@ -8,20 +8,17 @@ import NextCheck, { type Decision } from '../../resources/js/components/NextChec
 import LostBefore from '../../resources/js/components/LostBefore';
 import Protection, { Advised, type Plan } from '../../resources/js/components/Protection';
 import { HowOften, Result, type Chances, type Past } from '../../resources/js/components/PastPrices';
-import Bots, { All, Create, Live, One as OneBot, type Bot, type LiveBot } from '../../resources/js/pages/Bots';
+import Trading, { All, Create, Live, One as OneBot, type Bot, type LiveBot } from '../../resources/js/pages/Trading';
+import Holdings, { soFar, type Guard, type Holding } from '../../resources/js/components/Holdings';
+import { AmountDetails, SignalDetails, SignalLevels } from '../../resources/js/components/Levels';
 import Warnings from '../../resources/js/components/Warnings';
 import VerdictOnPast, { type Verdict } from '../../resources/js/components/Verdict';
 import Strategies, { Editor, Name, One } from '../../resources/js/pages/Strategies';
-import Trading, {
-    AmountDetails,
-    Guards,
-    SignalDetails,
-    type Guard,
-    type Props,
-} from '../../resources/js/pages/Trading';
+import BotPage, { type Props } from '../../resources/js/pages/LiveBot';
 import {
     amountsFrom,
     average,
+    botPage,
     buying,
     buyingBy,
     byHand,
@@ -33,7 +30,6 @@ import {
     lossesToReach,
     rulesOf,
     selling,
-    tradingPage,
     twin,
     withSignals,
     workedOut,
@@ -132,34 +128,76 @@ const props: Props = {
     problem: null,
     started: false,
     holding: false,
-    guards: [],
     cap: 100,
     nextCheck: null,
     made: null,
-    orders: [],
 };
-const page = (changes: Partial<Props> = {}) => renderToStaticMarkup(<Trading {...props} {...changes} />);
+const page = (changes: Partial<Props> = {}) => renderToStaticMarkup(<BotPage {...props} {...changes} />);
 
-describe('stop-losses waiting on Kraken', () => {
+const words = (html: string) =>
+    html
+        .replace(/<span class="icon".*?<\/svg><\/span>/g, '')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replaceAll('&#x27;', "'")
+        .trim();
+
+describe('what a bot holds', () => {
+    const bitcoin: Holding = {
+        code: 'XBT',
+        name: 'Bitcoin',
+        units: '0.00024',
+        since: 1_800_000_000,
+        boughtAt: '£40,400.0',
+        paid: 9.97,
+        worth: 10.3,
+    };
     const guard: Guard = {
         code: 'XBT',
         name: 'Bitcoin',
         stop: '£37,168.0',
-        take: null,
+        take: '£44,440.0',
         cancelled: false,
         leaving: false,
     };
-    const say = (more: Partial<Guard>) =>
-        renderToStaticMarkup(<Guards guards={[{ ...guard, ...more }]} />)
-            .replace(/<[^>]*>/g, '')
-            .replaceAll('&#x27;', "'");
+    const say = (guards?: Guard[] | null, more: Partial<Holding> = {}) =>
+        words(renderToStaticMarkup(<Holdings holding={[{ ...bitcoin, ...more }]} guards={guards} />));
 
-    it('say what sells, when, and what is protecting it if they are gone', () => {
-        expect(say({})).toContain('sells the Bitcoin if it falls to £37,168.0. It works even if this website is down');
-        expect(say({ take: '£44,440.0' })).toContain('falls to £37,168.0, or rises to £44,440.0');
-        expect(say({ stop: null, cancelled: true })).toContain("Only this website's checks protect it now");
-        expect(say({ stop: null })).toContain('No stop-loss is waiting on Kraken for Bitcoin yet');
-        expect(say({ leaving: true })).toContain('still being cancelled');
+    it('shows what it paid, what it is worth, and how it is doing', () => {
+        const shown = say([guard]);
+        for (const part of ['0.00024 Bitcoin', 'Paid £9.97', 'Worth now £10.30', 'Bought at £40,400.0', 'Up £0.33']) {
+            expect(shown).toContain(part);
+        }
+        expect(say([guard], { worth: 9.5 })).toContain('Down £0.47');
+        const unknown = say([guard], { worth: null });
+        expect(unknown).toContain('Worth now Not known');
+        expect(unknown).not.toMatch(/Up|Down/);
+        expect(soFar([bitcoin, { ...bitcoin, worth: 9 }])).toBeCloseTo(-0.64);
+        expect(soFar([bitcoin, { ...bitcoin, worth: null }])).toBeNull();
+    });
+
+    it('shows its stop-loss and take-profit, and warns when nothing on Kraken protects it', () => {
+        const safe = say([guard]);
+        expect(safe).toContain('Stop-loss on Kraken £37,168.0');
+        expect(safe).toContain('Take-profit on Kraken £44,440.0');
+        expect(safe).not.toContain('This website');
+        expect(say([{ ...guard, take: null }])).toContain('Take-profit on Kraken None');
+        expect(say([{ ...guard, stop: null, take: null }])).toContain(
+            'No stop-loss is waiting on Kraken for Bitcoin yet',
+        );
+        expect(say([])).toContain('No stop-loss is waiting on Kraken for Bitcoin yet');
+        expect(say([{ ...guard, stop: null, cancelled: true }])).toContain("Only this website's checks protect it now");
+        // One left from coins that are the person's now doesn't protect these.
+        const leaving = say([{ ...guard, leaving: true }]);
+        expect(leaving).toContain('still being cancelled');
+        expect(leaving).toContain('No stop-loss is waiting');
+    });
+
+    it('never says there is none when it could not look, or for practice money', () => {
+        const unknown = say(null);
+        expect(unknown).toContain("can't be shown just now");
+        expect(unknown).not.toContain('No stop-loss is waiting');
+        expect(say()).not.toContain('Kraken');
     });
 });
 
@@ -173,6 +211,18 @@ const advanced = (settings: Rules) => {
         </>,
     );
 };
+
+/** The part of the Strategies page's form that says when to trade. */
+const signals = (settings: Rules) =>
+    renderToStaticMarkup(
+        <SignalLevels
+            styles={ready.styles}
+            draft={draftOf(settings, ready)}
+            setDraft={() => {}}
+            errors={{}}
+            changes={[]}
+        />,
+    );
 
 describe('the settings form', () => {
     it('gives back exactly the settings it was given', () => {
@@ -191,10 +241,10 @@ describe('the settings form', () => {
         const one = draftOf({ ...rules, sell_needs: 2 });
         expect(rulesOf(one)?.sell_needs).toBeNull();
 
-        const words = advanced(asking);
-        expect(words).toContain('At least 2 of the 3 conditions must be met for buys to be enabled.');
-        expect(words).toContain('At least 2 of the 3 conditions must be met to trigger a sell.');
-        expect(words).toContain('Only the stop-loss waits on Kraken then.');
+        const shown = advanced(asking);
+        expect(shown).toContain('At least 2 of the 3 conditions must be met for buys to be enabled.');
+        expect(shown).toContain('At least 2 of the 3 conditions must be met to trigger a sell.');
+        expect(shown).toContain('Only the stop-loss waits on Kraken then.');
         expect(advanced(rules)).toContain('All conditions must be met for buys to be enabled.');
         expect(advanced(rules)).toContain('Any one condition triggers a sell.');
         expect(differences(three, asking, coins).map(({ text }) => text)).toEqual([
@@ -252,7 +302,7 @@ describe('the settings form', () => {
     });
 });
 
-describe('the Trading page', () => {
+describe("a live bot's page", () => {
     it('says it uses real money before it is switched on', () => {
         const off = page();
         expect(off).toContain('Automatic trading is off');
@@ -288,14 +338,14 @@ describe('the Trading page', () => {
         const waiting = page({ waiting: { rules: { ...rules, biggest_buy: 15 }, at: 1_800_000_000 } });
         expect(waiting).toContain('Max order: £10 to £15');
         expect(waiting).toContain('Cancel these');
-        expect(waiting).not.toContain('it buys nothing');
+        expect(waiting).not.toContain('It buys nothing');
     });
 
     it('says it buys nothing while its only coin is being swapped', () => {
         const next = { rules: { ...rules, coins: ['ETH'] }, at: 1_800_000_000 };
         const waiting = page({ rules: { ...rules, coins: [] }, waiting: next });
         expect(waiting).toContain('Coins: none to Ethereum');
-        expect(waiting).toContain('Until then it buys nothing.');
+        expect(waiting).toContain('It buys nothing.');
         expect(waiting).toContain('Cancel these');
     });
 
@@ -320,17 +370,20 @@ describe('the Trading page', () => {
         expect(viewer).toContain('Next check-in');
     });
 
-    it('says what it did, why, and what it is waiting to hear', () => {
-        const order = { time: 1_800_000_000, coin: 'XBT', name: 'Bitcoin', why: 'It was time.', note: null };
-        const done = page({
-            orders: [
-                { ...order, id: 2, side: 'sell', amount: null },
-                { ...order, id: 1, side: 'buy', amount: '£9.97', note: 'A quiet few hours.' },
-            ],
-        });
-        expect(done).toContain('Selling Bitcoin. Waiting for Kraken');
-        expect(done).toContain('Bought £9.97 of Bitcoin');
-        expect(done).toContain('A quiet few hours.');
+    it('shows when it trades, but leaves changing that to the Strategies page', () => {
+        const strategies = [{ id: 1, name: 'Calm', signals: rules }];
+        const shown = page({ strategies, using: 1 });
+        expect(shown).toContain('Down 8%');
+        expect(shown).toContain('Change it on the Strategies page');
+        expect(shown).not.toContain('Pick a style');
+        expect(shown).not.toContain('id="stop_loss"');
+        expect(page({ strategies })).toContain('It follows no strategy now');
+        // The whole of a suggestion is taken in one go, triggers and amounts together.
+        const suggestion = { id: 1, rules: { ...rules, stop_loss: 5, max_loss: 15 }, reasons: {} };
+        const suggested = page({ strategies, using: 1, suggestion });
+        expect(suggested).toContain('Down 5%');
+        expect(suggested).toMatch(/id="max_loss"[^>]*value="15"/);
+        expect(suggested).toContain('changes both');
     });
 });
 
@@ -533,7 +586,7 @@ describe('the front page', () => {
         const waiting = [{ bot: 2, name: 'Dips', at: 1_800_000_000 }];
         expect(front({ waiting })).toContain('Riskier settings for “Dips” start');
         expect(front({ waiting })).toContain('Cancel these');
-        expect(front({ waiting })).toContain('href="/settings/trading?bot=2"');
+        expect(front({ waiting })).toContain('href="/settings/live-bots/2"');
         expect(front({ waiting }, false)).not.toContain('Cancel');
     });
 
@@ -611,7 +664,7 @@ describe('one number', () => {
 
     it('is all there is to type until someone asks for the rest', () => {
         const simple = page({ rules: { ...rules, ...signalsFrom(8) } });
-        expect(simple).toMatch(/name="style" checked=""\/>Balanced/);
+        expect(signals({ ...rules, ...signalsFrom(8) })).toMatch(/name="style" checked=""\/>Balanced/);
         expect(simple).toContain('About 20 losing trades in a row');
         expect(simple).toMatch(/Kept as cash<\/dt><dd>40%/);
         expect(simple).toMatch(/Ceiling for all live bots<\/dt><dd>£100\.00/);
@@ -619,13 +672,13 @@ describe('one number', () => {
             expect(simple).not.toContain(`id="${id}"`);
         }
         const mine = page({ rules: { ...rules, biggest_buy: 11 } });
-        // Between them, the page and what is under Advanced have every setting once.
-        const everything = mine + advanced(rules);
+        // Between them, the two pages and what is under Advanced have every setting once.
+        const everything = mine + signals(rules) + advanced(rules);
         for (const { key } of [...limits, ...buying, ...selling, average]) {
             expect(everything.split(`id="${key}"`)).toHaveLength(2);
         }
         expect(mine).toContain('You chose these by hand');
-        expect(mine).not.toContain('checked=""/>Balanced');
+        expect(signals(rules)).not.toContain('checked=""/>Balanced');
         expect(mine.split('Work them out for me')).toHaveLength(2);
     });
 });
@@ -669,16 +722,16 @@ describe('how it buys', () => {
     });
 
     it('is the first choice on the page, with a button for each repair', () => {
-        const follows = page({ rules: { ...rules, ...signalsFrom(8) } });
+        const follows = signals({ ...rules, ...signalsFrom(8) });
         expect(follows).toMatch(/name="way" checked=""\/>Follow a rise/);
         expect(follows).not.toContain('instead');
-        expect(page({ rules: { ...rules, ...dipsFrom(5) } })).toMatch(/name="way" checked=""\/>Buy a dip/);
-        const clashing = page({ rules: { ...rules, dip: 10 } });
+        expect(signals({ ...rules, ...dipsFrom(5) })).toMatch(/name="way" checked=""\/>Buy a dip/);
+        const clashing = signals({ ...rules, dip: 10 });
         expect(clashing).toMatch(/name="way" checked=""\/>My own mix/);
         for (const words of ['may hardly ever buy', 'Follow a rise instead', 'Buy a dip instead']) {
             expect(clashing).toContain(words);
         }
-        expect(page({ rules: { ...rules, dip: 10, above_average: null } })).toContain('Stop selling below its average');
+        expect(signals({ ...rules, dip: 10, above_average: null })).toContain('Stop selling below its average');
     });
 });
 
@@ -828,7 +881,7 @@ describe('strategies', () => {
         for (const { key } of [...buying, average]) {
             expect(made).not.toContain(`id="${key}"`);
         }
-        // How much it may use belongs to the Trading page.
+        // How much it may use belongs to each bot.
         expect(made).not.toContain('Max order');
         expect(saving(made)).not.toContain('disabled');
     });
@@ -851,10 +904,10 @@ describe('strategies', () => {
         const one = (using: boolean) =>
             renderToStaticMarkup(<One strategy={calm} canChange using={using ? [live] : []} />);
         expect(one(true)).toContain('</span>Change</button>');
-        expect(one(true)).toContain('href="/settings/trading"');
+        expect(one(true)).toContain('href="/settings/live-bots/1"');
         expect(one(true)).not.toContain('Use it with real money');
         expect(one(false)).toContain('</span>Change</button>');
-        expect(one(false)).toContain('href="/settings/trading?strategy=1"');
+        expect(one(false)).toContain('href="/settings/live-bots/1?strategy=1"');
 
         const second = { ...live, id: 2, name: 'Second bot' };
         const changed = edit({ strategy: calm, using: [live], hasTwoFactor: true });
@@ -926,14 +979,28 @@ describe('strategies', () => {
     });
 });
 
+const held: Holding = {
+    code: 'XBT',
+    name: 'Bitcoin',
+    units: '0.00024',
+    since: 1_800_000_000,
+    boughtAt: '£40,400.0',
+    paid: 10,
+    worth: 9,
+};
 const real: LiveBot = {
     id: 1,
     name: 'First bot',
     on: true,
     lostOut: false,
+    problem: null,
     strategy: 'Calm',
+    waiting: null,
     coins: [coins[0]],
     holding: [],
+    guards: [],
+    nextCheck: null,
+    suggested: false,
     made: null,
     rules,
     trades: [],
@@ -950,9 +1017,10 @@ describe('live bots', () => {
         expect(page()).not.toContain('aria-label="Live bots"');
         const second = page({ bots, bot: 2, buying: true });
         expect(second).toContain('“Ether” is on');
-        expect(second).toMatch(/href="\/settings\/trading\?bot=2"[^>]*aria-current="page"/);
+        expect(second).toMatch(/href="\/settings\/live-bots\/2"[^>]*aria-current="page"/);
+        expect(second).toContain('href="/settings/live-bots/1"');
         expect(second).toContain('href="/settings/trading"');
-        expect(tradingPage(2, 5)).toBe('/settings/trading?bot=2&strategy=5');
+        expect(botPage(2, 5)).toBe('/settings/live-bots/2?strategy=5');
     });
 
     it('say which others a change to a shared strategy reaches', () => {
@@ -966,7 +1034,7 @@ describe('live bots', () => {
         const all = (on: boolean, canChange = true) =>
             renderToStaticMarkup(
                 <All
-                    real={[{ ...real, on, holding: ['Bitcoin'] }]}
+                    real={[{ ...real, on, holding: [held] }]}
                     together={{ maxLoss: 20, waiting: { maxLoss: 50, at: 1780000000 }, lostOut: false, halted: null }}
                     canChange={canChange}
                     hasTwoFactor
@@ -980,13 +1048,61 @@ describe('live bots', () => {
         expect(all(true, false)).not.toContain('<button');
     });
 
+    it('show how they are, what they follow, and what they made', () => {
+        const one = (more: Partial<LiveBot>, halted = false) =>
+            words(renderToStaticMarkup(<Live bot={{ ...real, ...more }} halted={halted} canChange />));
+        const busy = one({ made: 2.5, holding: [held], nextCheck: 1_800_000_000 });
+        for (const part of [
+            'Real money',
+            'On',
+            'Strategy Calm',
+            'fees Up £2.50',
+            'so far Down £1.00',
+            'Next check-in',
+        ]) {
+            expect(busy).toContain(part);
+        }
+        expect(busy).toContain('Stop buying');
+        expect(one({ on: false })).toContain('Off');
+        expect(one({ on: false, holding: [held] })).toContain('It still sells what it bought');
+        expect(one({}, true)).toContain('Halted');
+        expect(one({ problem: 'Kraken is busy.' })).toContain("The last check didn't finish. Kraken is busy.");
+        expect(one({ suggested: true })).toContain('The assistant suggested some settings');
+        const waiting = one({ waiting: { rules: { ...rules, biggest_buy: 15 }, at: 1_800_000_000 } });
+        expect(waiting).toContain('Max order: £10 to £15');
+        expect(waiting).toContain('Cancel these');
+    });
+
+    it('say what they did, why, and what they are waiting to hear', () => {
+        const order = { time: 1_800_000_000, coin: 'XBT', name: 'Bitcoin', why: 'It was time.', note: null };
+        const trades = [
+            { ...order, id: 4, side: 'sell', amount: null },
+            { ...order, id: 3, side: 'buy', amount: '£9.97', note: 'A quiet few hours.' },
+            { ...order, id: 2, side: 'sell', amount: '£9.50' },
+            { ...order, id: 1, side: 'buy', amount: '£9.10' },
+        ];
+        const done = words(renderToStaticMarkup(<Live bot={{ ...real, trades }} halted={false} canChange />));
+        expect(done).toContain('Selling Bitcoin. Waiting for Kraken');
+        expect(done).toContain('Bought £9.97 of Bitcoin');
+        expect(done).toContain('A quiet few hours.');
+        expect(done.indexOf('Earlier trades')).toBeLessThan(done.indexOf('£9.10'));
+    });
+
+    it('can be looked at but not changed by a view-only person', () => {
+        const waiting = { rules: { ...rules, biggest_buy: 15 }, at: 1_800_000_000 };
+        const bot = { ...real, id: 2, holding: [held], waiting };
+        const shown = renderToStaticMarkup(<Live bot={bot} halted={false} canChange={false} />);
+        expect(shown).not.toContain('<button');
+        expect(shown).toContain('£40,400.0');
+    });
+
     it('can be deleted only when switched off with nothing left, and never the first', () => {
         const one = (more: Partial<LiveBot>) =>
             renderToStaticMarkup(<Live bot={{ ...real, ...more }} halted={false} canChange />);
         expect(one({ id: 2, on: false })).toContain('Delete');
         expect(one({ id: 1, on: false })).not.toContain('Delete');
         expect(one({ id: 2, on: true })).not.toContain('Delete');
-        expect(one({ id: 2, on: false, holding: ['Bitcoin'] })).not.toContain('Delete');
+        expect(one({ id: 2, on: false, holding: [held] })).not.toContain('Delete');
     });
 });
 
@@ -1027,7 +1143,7 @@ describe('practice bots', () => {
         since: 1780000000,
         checked: null,
         coins: [coins[0]],
-        holding: ['Bitcoin'],
+        holding: [held],
         test,
         changed: false,
         rules,
@@ -1052,7 +1168,7 @@ describe('practice bots', () => {
 
     it('always say it is practice money, and how they are doing', () => {
         const page = one();
-        for (const words of ['Practice', '£195.50', 'Down £4.50', 'Holding</dt><dd>Bitcoin', 'Calm', 'Pause']) {
+        for (const words of ['Practice', '£195.50', 'Down £4.50', 'Holding now', '0.00024 Bitcoin', 'Calm', 'Pause']) {
             expect(page).toContain(words);
         }
         const losing = one({ test: { ...test, answer: 'lost_money', summary: 'This lost £4.33.' } });
@@ -1074,27 +1190,23 @@ describe('practice bots', () => {
         expect(form).toContain('Check protection');
     });
 
-    it('are folded cards beside the live ones, with the form out of sight', () => {
-        const page = (canChange: boolean) => renderToStaticMarkup(<Bots {...all} canChange={canChange} />);
-        const cards = [...page(true).matchAll(/<details class="bot[^>]*><summary>.*?<\/summary>/g)].map(([card]) =>
-            card
-                .replace(/<span class="icon".*?<\/svg><\/span>/g, '')
-                .replace(/<[^>]*>/g, ' ')
-                .replace(/\s+/g, ' ')
-                .trim(),
-        );
-        expect(cards).toEqual(['First bot Real Calm', 'Dips Practice Calm']);
-        expect(page(true)).not.toContain('<details class="bot" open');
+    it('are folded under their own heading, below the live ones, with the form out of sight', () => {
+        const page = (canChange: boolean) => renderToStaticMarkup(<Trading {...all} canChange={canChange} />);
+        const shown = words(page(true));
+        expect(shown.indexOf('First bot')).toBeLessThan(shown.indexOf('Practice bots'));
+        expect(shown.indexOf('Practice bots')).toBeLessThan(shown.indexOf('Dips'));
+        expect(shown).toContain('They can never place an order.');
+        expect(page(true)).toMatch(/<details class="bot practice-bot">/);
         expect(page(true)).not.toContain('Check protection');
         expect(page(true)).toContain('New bot');
         expect(page(false)).not.toContain('New bot');
+        expect(renderToStaticMarkup(<Trading {...all} bots={[]} />)).not.toContain('Practice bots');
     });
 
     it('show trouble without being opened', () => {
         const top = (card: string) => card.slice(0, card.indexOf('</summary>'));
         expect(top(one({ lostOut: true }))).toContain('Reached its loss limit');
         expect(top(one({ problem: 'Kraken is busy.' }))).toContain('Last check didn');
-        expect(top(renderToStaticMarkup(<Live bot={real} halted canChange />))).toContain('Halted');
     });
 });
 

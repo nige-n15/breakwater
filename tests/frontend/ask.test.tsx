@@ -33,8 +33,8 @@ const messages = [
 describe('ask', () => {
     it('links to settings it has suggested, and only then', () => {
         const answer = { id: 1, mine: false, text: 'They are on your Trading page.' };
-        expect(html({ messages: [{ ...answer, suggested: true }] })).toContain('href="/settings/trading"');
-        expect(html({ messages: [{ ...answer, suggested: false }] })).not.toContain('/settings/trading');
+        expect(html({ messages: [{ ...answer, suggested: true }] })).toContain('href="/settings/live-bots/1"');
+        expect(html({ messages: [{ ...answer, suggested: false }] })).not.toContain('/settings/live-bots');
     });
 
     it('starts with suggestions, and offers trading only to people who can trade', () => {

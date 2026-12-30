@@ -1,10 +1,8 @@
 import { currencyName } from './markets';
 
-/** Where a live bot's settings are. The first one needs no number. */
-export const tradingPage = (bot: number, strategy?: number) => {
-    const asks = [bot !== 1 && `bot=${bot}`, strategy !== undefined && `strategy=${strategy}`].filter(Boolean);
-    return `/settings/trading${asks.length ? `?${asks.join('&')}` : ''}`;
-};
+/** One live bot's own page, with a strategy filled in but not saved if one is given. */
+export const botPage = (bot: number, strategy?: number) =>
+    `/settings/live-bots/${bot}${strategy === undefined ? '' : `?strategy=${strategy}`}`;
 
 /** The settings as the server keeps them. A signal is off when it is null. */
 export interface Rules {

@@ -208,14 +208,7 @@ export default function Home(props: Props) {
                 {requestedAccount && !account && <p>No Kraken account is connected.</p>}
                 <div className="intro">
                     <h1>{title}</h1>
-                    <Link className="plain" href="/settings/bots">
-                        <Icon shape="robot" />
-                        Bots
-                    </Link>
-                    <Link
-                        className={props.automatic.on ? 'plain automatic' : 'plain'}
-                        href={props.automatic.count > 1 ? '/settings/bots' : '/settings/trading'}
-                    >
+                    <Link className={props.automatic.on ? 'plain automatic' : 'plain'} href="/settings/trading">
                         <Icon shape="auto" />
                         {props.automatic.count > 1 && !props.automatic.halted
                             ? `${props.automatic.count} live bots are on`
@@ -542,7 +535,7 @@ function PracticeBots({ bots }: { bots: Bot[] }) {
                     </div>
                 ))}
             </dl>
-            <Link className="plain" href="/settings/bots">
+            <Link className="plain" href="/settings/trading">
                 See what they are doing
             </Link>
         </section>

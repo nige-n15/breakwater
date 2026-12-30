@@ -7,6 +7,7 @@ pub mod desk;
 pub mod exits;
 pub mod guards;
 pub mod history;
+pub mod holdings;
 pub mod kraken;
 pub mod live;
 pub mod market;

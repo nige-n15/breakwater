@@ -467,7 +467,7 @@ pub(super) fn held(value: &Value) -> laravel::Result<i64> {
 }
 
 /// Kraken refuses a price with more decimal places than its market has, so none are added.
-fn decimal(amount: i64) -> String {
+pub(super) fn decimal(amount: i64) -> String {
     let text = format!("{}.{:08}", amount / SCALE, amount % SCALE);
 
     text.trim_end_matches('0').trim_end_matches('.').to_owned()

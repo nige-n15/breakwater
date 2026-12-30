@@ -86,14 +86,14 @@ Built, in `src/trading/trader.rs`. Every five minutes it looks at the coins a pe
 | Every signal that is on must agree, or as many as the person asked for: above its average, a normal day, not too much greed, a dip | The stop-loss always sells alone. Any one of the others is enough, unless the person asked for two or three together: below its average, a fall from its best price, a big enough gain |
 | Every limit must have room: each buy, each day, each coin, all coins, the bot's loss, what all the bots may lose together, `LIVE_MAX_GBP` | No limit ever stops a sale |
 
-**Several live bots.** Up to six, each with its own strategy, coins, amounts and switch. The first is always there, and the others are added on the Bots page.
+**Several live bots.** Up to six, each with its own strategy, coins, amounts and switch. The first is always there, and the others are added on the Trading page, which shows what each one holds, what waits on Kraken for it, and what it has done. Its settings are on its own page.
 
 - No two can trade the same coin, so there is never a question of whose coins are whose.
 - They are checked together, in turn. Every sale comes before any buy, and there is one buy at each check between them all.
 - `LIVE_MAX_GBP` is shared. So is a limit on what they may lose together, which starts as the first bot's own. A lower one starts at once, and a higher one needs a code and a day. It counts bots that have been deleted.
 - If one bot's prices can't be read, the others still sell, but nothing is bought.
 - An order that isn't clear halts all of them, because they share one account.
-- Bots that follow the same strategy change together, with one code, whether it is changed on the Trading page or the Strategies page. Cancelling a waiting change for one of them leaves the others alone, and that one stops following the strategy.
+- Bots that follow the same strategy change together, with one code, whether it is changed on a bot's page or the Strategies page. Cancelling a waiting change for one of them leaves the others alone, and that one stops following the strategy.
 
 **What keeps it safe**
 

@@ -1,4 +1,5 @@
-//! The settings that decide when automatic trading opens and closes a trade.
+//! One live bot's own page: its coins, its limits, the strategy it follows and its switch. What it is doing is on the
+//! Trading page, in `bots.rs`. Every save of settings, on any page, goes through `approve` and `put` here.
 
 use std::collections::BTreeMap;
 
@@ -13,7 +14,7 @@ use serde::Serialize;
 use crate::models::{Position, ReadyMade, Rules, Signals, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::money;
 use crate::trading::verdict::Answer;
-use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, guards, pilot, portfolio, protect, sense, trader};
+use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, pilot, portfolio, protect, sense, trader};
 use crate::two_factor;
 
 #[laravel::input]
@@ -35,8 +36,6 @@ pub struct Change {
 
 #[laravel::query]
 pub struct Fill {
-    /// Which live bot. The first one if it is left out.
-    bot: Option<i64>,
     /// A strategy to fill in. Nothing is saved.
     strategy: Option<i64>,
 }
@@ -93,8 +92,8 @@ pub(super) struct Done {
     note: Option<String>,
 }
 
-pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> laravel::Result<Page> {
-    let trader = Trader::pick(fill.bot).await?;
+pub async fn edit(user: Authenticated<User>, trader: Trader, Query(fill): Query<Fill>) -> laravel::Result<Page> {
+    laravel::abort_if(trader.retired_at.is_some(), 404)?;
     let rules = trader.rules_now().await?;
     let waiting = trader.waiting();
     let later = waiting.map(|(rules, _)| rules.coins.clone()).unwrap_or_default();
@@ -120,14 +119,9 @@ pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> larave
         .filter(Position::trader_id.eq(trader.id))
         .exists()
         .await?;
-    // The page is still useful if Kraken can't be reached to name them.
-    let guards = guards::shown(trader.id)
-        .await
-        .inspect_err(|error| tracing::warn!(%error, "No stop-losses to show"))
-        .unwrap_or_default();
 
     Ok(inertia::render(
-        "Trading",
+        "LiveBot",
         props! {
             colours => &user.colours,
             canChange => !user.read_only,
@@ -155,12 +149,10 @@ pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> larave
             problem => &trader.problem,
             started => trader.started_at.is_some(),
             holding => holding,
-            guards => guards,
             // Pounds. No page can change it.
             cap => broker::limit().ok().map(|cap| cap / SCALE),
             nextCheck => trader.checked_at.map(|at| at + CHECK_MINUTES * 60),
             made => trader.started_at.map(|_| trader.made as f64 / SCALE as f64),
-            orders => latest(trader.id).await?,
         },
     ))
 }
@@ -315,10 +307,7 @@ pub(super) async fn put(mut trader: Trader, new: Rules, strategy_id: Option<i64>
 
 /// Where a live bot's settings are.
 pub(super) fn page(bot: i64) -> String {
-    match bot {
-        1 => "/settings/trading".into(),
-        bot => format!("/settings/trading?bot={bot}"),
-    }
+    format!("/settings/live-bots/{bot}")
 }
 
 /// No two live bots may trade the same coin, or neither could say which were its own.

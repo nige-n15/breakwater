@@ -4,7 +4,7 @@ An AI helps someone choose automatic trading's settings, by asking about them, t
 
 | Step | What it adds | State |
 | --- | --- | --- |
-| 1 | Past prices, suggestions on the Trading page, and the Ask button using both | Built |
+| 1 | Past prices, suggestions on the first bot's page, and the Ask button using both | Built |
 | 2 | Sign-in for outside apps | Planned |
 | 3 | A connector for Claude and ChatGPT | Planned |
 
@@ -40,7 +40,7 @@ This is not the test the [roadmap](roadmap.md#gates-for-real-money) asks for bef
 | --- | --- |
 | `look_at_trading_settings` | Every setting: its value, meaning, range and safer direction. Also the account's total and each coin's share |
 | `try_trading_settings` | What some values would do at the next check, and would have done on past prices, beside the settings now |
-| `suggest_trading_settings` | Puts values on the Trading page with a reason for each. Refused for view-only logins |
+| `suggest_trading_settings` | Puts values on the first bot's page with a reason for each. Refused for view-only logins |
 
 All three are in `ai/advice.rs` and know nothing about the chat, so step 3 can offer the same ones.
 

@@ -602,10 +602,7 @@ async fn look(
 
     let prices = match prices {
         Prices::Now => self::prices(&names, &wanted).await?,
-        Prices::Recent => {
-            let key = format!("trader:prices:{}", pairs(&names, &wanted).join(","));
-            cache::remember(&key, 10.seconds(), async || self::prices(&names, &wanted).await).await?
-        }
+        Prices::Recent => recent_prices(&names, &wanted).await?,
     };
 
     let mut coins = Vec::new();
@@ -668,6 +665,16 @@ async fn look(
 /// Kraken's prices for some coins, and the exchange rates to turn them into pounds.
 pub(super) async fn prices(names: &Names, wanted: &[(&str, &str)]) -> laravel::Result<HashMap<String, (i64, i64)>> {
     kraken::prices(&pairs(names, wanted)).await
+}
+
+/// The same, up to a few seconds old. For showing, never for trading on.
+pub(super) async fn recent_prices(
+    names: &Names,
+    wanted: &[(&str, &str)],
+) -> laravel::Result<HashMap<String, (i64, i64)>> {
+    let key = format!("trader:prices:{}", pairs(names, wanted).join(","));
+
+    cache::remember(&key, 10.seconds(), async || prices(names, wanted).await).await
 }
 
 fn pairs(names: &Names, wanted: &[(&str, &str)]) -> Vec<String> {
@@ -775,7 +782,7 @@ pub(super) async fn rate_now(currency: &str) -> laravel::Result<i64> {
 }
 
 /// Pounds for one of a currency. Rounded up, so a limit in pounds is never passed.
-fn rate(names: &Names, currency: &str, prices: &HashMap<String, (i64, i64)>) -> laravel::Result<i64> {
+pub(super) fn rate(names: &Names, currency: &str, prices: &HashMap<String, (i64, i64)>) -> laravel::Result<i64> {
     if currency == "GBP" {
         return Ok(SCALE);
     }

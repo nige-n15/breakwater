@@ -2,7 +2,7 @@ import { Link, router } from '@inertiajs/react';
 
 import { useAction } from '../action';
 import { when } from '../format';
-import { tradingPage } from '../trading';
+import { botPage } from '../trading';
 import CheckKraken from './CheckKraken';
 import Icon from './Icon';
 import Problem from './Problem';
@@ -76,15 +76,13 @@ function Waiting({ bot, name, at, canChange }: AutomaticTrading['waiting'][numbe
                         type="button"
                         className="quiet"
                         disabled={busy}
-                        onClick={() =>
-                            router.delete(`/settings/trading/waiting${bot === 1 ? '' : `?bot=${bot}`}`, options)
-                        }
+                        onClick={() => router.delete(`/settings/trading/waiting?bot=${bot}`, options)}
                     >
                         <Icon shape="undo" />
                         Cancel these
                     </button>
                 )}
-                <Link href={tradingPage(bot)}>See what changes</Link>
+                <Link href={botPage(bot)}>See what changes</Link>
             </div>
         </div>
     );

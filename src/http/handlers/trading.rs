@@ -10,7 +10,7 @@ use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
 use serde::Serialize;
 
-use crate::models::{Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
+use crate::models::{Position, ReadyMade, Rules, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
 use crate::trading::markets::money;
 use crate::trading::verdict::Answer;
 use crate::trading::{CHECK_MINUTES, DAY, SCALE, broker, guards, pilot, portfolio, protect, sense, trader};
@@ -145,6 +145,7 @@ pub async fn edit(user: Authenticated<User>, Query(fill): Query<Fill>) -> larave
                 reasons: &one.reasons,
             }),
             strategies => Strategy::query().order_by(Strategy::id).get().await?,
+            ready => ReadyMade::all(),
             using => trader.strategy_id,
             fill => fill.strategy,
             coins => coins,

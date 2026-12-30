@@ -37,9 +37,8 @@ import {
     rulesOf,
     withSignals,
     selling,
-    signalsFrom,
     stopLoss,
-    styles,
+    type ReadyMade,
     switchedOn,
     tradingPage,
     twin,
@@ -85,6 +84,7 @@ export interface Props {
     /** From the assistant, for this person only. Nothing uses it until it is saved. */
     suggestion: { id: number; rules: Rules; reasons: Record<string, string> } | null;
     strategies: Strategy[];
+    ready: ReadyMade;
     /** The strategy it follows. */
     using: number | null;
     /** A strategy to fill in, chosen on the Strategies page. */
@@ -314,6 +314,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
         waiting,
         suggestion,
         strategies,
+        ready,
         using,
         coins,
         buying,
@@ -327,10 +328,13 @@ function Change(props: Props & { asked: Rules; saved: string }) {
     } = props;
     const filled = strategies.find(({ id }) => id === props.fill);
     const [draft, setDraft] = useState<Draft>(() =>
-        draftOf({
-            ...(filled ? withSignals(asked, filled.signals) : (suggestion?.rules ?? asked)),
-            ...(props.untouched && !suggestion && props.mostCash && { currency: props.mostCash }),
-        }),
+        draftOf(
+            {
+                ...(filled ? withSignals(asked, filled.signals) : (suggestion?.rules ?? asked)),
+                ...(props.untouched && !suggestion && props.mostCash && { currency: props.mostCash }),
+            },
+            ready.signals,
+        ),
     );
     const [strategy, setStrategy] = useState(filled?.id ?? using);
     const [code, setCode] = useState('');
@@ -376,7 +380,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                         changes={differences(asked, suggestion.rules, coins)}
                         reasons={suggestion.reasons}
                         filled={typed !== null && differences(typed, suggestion.rules, coins).length === 0}
-                        onFill={() => setDraft(draftOf(suggestion.rules))}
+                        onFill={() => setDraft(draftOf(suggestion.rules, ready.signals))}
                     />
                 </div>
             )}
@@ -387,7 +391,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                 rules={typed}
                 canChange={canChange}
                 onChoose={(one) => {
-                    setDraft(draftOf(withSignals(typed ?? asked, one.signals)));
+                    setDraft(draftOf(withSignals(typed ?? asked, one.signals), ready.signals));
                     setStrategy(one.id);
                 }}
                 onSaved={setStrategy}
@@ -457,7 +461,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                 loss={levelOf(draft, 'stop_loss')}
                             />
                         </Group>
-                        <SignalLevels {...field} />
+                        <SignalLevels styles={ready.styles} {...field} />
                     </fieldset>
                     {canChange && (
                         <div className={unsaved ? 'panel save-bar changed' : 'panel save-bar'}>
@@ -491,7 +495,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                     seen={protection}
                                     rules={typed}
                                     coins={coins}
-                                    onFill={(rules) => setDraft(draftOf(rules))}
+                                    onFill={(rules) => setDraft(draftOf(rules, ready.signals))}
                                 />
                             )}
                             {typed && seen.outlook && (
@@ -538,7 +542,7 @@ function Change(props: Props & { asked: Rules; saved: string }) {
                                     className="plain"
                                     disabled={saving}
                                     onClick={() => {
-                                        setDraft(draftOf(asked));
+                                        setDraft(draftOf(asked, ready.signals));
                                         setStrategy(using);
                                         clear();
                                     }}
@@ -608,7 +612,11 @@ function Advanced({
 }
 
 /** Ready-made strategies, and pictures of the one being made. Every part can be changed under Advanced. */
-export function SignalLevels({ onStyle, ...field }: Editing & { onStyle?: (name: string) => void }) {
+export function SignalLevels({
+    styles,
+    onStyle,
+    ...field
+}: Editing & { styles: ReadyMade['styles']; onStyle?: (name: string) => void }) {
     const { draft } = field;
     const { leads, lead, change, settle } = useHalf('signals', field);
     // The coins have nothing to do with it.
@@ -634,7 +642,7 @@ export function SignalLevels({ onStyle, ...field }: Editing & { onStyle?: (name:
                         <span className="note">{about}</span>
                         <span className="rose">
                             <Icon shape="rising" />
-                            Takes profit at {signalsFrom(loss).take_profit}%
+                            Takes profit at {draft.made[loss - 1]?.take_profit}%
                         </span>
                         <span className="fell">
                             <Icon shape="falling" />

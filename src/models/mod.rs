@@ -22,7 +22,7 @@ pub use guard::Guard;
 pub use live_limit::LiveLimit;
 pub use pot::{Control, Mark, Pot, Trade};
 pub use settings::{Settings, floor};
-pub use strategy::{Signals, Strategy};
+pub use strategy::{ReadyMade, Signals, Strategy, Style};
 pub use suggestion::Suggestion;
 pub use trader::{Position, Rules, Trader, TraderOrder};
 pub use user::{Colours, User, UserFactory};

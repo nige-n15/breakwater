@@ -24,6 +24,7 @@ fn simple() -> Rules {
         calm: None,
         greed: None,
         below_average: None,
+        trail: None,
         take_profit: Some(10),
         stop_loss: 10,
         max_loss: 1_000,

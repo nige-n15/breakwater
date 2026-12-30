@@ -2454,8 +2454,15 @@ figcaption .note {
 }
 
 /* Bots: a card each, which opens across the whole width */
-.bots-bar {
-    justify-content: space-between;
+.live-bot {
+    gap: 1rem;
+}
+.live-bot .waiting h3,
+.card > :is(.facts, .hitch) {
+    grid-column: 2 / -1;
+}
+.card > .facts {
+    margin-block: 0.3rem;
 }
 .bot-list {
     display: grid;

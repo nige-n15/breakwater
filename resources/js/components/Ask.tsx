@@ -19,7 +19,7 @@ export interface Chat {
     conversation: string | null;
     /**
      * A warning comes from the server after a real order, never from the assistant. `suggested` means it has put
-     * settings on the Trading page.
+     * settings on the first bot's page.
      */
     messages: {
         id: number;
@@ -328,7 +328,7 @@ export function Conversation({
                         </p>
                         {!!sources?.length && <Sources list={sources} />}
                         {suggested && (
-                            <Link className="quiet" href="/settings/trading">
+                            <Link className="quiet" href="/settings/live-bots/1">
                                 <Icon shape="settings" />
                                 Look at the settings
                             </Link>

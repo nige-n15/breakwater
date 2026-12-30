@@ -1,5 +1,5 @@
-//! Bots that trade pretend money, beside a short look at the live ones. Those are set up in `trading.rs` and
-//! `live_bots.rs`.
+//! The Trading page: what every bot is doing. The live ones are set up in `trading.rs` and `live_bots.rs`, and the
+//! ones that trade pretend money here.
 
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
@@ -10,10 +10,12 @@ use serde::Serialize;
 
 use super::past_prices::unavailable;
 use super::trading::{self, Choice, check, choices};
-use crate::models::{Bot, BotPosition, BotTrade, LiveLimit, Position, Rules, Strategy, Trader, User};
+use crate::models::{Bot, BotPosition, BotTrade, LiveLimit, Position, Rules, Strategy, Suggestion, Trader, User};
+use crate::trading::guards::{self, Shown};
+use crate::trading::holdings::{Holding, Market, Open};
 use crate::trading::markets::money;
 use crate::trading::verdict::{Answer, Verdict};
-use crate::trading::{SCALE, bots, portfolio};
+use crate::trading::{CHECK_MINUTES, SCALE, bots, portfolio};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -53,7 +55,7 @@ struct BotView {
     checked: Option<i64>,
     rules: Rules,
     coins: Vec<Choice>,
-    holding: Vec<String>,
+    holding: Vec<Holding>,
     test: Verdict,
     /// Whether its strategy has changed since the test.
     changed: bool,
@@ -78,14 +80,30 @@ struct Real {
     name: String,
     on: bool,
     lost_out: bool,
+    /// Why its last check didn't finish.
+    problem: Option<String>,
     strategy: Option<String>,
     /// The ones in force now.
     rules: Rules,
+    /// Riskier ones that start later.
+    waiting: Option<Starts>,
+    /// Every coin in either, for naming them.
     coins: Vec<Choice>,
-    holding: Vec<String>,
+    holding: Vec<Holding>,
+    /// Its stop-losses and take-profits on Kraken. `None` when that isn't known.
+    guards: Option<Vec<Shown>>,
+    next_check: Option<i64>,
+    /// Whether the assistant has suggested settings to this person that nobody has saved.
+    suggested: bool,
     trades: Vec<trading::Done>,
     /// Pounds made or lost on closed trades. `None` until it is first switched on.
     made: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct Starts {
+    rules: Rules,
+    at: i64,
 }
 
 /// What they may lose together.
@@ -115,19 +133,46 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
             .map(|one| one.name.clone())
     };
     let held = Position::query().order_by(Position::id).get().await?;
+    let practice = BotPosition::query().order_by(BotPosition::id).get().await?;
+    let open: Vec<Open> = held
+        .iter()
+        .map(Open::from)
+        .chain(practice.iter().map(Open::from))
+        .collect();
+    let market = Market::now(&open).await;
+    // The assistant only knows the first bot's settings.
+    let suggestion = Suggestion::waiting_for(&user, &trader.asked().await?).await?;
     let mut real = Vec::new();
     for one in Trader::live().await? {
         let rules = one.rules_now().await?;
+        let mut coins = rules.coins.clone();
+        let waiting = one.waiting().map(|(rules, at)| Starts {
+            rules: rules.clone(),
+            at,
+        });
+        for coin in waiting.iter().flat_map(|one| &one.rules.coins) {
+            if !coins.contains(coin) {
+                coins.push(coin.clone());
+            }
+        }
         real.push(Real {
             strategy: name(one.strategy_id),
-            coins: rules.coins.iter().cloned().map(Choice::from).collect(),
+            coins: coins.into_iter().map(Choice::from).collect(),
             rules,
+            waiting,
             trades: trading::latest(one.id).await?,
             holding: held
                 .iter()
                 .filter(|held| held.trader_id == one.id)
-                .map(|held| portfolio::friendly(&held.coin))
+                .map(|held| market.holding(&held.into()))
                 .collect(),
+            guards: guards::shown(one.id)
+                .await
+                .inspect_err(|error| tracing::warn!(%error, "No stop-losses to show"))
+                .ok(),
+            next_check: one.checked_at.map(|at| at + CHECK_MINUTES * 60),
+            suggested: one.id == 1 && suggestion.is_some(),
+            problem: one.problem,
             made: one.started_at.map(|_| one.made as f64 / SCALE as f64),
             id: one.id,
             name: one.name,
@@ -145,12 +190,12 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
     let taken: Vec<String> = Trader::taken(None).await?.into_iter().map(|(coin, _)| coin).collect();
     let mut views = Vec::new();
     for bot in Bot::query().order_by(Bot::id).get().await? {
-        views.push(view(bot, &strategies).await?);
+        views.push(view(bot, &strategies, &practice, &market).await?);
     }
     let rules = trader.asked().await?;
 
     Ok(inertia::render(
-        "Bots",
+        "Trading",
         props! {
             colours => &user.colours,
             canChange => !user.read_only,
@@ -168,6 +213,11 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
             mostCash => portfolio::most_cash().await?,
         },
     ))
+}
+
+/// Where the bots were before the Trading page showed them. Someone may have kept the address.
+pub async fn moved() -> Redirect {
+    redirect!(index)
 }
 
 /// Tries it on past prices first. One that would have lost money needs a second, deliberate press. Losses
@@ -235,17 +285,12 @@ pub async fn destroy(user: Authenticated<User>, bot: Bot) -> laravel::Result<Red
     Ok(Redirect::back())
 }
 
-async fn view(bot: Bot, strategies: &[Strategy]) -> laravel::Result<BotView> {
+async fn view(bot: Bot, strategies: &[Strategy], held: &[BotPosition], market: &Market) -> laravel::Result<BotView> {
     let strategy = strategies.iter().find(|one| one.id == bot.strategy_id);
     let trades = BotTrade::query()
         .filter(BotTrade::bot_id.eq(bot.id))
         .order_by(BotTrade::id.desc())
         .limit(10)
-        .get()
-        .await?;
-    let holding = BotPosition::query()
-        .filter(BotPosition::bot_id.eq(bot.id))
-        .order_by(BotPosition::id)
         .get()
         .await?;
     let pounds = |amount: i64| amount as f64 / SCALE as f64;
@@ -265,7 +310,11 @@ async fn view(bot: Bot, strategies: &[Strategy]) -> laravel::Result<BotView> {
         since: bot.started_at,
         checked: bot.checked_at,
         coins: bot.rules.coins.iter().cloned().map(Choice::from).collect(),
-        holding: holding.iter().map(|one| portfolio::friendly(&one.coin)).collect(),
+        holding: held
+            .iter()
+            .filter(|held| held.bot_id == bot.id)
+            .map(|held| market.holding(&held.into()))
+            .collect(),
         test: bot.test,
         trades: trades
             .into_iter()

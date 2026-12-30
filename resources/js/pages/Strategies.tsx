@@ -6,12 +6,14 @@ import type { Colours } from '../colours';
 import { explain } from '../components/Ask';
 import CodeInput from '../components/CodeInput';
 import Icon from '../components/Icon';
+import { SignalLevels } from '../components/Levels';
 import LostBefore from '../components/LostBefore';
 import { useOutlook, type Preview } from '../components/NextCheck';
-import { gain, money, type Past } from '../components/PastPrices';
+import PastPrices, { gain, money, type Past } from '../components/PastPrices';
 import Problem, { Hitch } from '../components/Problem';
 import { ProtectionCheck, useProtection } from '../components/Protection';
 import SettingsPage from '../components/SettingsPage';
+import { Changes } from '../components/StartsLater';
 import Summary from '../components/Summary';
 import Triggers from '../components/Triggers';
 import Warnings from '../components/Warnings';
@@ -20,7 +22,7 @@ import {
     differences,
     draftOf,
     rulesOf,
-    tradingPage,
+    botPage,
     twin,
     withSignals,
     workedOut,
@@ -32,7 +34,7 @@ import {
     type Strategy,
 } from '../trading';
 import { useWarning } from '../warning';
-import { Changes, NeedsPhone, SignalLevels } from './Trading';
+import { NeedsPhone } from './LiveBot';
 
 export interface Props {
     colours: Colours | null;
@@ -98,7 +100,7 @@ export default function Strategies(props: Props) {
     return (
         <SettingsPage colours={colours} current="/settings/strategies">
             <section className="bare notice comparison">
-                <p>A strategy says when to buy and sell. Your coins and amounts stay on the Trading page.</p>
+                <p>A strategy says when to buy and sell. Coins and amounts belong to each bot, on the Trading page.</p>
                 <Warnings findings={[]} breakEven={breakEven} />
                 {canChange && (
                     <div className="actions">
@@ -301,11 +303,14 @@ export function Editor({
                         onChange={(event) => setName(event.target.value)}
                     />
                 </label>
-                {!strategy && <p className="note">It starts with the stop-loss from your Trading page.</p>}
+                {!strategy && <p className="note">It starts with the stop-loss your first bot uses.</p>}
             </section>
             <fieldset className="levels" disabled={busy}>
                 <SignalLevels styles={ready.styles} {...field} onStyle={suggest} />
             </fieldset>
+            <section className="panel" aria-label="Past prices">
+                <PastPrices rules={typed} bot={using[0]?.id ?? 1} />
+            </section>
             <div className={live && unsaved ? 'panel save-bar changed' : 'panel save-bar'}>
                 {Object.entries(errors)
                     .filter(([key]) => key !== 'lost')
@@ -458,7 +463,7 @@ export function One({
                         Change
                     </button>
                     {!live && (
-                        <Link className="plain" href={tradingPage(1, strategy.id)}>
+                        <Link className="plain" href={botPage(1, strategy.id)}>
                             <Icon shape="real" />
                             Use it with real money
                         </Link>
@@ -579,6 +584,6 @@ const BotLinks = ({ bots }: { bots: Following[] }) =>
     bots.map(({ id, name }, index) => (
         <Fragment key={id}>
             {index > 0 && ', '}
-            <Link href={tradingPage(id)}>{name}</Link>
+            <Link href={botPage(id)}>{name}</Link>
         </Fragment>
     ));

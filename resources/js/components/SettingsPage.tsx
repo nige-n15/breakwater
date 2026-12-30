@@ -7,7 +7,6 @@ import Navigation from './Navigation';
 
 const pages: { href: string; name: string; icon: Shape }[] = [
     { href: '/settings/trading', name: 'Trading', icon: 'auto' },
-    { href: '/settings/bots', name: 'Bots', icon: 'robot' },
     { href: '/settings/strategies', name: 'Strategies', icon: 'decide' },
     { href: '/settings/appearance', name: 'Appearance', icon: 'palette' },
     { href: '/settings/two-factor', name: 'Two-step', icon: 'phone' },

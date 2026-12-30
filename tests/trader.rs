@@ -1635,7 +1635,7 @@ async fn swapping_the_only_coin_can_be_cancelled_and_looks_after_what_it_holds(
     // Neither coin is bought during the wait, and the stop-loss has moved already.
     let now = trader_now().await?.rules_now().await?;
     assert_eq!((now.coins.len(), now.stop_loss), (0, 5));
-    app.get("/settings/trading").acting_as(&user).await.assert_ok();
+    app.get("/settings/live-bots/1").acting_as(&user).await.assert_ok();
     let seen = app
         .get("/settings/trading/outlook")
         .acting_as(&user)
@@ -1995,7 +1995,7 @@ async fn suggests_the_currency_with_the_most_cash(app: Application) -> laravel::
     exchange.with(|kraken| (kraken.pounds, kraken.dollars) = (SCALE, 100 * SCALE));
     app::trading::portfolio::newest().await?;
     let user = owner().await?;
-    app.get("/settings/trading")
+    app.get("/settings/live-bots/1")
         .acting_as(&user)
         .await
         .assert_ok()
@@ -2014,12 +2014,12 @@ async fn before_it_is_first_switched_on_changes_need_no_code(app: Application) -
     bold.coins = vec!["ETH".into(), "XBT".into()];
     save(&app, &user, &bold, None).await.assert_valid(&[]);
     assert_eq!(trader_now().await?.rules_now().await?, bold);
-    app.get("/settings/trading")
+    app.get("/settings/live-bots/1")
         .acting_as(&user)
         .await
         .assert_ok()
         .assert_inertia()
-        .component("Trading")
+        .component("LiveBot")
         .equals("rules.biggest_buy", 20)
         .equals("coins.0.name", "Ethereum")
         .equals("cap", 200)
@@ -2056,7 +2056,7 @@ async fn refuses_settings_that_make_no_sense(app: Application) -> laravel::Resul
     let mut viewer = owner().await?;
     update!(viewer { read_only: true }).await?;
     save(&app, &viewer, &rules(), None).await.assert_forbidden();
-    app.get("/settings/trading").acting_as(&viewer).await.assert_ok();
+    app.get("/settings/live-bots/1").acting_as(&viewer).await.assert_ok();
     app.put("/automatic-trading")
         .acting_as(&viewer)
         .await
@@ -2324,7 +2324,7 @@ async fn the_settings_everyone_starts_with_can_trade_real_money(app: Application
     let start = trader_now().await?.rules_now().await?;
     assert!(protect::takes_gains(&start));
     assert!(sense::review(&start, 80).is_empty());
-    app.get("/settings/trading")
+    app.get("/settings/live-bots/1")
         .acting_as(&user)
         .await
         .assert_ok()
@@ -2498,7 +2498,7 @@ async fn using_a_riskier_strategy_needs_a_code_and_waits_a_day(app: Application)
     assert_eq!(rules().with_signals(&made.signals), bold);
 
     let page = app
-        .get(format!("/settings/trading?strategy={}", made.id))
+        .get(format!("/settings/live-bots/1?strategy={}", made.id))
         .acting_as(&user)
         .await
         .assert_ok()
@@ -3026,7 +3026,7 @@ async fn suggest(app: &Application, user: &User, changes: Value) -> Value {
 }
 
 async fn suggested(app: &Application, user: &User) -> laravel::Result<Value> {
-    let page = app.get("/settings/trading").acting_as(user).await;
+    let page = app.get("/settings/live-bots/1").acting_as(user).await;
     Ok(page.assert_inertia().prop("suggestion").cloned().unwrap_or_default())
 }
 
@@ -3282,7 +3282,7 @@ async fn real_trading_and_practice_bots_leave_each_other_alone(app: Application)
     let real = Position::query().get().await?;
     assert_eq!((real.len(), BotPosition::query().count().await?), (1, 1));
     // Each card opens to its own settings and trades.
-    app.get("/settings/bots")
+    app.get("/settings/trading")
         .acting_as(&user)
         .await
         .assert_ok()
@@ -3331,7 +3331,7 @@ async fn a_losing_strategy_can_practise_only_after_a_warning(app: Application) -
         .await
         .assert_valid(&[]);
     assert_eq!(bot().await?.test.answer, Answer::LostMoney);
-    let page = app.get("/settings/bots").acting_as(&user).await.assert_inertia();
+    let page = app.get("/settings/trading").acting_as(&user).await.assert_inertia();
     assert_eq!(page.prop("bots").unwrap()[0]["test"]["answer"], "lost_money");
     Ok(())
 }
@@ -3428,13 +3428,13 @@ async fn a_bot_follows_its_strategy_and_says_its_test_is_old(app: Application) -
         .await
         .assert_valid(&[]);
     let page = async || {
-        app.get("/settings/bots")
+        app.get("/settings/trading")
             .acting_as(&user)
             .await
             .assert_ok()
             .assert_inertia()
     };
-    page().await.component("Bots").equals("bots.0.changed", false);
+    page().await.component("Trading").equals("bots.0.changed", false);
     app.get("/settings/strategies")
         .acting_as(&user)
         .await
@@ -3493,10 +3493,57 @@ async fn a_bot_stops_at_its_loss_limit_and_a_paused_one_still_sells(app: Applica
 }
 
 #[laravel::test]
+async fn the_trading_page_shows_what_each_trade_paid_and_is_worth(app: Application) -> laravel::Result<()> {
+    let exchange = holding(&app).await?;
+    let user = owner().await?;
+    let look = async || {
+        app.get("/settings/trading")
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .prop("real.0.holding.0")
+            .unwrap()
+            .clone()
+    };
+    let bought = Position::query().first().await?.unwrap();
+    let pounds = |amount: i64| amount as f64 / SCALE as f64;
+    let seen = look().await;
+    assert_eq!(
+        (&seen["name"], &seen["paid"]),
+        (&json!("Bitcoin"), &json!(pounds(bought.paid)))
+    );
+    // Nothing has moved, so it is only down by the fee and the gap between prices.
+    let worth = seen["worth"].as_f64().unwrap();
+    assert!(worth < pounds(bought.paid) && worth > 9.5, "{seen}");
+
+    exchange.price(44_000);
+    app.travel(1.minutes());
+    let later = look().await;
+    assert!(
+        close(times(bought.units, 44_000 * SCALE), later["worth"].as_f64().unwrap()),
+        "{later}"
+    );
+    assert_eq!(later["paid"], seen["paid"]);
+    assert_eq!(exchange.sides(), ["buy"], "looking never trades");
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_bots_page_leads_to_the_trading_page(app: Application) -> laravel::Result<()> {
+    let user = owner().await?;
+    app.get("/settings/bots")
+        .acting_as(&user)
+        .await
+        .assert_redirect_to("/settings/trading");
+    Ok(())
+}
+
+#[laravel::test]
 async fn only_full_access_people_can_run_bots(app: Application) -> laravel::Result<()> {
     let _exchange = exchange(&app);
     let viewer = User::factory().create().await?;
-    app.get("/settings/bots")
+    app.get("/settings/trading")
         .acting_as(&viewer)
         .await
         .assert_ok()
@@ -3631,7 +3678,7 @@ async fn every_coin_it_buys_gets_a_stop_loss_on_kraken_at_once(app: Application)
     assert_eq!(exchange.with(|kraken| kraken.guarded(false)), bought.units);
     let user = owner().await?;
     let page = app.get("/settings/trading").acting_as(&user).await.assert_inertia();
-    let guard = &page.prop("guards").unwrap()[0];
+    let guard = &page.prop("real.0.guards").unwrap()[0];
     assert!(guard["stop"].as_str().unwrap().starts_with("£37,168"), "{guard}");
     assert_eq!((&guard["take"], &guard["cancelled"]), (&Value::Null, &json!(false)));
 
@@ -3923,7 +3970,7 @@ async fn one_a_person_cancels_is_not_put_back_but_the_coins_are_still_watched(ap
     assert_eq!(waiting_at(&exchange), Vec::<i64>::new());
     let user = owner().await?;
     let page = app.get("/settings/trading").acting_as(&user).await.assert_inertia();
-    assert_eq!(page.prop("guards").unwrap()[0]["cancelled"], true);
+    assert_eq!(page.prop("real.0.guards").unwrap()[0]["cancelled"], true);
 
     exchange.price(37_000);
     check_later(&app).await?;
@@ -3944,7 +3991,7 @@ async fn leaving_the_coins_to_a_person_cancels_it_however_long_that_takes(app: A
     assert_eq!(units().await?, 0);
     check_later(&app).await?;
     let page = app.get("/settings/trading").acting_as(&user).await.assert_inertia();
-    assert_eq!(page.prop("guards").unwrap()[0]["leaving"], true);
+    assert_eq!(page.prop("real.0.guards").unwrap()[0]["leaving"], true);
 
     exchange.with(|kraken| kraken.cancel = Cancel::Works);
     check_later(&app).await?;
@@ -4121,17 +4168,27 @@ async fn each_bot_buys_its_own_coin_in_turn_with_its_own_stop_loss(app: Applicat
         .unwrap();
     assert_eq!((sold.trader_id, &*sold.coin), (2, "ETH"));
 
-    for (url, bot, coin) in [("/settings/trading", 1, "XBT"), ("/settings/trading?bot=2", 2, "ETH")] {
+    for (url, bot, coin) in [("/settings/live-bots/1", 1, "XBT"), ("/settings/live-bots/2", 2, "ETH")] {
         app.get(url)
             .acting_as(&user)
             .await
             .assert_ok()
             .assert_inertia()
             .equals("bot", bot)
-            .equals("orders.0.coin", coin)
             .equals("rules.coins.0", coin)
             .has_count("bots", 2);
     }
+    app.get("/settings/trading")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Trading")
+        .equals("real.0.trades.0.coin", "XBT")
+        .equals("real.1.trades.0.coin", "ETH")
+        .equals("real.0.holding.0.code", "XBT")
+        .has_count("real.0.guards", 1)
+        .has_count("real.1.holding", 0);
     assert_books_match(&exchange).await
 }
 
@@ -4210,7 +4267,7 @@ async fn deleting_a_bot_keeps_what_it_lost(app: Application) -> laravel::Result<
     delete(1).await.assert_invalid(&["bot"]);
 
     assert_eq!(LiveLimit::made().await?, lost);
-    app.get("/settings/trading?bot=2")
+    app.get("/settings/live-bots/2")
         .acting_as(&user)
         .await
         .assert_not_found();

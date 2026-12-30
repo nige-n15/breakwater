@@ -443,10 +443,26 @@ describe('the next check-in', () => {
 });
 
 describe('the front page', () => {
-    const quiet: AutomaticTrading = { on: true, count: 1, lostOut: false, halted: null, problem: null, unchecked: [] };
+    const quiet: AutomaticTrading = {
+        on: true,
+        count: 1,
+        lostOut: false,
+        halted: null,
+        problem: null,
+        unchecked: [],
+        waiting: [],
+    };
     const front = (changes: Partial<AutomaticTrading>, canChange = true) =>
         renderToStaticMarkup(<AutomaticProblems automatic={{ ...quiet, ...changes }} canChange={canChange} />);
     const unchecked = [{ id: 1, time: 1_800_000_000, side: 'buy', name: 'Bitcoin', amount: '£9.97' }];
+
+    it('says when riskier settings are waiting, and lets someone who can change things cancel them', () => {
+        const waiting = [{ bot: 2, name: 'Dips', at: 1_800_000_000 }];
+        expect(front({ waiting })).toContain('Riskier settings for “Dips” start');
+        expect(front({ waiting })).toContain('Cancel these');
+        expect(front({ waiting })).toContain('href="/settings/trading?bot=2"');
+        expect(front({ waiting }, false)).not.toContain('Cancel');
+    });
 
     it('warns strongly after every automatic order until someone has checked it', () => {
         expect(front({})).toBe('');

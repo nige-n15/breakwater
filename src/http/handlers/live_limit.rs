@@ -19,9 +19,11 @@ pub struct Change {
 /// A lower limit starts at once. A higher one needs a code and waits a day, like every riskier change.
 pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change>) -> laravel::Result<Redirect> {
     let limit = LiveLimit::current().await?;
-    if limit.needs_code(form.max_loss) {
-        confirm(&user, form.code.as_deref()).await?;
-    }
+    let typed = if limit.needs_code(form.max_loss) {
+        Some(confirm(&user, form.code.as_deref()).await?)
+    } else {
+        None
+    };
     limit.change(form.max_loss).await?;
     tracing::info!(
         user = user.id,
@@ -29,5 +31,9 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
         "Limit on what the live bots may lose changed"
     );
 
-    Ok(Redirect::back())
+    let saved = Redirect::back();
+    Ok(match typed {
+        Some(typed) => saved.with_cookie(typed),
+        None => saved,
+    })
 }

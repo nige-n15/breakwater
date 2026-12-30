@@ -22,6 +22,8 @@ const TRIES: u32 = 5;
 const WAIT: i64 = 15;
 /// Hours a code counts for when someone trades with real money. Staying signed in can last far longer.
 const RECENT: i64 = 12;
+/// The same for automatic trading's settings. Longer, because a riskier one waits a day before it starts.
+const RECENT_FOR_SETTINGS: i64 = 24;
 /// Kept by the browser, encrypted, because a session can end long before that.
 const TYPED: &str = "code_typed";
 const RECOVERY_CODES: usize = 10;
@@ -108,18 +110,27 @@ pub fn new_recovery_codes() -> laravel::Result<(Vec<String>, Vec<String>)> {
 pub fn note_code(user: &User) -> Cookie {
     let now = laravel::now().timestamp().as_second();
 
-    Cookie::new(TYPED, format!("{} {now}", user.id)).max_age(RECENT.hours())
+    Cookie::new(TYPED, format!("{} {now}", user.id)).max_age(RECENT_FOR_SETTINGS.hours())
 }
 
 /// Whether this person typed a code on this device in the last 12 hours. Real trades from the chat need one.
 pub fn has_recent_code(request: &Request, user: &User) -> bool {
+    typed_within(RECENT, request, user)
+}
+
+/// The same in the last 24 hours, for changing automatic trading's settings. Never enough to switch it on.
+pub fn has_code_for_settings(request: &Request, user: &User) -> bool {
+    typed_within(RECENT_FOR_SETTINGS, request, user)
+}
+
+fn typed_within(hours: i64, request: &Request, user: &User) -> bool {
     let typed = request.cookie(TYPED).and_then(|typed| {
         let (id, at) = typed.split_once(' ')?;
         Some((id.parse::<u64>().ok()?, at.parse::<i64>().ok()?))
     });
     let age = |at: i64| laravel::now().timestamp().as_second() - at;
 
-    user.has_two_factor() && typed.is_some_and(|(id, at)| id == user.id && age(at) <= RECENT * 3_600)
+    user.has_two_factor() && typed.is_some_and(|(id, at)| id == user.id && age(at) <= hours * 3_600)
 }
 
 /// Checks a code from the app, or a recovery code, and uses it up.

@@ -98,7 +98,7 @@ Built, in `src/trading/trader.rs`. Every five minutes it looks at the coins a pe
 **What keeps it safe**
 
 - It is off until someone switches it on with a two-factor code. That first asks Kraken to check an order without placing it.
-- A setting that takes more risk needs a code and starts 24 hours later. Safer settings start at once, and stopping never needs a code.
+- A setting that takes more risk starts 24 hours later. It needs a code typed on that device in the last 24 hours, unless the bot is off and holds nothing. Until it starts, the front page says so and offers to cancel it. Safer settings start at once, and stopping never needs a code.
 - It sells only what it bought. If coins leave the account, it counts its own as gone first.
 - One open trade for each coin, and one buy at each check, however many bots there are. It sells before it buys.
 - After losing the chosen amount it stops buying until someone starts it again.

@@ -36,7 +36,7 @@ Move to PostgreSQL if there is ever more than one replica, or if many bots start
 ## Gates for real money
 
 - Pass marks are written down **before** testing the rule on prices it has not seen, and it passes. The 50-day rule did. **Automatic trading has not been tested this way.** Trying settings on past prices doesn't count, because nothing is kept back. The owner chose to start it with very small amounts instead, on their own account. Test it before it uses more, or anyone else's money.
-- Two-factor sign-in works. Built. The website can only start automatic trading, or let it take more risk, with a code. It can stop the fund but never start or raise it.
+- Two-factor sign-in works. Built. The website can only start automatic trading with a new code. While it is on, letting it take more risk needs one from the last 24 hours, and always waits a day. It can stop the fund but never start or raise it.
 - `LIVE_MAX_GBP` (first value `200`) is a hard ceiling on all real money in all bots. It is checked in the one function that can place an order. If it is missing, nothing trades. No screen can raise it.
 - Orders are tested against a pretend Kraken first, including timeouts. An order with an unknown result is looked up, never sent again blindly.
 - There is an emergency stop, and real and practice bots cannot be mistaken for each other.

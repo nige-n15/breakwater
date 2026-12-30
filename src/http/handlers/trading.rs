@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use laravel::cookie::Cookie;
 use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::invalid;
+use laravel::validation::{ValidRequest, invalid};
 use serde::Serialize;
 
 use crate::models::{Position, Rules, Strategy, Suggestion, Trader, TraderOrder, User, Watch};
@@ -176,16 +177,17 @@ pub(super) async fn choices(rules: &Rules, later: impl IntoIterator<Item = Strin
     Ok(codes.into_iter().map(Choice::from).collect())
 }
 
-/// Safer changes start at once. Riskier ones need a code and wait a day, so nobody loosens a limit in the heat of
-/// the moment.
-pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change>) -> laravel::Result<Redirect> {
-    let Valid(Change {
+/// Safer changes start at once. Riskier ones wait a day, so nobody loosens a limit in the heat of the moment. They also
+/// need a code typed on this device in the last day, unless the bot is off and holds nothing.
+pub async fn update(Authenticated(user): Authenticated<User>, form: ValidRequest<Change>) -> laravel::Result<Redirect> {
+    let (form, request) = form.into_parts();
+    let Change {
         rules: new,
         code,
         strategy,
         bot,
         anyway,
-    }) = form;
+    } = form;
     let trader = Trader::pick(bot).await?;
     check(&new, &trader).await?;
     check_coins(&new, Some(trader.id)).await?;
@@ -210,12 +212,14 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
         if trader.delays(&trader.settled().await?, new) && trader.already_waiting(new).is_none() {
             needs_a_gain(new)?;
             warn_if_lost(new, anyway).await?;
-            needs_code = true;
+            needs_code |= trader.is_trading().await?;
         }
     }
-    if needs_code {
-        confirm(&user, code.as_deref()).await?;
-    }
+    let typed = if needs_code && !two_factor::has_code_for_settings(&request, &user) {
+        Some(confirm(&user, code.as_deref()).await?)
+    } else {
+        None
+    };
 
     // All of them or none, so a strategy never differs from what runs it, except while a riskier part waits its day.
     db::transaction(async |_| {
@@ -245,10 +249,14 @@ pub async fn update(Authenticated(user): Authenticated<User>, form: Valid<Change
     }
 
     // Not back, which could fill a strategy in again over what was just saved.
-    Ok(Redirect::to(page(id)))
+    let saved = Redirect::to(page(id));
+    Ok(match typed {
+        Some(typed) => saved.with_cookie(typed),
+        None => saved,
+    })
 }
 
-/// Saves one bot's settings. Whoever calls this must have checked a code if any part takes more risk.
+/// Saves one bot's settings. Whoever calls this must have checked whether it needs a code.
 async fn put(mut trader: Trader, new: Rules, strategy_id: Option<i64>) -> laravel::Result<()> {
     let current = trader.settled().await?;
     if !trader.delays(&current, &new) {
@@ -352,8 +360,9 @@ pub(super) async fn warn_if_lost(rules: &Rules, anyway: Option<bool>) -> laravel
     Ok(())
 }
 
-/// Passes only for someone with two-step sign-in and a code that works.
-pub(super) async fn confirm(user: &User, code: Option<&str>) -> laravel::Result<()> {
+/// Passes only for someone with two-step sign-in and a code that works. Send the cookie back, so this device is known to
+/// have typed one.
+pub(super) async fn confirm(user: &User, code: Option<&str>) -> laravel::Result<Cookie> {
     if !user.has_two_factor() {
         invalid!(code => "Set up two-step sign-in first.");
     }
@@ -364,7 +373,7 @@ pub(super) async fn confirm(user: &User, code: Option<&str>) -> laravel::Result<
         invalid!(code => problem);
     }
 
-    Ok(())
+    Ok(two_factor::note_code(user))
 }
 
 /// The last few orders of a live bot, leaving out any that bought or sold nothing.

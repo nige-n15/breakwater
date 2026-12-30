@@ -39,13 +39,14 @@ pub async fn store(Authenticated(user): Authenticated<User>, form: Valid<Start>)
     let rules = bot.rules_now().await?;
     needs_a_gain(&rules)?;
     warn_if_lost(&rules, form.anyway).await?;
-    confirm(&user, form.code.as_deref()).await?;
+    // A new one every time, however recently one was typed.
+    let typed = confirm(&user, form.code.as_deref()).await?;
     trader::start(bot.id).await?;
     tracing::info!(user = user.id, bot = bot.id, "Automatic trading switched on");
     // Runs on its own, so closing the browser can't interrupt an order.
     task::spawn(trader::tick());
 
-    Ok(Redirect::back())
+    Ok(Redirect::back().with_cookie(typed))
 }
 
 /// Never asks for a code: stopping must always be easy.
